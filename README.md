@@ -12,6 +12,20 @@ Klick is a native macOS assistant that lives in the menu bar. Press a key, speak
 - Real work: files, shell, browser, GitHub via MCP, native computer use as a fallback
 - Results as answers, reports, PDFs, DOCX, spreadsheets and images
 
+## Screenshots
+
+![Ask Klick](docs/screenshots/ask-klick.png)
+
+*Ask from anywhere — type or speak.*
+
+![Chat](docs/screenshots/chat-home.png)
+
+*Voice, Ask, Chat and the menu-bar window — every conversation in one place.*
+
+![Settings → Appearance](docs/screenshots/settings-appearance.png)
+
+*Cursor buddy, accent color and pets.*
+
 ## Any model — cloud, local, or the Mac itself
 
 All set in Settings → Models, and only the one you pick is used:
