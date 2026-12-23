@@ -66,3 +66,5 @@ MIT.
 
 - https://github.com/jasonkneen/openclicky
 - https://github.com/farzaa/clicky
+
+Built on OpenClicky by Jason Kneen, inspired by Clicky by Farza.
