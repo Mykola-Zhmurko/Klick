@@ -55,13 +55,13 @@ final class OpenAIRealtimeSpeechClient: OpenClickyTTSClient {
         [
             "type": "function",
             "name": "openclicky_use_computer",
-            "description": "Route a direct Mac control request through OpenClicky's selected computer-use backend. Use this for opening apps, app-plus-action requests such as opening an app and doing something inside it, focused-window typing, key presses, clicking, or other direct computer actions. Do not use this for temporary visual guidance such as pointing, highlighting, rectangles, circling, scribbling, tracing, marking, or drawing around visible screen content; OpenClicky's screen-aware voice-response path handles those directly. Do not use the background-agent tool for ordinary app control just because it has more than one step.",
+            "description": "Route a direct Mac control request through Klick's selected computer-use backend. Use this for opening apps, app-plus-action requests such as opening an app and doing something inside it, focused-window typing, key presses, clicking, or other direct computer actions. Do not use this for temporary visual guidance such as pointing, highlighting, rectangles, circling, scribbling, tracing, marking, or drawing around visible screen content; Klick's screen-aware voice-response path handles those directly. Do not use the background-agent tool for ordinary app control just because it has more than one step.",
             "parameters": [
                 "type": "object",
                 "properties": [
                     "transcript": [
                         "type": "string",
-                        "description": "The user's exact spoken request to execute through OpenClicky's computer-use path."
+                        "description": "The user's exact spoken request to execute through Klick's computer-use path."
                     ]
                 ],
                 "required": ["transcript"],
@@ -71,13 +71,13 @@ final class OpenAIRealtimeSpeechClient: OpenClickyTTSClient {
         [
             "type": "function",
             "name": "openclicky_use_screen_context",
-            "description": "Route a screen-aware voice request back to OpenClicky's app so it can take a fresh screenshot and inspect the visible screen before answering. Use this for anything about what is on screen, the current window, visible UI, screenshots, pointing, highlighting, drawing rectangles/circles/scribbles, screen calibration, layout, icons, buttons, fields, menus, pages, or visible objects. Do not answer these requests from Realtime audio alone; this tool lets the voice lane see the screen.",
+            "description": "Route a screen-aware voice request back to Klick's app so it can take a fresh screenshot and inspect the visible screen before answering. Use this for anything about what is on screen, the current window, visible UI, screenshots, pointing, highlighting, drawing rectangles/circles/scribbles, screen calibration, layout, icons, buttons, fields, menus, pages, or visible objects. Do not answer these requests from Realtime audio alone; this tool lets the voice lane see the screen.",
             "parameters": [
                 "type": "object",
                 "properties": [
                     "transcript": [
                         "type": "string",
-                        "description": "The user's exact spoken request that needs OpenClicky's screenshot-aware voice path."
+                        "description": "The user's exact spoken request that needs Klick's screenshot-aware voice path."
                     ]
                 ],
                 "required": ["transcript"],
@@ -87,7 +87,7 @@ final class OpenAIRealtimeSpeechClient: OpenClickyTTSClient {
         [
             "type": "function",
             "name": "openclicky_start_background_agent",
-            "description": "Route deeper work to OpenClicky's background Agent Mode full model. Use this for code, files, research, settings, logs, memory, builds, installs, refactors, or long-running work. Do not use this for ordinary app control; use openclicky_use_computer instead.",
+            "description": "Route deeper work to Klick's background Agent Mode full model. Use this for code, files, research, settings, logs, memory, builds, installs, refactors, or long-running work. Do not use this for ordinary app control; use openclicky_use_computer instead.",
             "parameters": [
                 "type": "object",
                 "properties": [
@@ -302,12 +302,12 @@ final class OpenAIRealtimeSpeechClient: OpenClickyTTSClient {
             try await waitForRealtimeConnection(on: webSocket)
 
             let historyText = conversationHistory.suffix(8).map { entry in
-                "User: \(entry.userPlaceholder)\nOpenClicky: \(entry.assistantResponse)"
+                "User: \(entry.userPlaceholder)\nKlick: \(entry.assistantResponse)"
             }.joined(separator: "\n\n")
             let instructions = [
                 systemPrompt,
                 historyText.isEmpty ? nil : "Recent conversation:\n\(historyText)",
-                "You are in OpenClicky's bidirectional Realtime voice mode. Listen to the user's live microphone audio directly and reply out loud as OpenClicky in one concise spoken answer. Do not claim you will start background work, take care of a task, or start an agent unless the app already routed the turn before you receive it. You cannot see the user's screen inside this live Realtime turn; for any request about what is on screen, the current window, visible UI, screenshots, pointing, highlighting, drawing, or screen calibration, call openclicky_use_screen_context with the exact transcript instead of answering from audio alone. Do not mention transcription, Whisper, markdown, or [POINT:] tags."
+                "You are in Klick's bidirectional Realtime voice mode. Listen to the user's live microphone audio directly and reply out loud as Klick in one concise spoken answer. Do not claim you will start background work, take care of a task, or start an agent unless the app already routed the turn before you receive it. You cannot see the user's screen inside this live Realtime turn; for any request about what is on screen, the current window, visible UI, screenshots, pointing, highlighting, drawing, or screen calibration, call openclicky_use_screen_context with the exact transcript instead of answering from audio alone. Do not mention transcription, Whisper, markdown, or [POINT:] tags."
             ].compactMap { $0 }.joined(separator: "\n\n")
 
             var sessionConfiguration: [String: Any] = [
@@ -525,13 +525,13 @@ final class OpenAIRealtimeSpeechClient: OpenClickyTTSClient {
         ], to: webSocket)
 
         let historyText = conversationHistory.suffix(8).map { entry in
-            "User: \(entry.userPlaceholder)\nOpenClicky: \(entry.assistantResponse)"
+            "User: \(entry.userPlaceholder)\nKlick: \(entry.assistantResponse)"
         }.joined(separator: "\n\n")
         let instructions = [
             systemPrompt,
             historyText.isEmpty ? nil : "Recent conversation:\n\(historyText)",
             "Current user request:\n\(userPrompt)",
-            "Reply out loud as OpenClicky in one concise spoken answer. Do not include markdown. Do not include [POINT:] tags."
+            "Reply out loud as Klick in one concise spoken answer. Do not include markdown. Do not include [POINT:] tags."
         ].compactMap { $0 }.joined(separator: "\n\n")
 
         try await sendJSON([
@@ -813,7 +813,7 @@ final class OpenAIRealtimeSpeechClient: OpenClickyTTSClient {
             "response": [
                 "conversation": "none",
                 "output_modalities": ["audio"],
-                "instructions": "Speak exactly this text in a natural OpenClicky voice. Do not add, remove, summarize, or preface anything: \(text)"
+                "instructions": "Speak exactly this text in a natural Klick voice. Do not add, remove, summarize, or preface anything: \(text)"
             ]
         ], to: webSocket)
 

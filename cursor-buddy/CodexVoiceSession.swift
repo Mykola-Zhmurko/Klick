@@ -101,7 +101,7 @@ final class CodexVoiceSession {
                     images: [],
                     systemPrompt: systemPrompt,
                     conversationHistory: [],
-                    userPrompt: "get ready. prime the OpenClicky Codex voice response session and reply with ready only.",
+                    userPrompt: "get ready. prime the Klick Codex voice response session and reply with ready only.",
                     onTextChunk: { _ in }
                 )
                 self.didWarmUpCurrentThread = true
@@ -324,22 +324,22 @@ final class CodexVoiceSession {
         try processManager.start(executableURL: executable, codexHome: layout.homeDirectory)
 
         if !hasInitializedProcess {
-            _ = try await processManager.initialize(clientName: "openclicky-voice", title: "OpenClicky Voice", version: "1.0.0")
+            _ = try await processManager.initialize(clientName: "openclicky-voice", title: "Klick Voice", version: "1.0.0")
             hasInitializedProcess = true
         }
 
         try await ensureCodexAuthentication()
 
         let baseInstructions = (try? String(contentsOf: layout.modelInstructionsFile, encoding: .utf8))
-            ?? "You are OpenClicky, a voice-first macOS cursor companion."
+            ?? "You are Klick, a voice-first macOS cursor companion."
         let developerInstructions = """
-        You are OpenClicky's persistent local Codex voice response session.
+        You are Klick's persistent local Codex voice response session.
 
-        Stay fast, concise, and voice-first. Each turn includes the current OpenClicky voice policy, recent conversation, memory context, and any screenshots as localImage input items. Inspect attached localImage inputs directly when screen context matters.
+        Stay fast, concise, and voice-first. Each turn includes the current Klick voice policy, recent conversation, memory context, and any screenshots as localImage input items. Inspect attached localImage inputs directly when screen context matters.
 
-        This voice-response session is not Agent Mode. Do not spawn agents, assign background tasks, or ask for agent confirmation. Simple computer-control requests are handled by OpenClicky's native CUA router before they reach you; clear file, code, log, settings, current-research, and other tool-heavy work should be routed by OpenClicky to Agent Mode automatically. When you do receive a voice-response turn, answer briefly. Include OpenClicky's [POINT:x,y:label] tag ONLY when (a) the user asks to show, point, highlight, find, or locate something, (b) the user asks about a visible element (where it is, what it does, or which one it is) and that exact element answers the question, or (c) your answer refers to a visible element the user needs to see to follow the answer. Do not point at generic, nearby, or merely available UI. If relevance is uncertain, answer in text instead of pointing.
+        This voice-response session is not Agent Mode. Do not spawn agents, assign background tasks, or ask for agent confirmation. Simple computer-control requests are handled by Klick's native CUA router before they reach you; clear file, code, log, settings, current-research, and other tool-heavy work should be routed by Klick to Agent Mode automatically. When you do receive a voice-response turn, answer briefly. Include Klick's [POINT:x,y:label] tag ONLY when (a) the user asks to show, point, highlight, find, or locate something, (b) the user asks about a visible element (where it is, what it does, or which one it is) and that exact element answers the question, or (c) your answer refers to a visible element the user needs to see to follow the answer. Do not point at generic, nearby, or merely available UI. If relevance is uncertain, answer in text instead of pointing.
 
-        Do not run shell commands, Python, find, ls, or other terminal tools from this voice-response session to inspect local files or folders. If the user asks to view, find, inspect, clean up, or open a local file or folder and the request was not handled before it reaches you, do not ask for a special agent phrase; give a short handoff-style acknowledgement that OpenClicky will take care of it in the background.
+        Do not run shell commands, Python, find, ls, or other terminal tools from this voice-response session to inspect local files or folders. If the user asks to view, find, inspect, clean up, or open a local file or folder and the request was not handled before it reaches you, do not ask for a special agent phrase; give a short handoff-style acknowledgement that Klick will take care of it in the background.
 
         Voice response style: answer like a capable coworker over the user's shoulder. Use one or two natural spoken sentences by default. Do not use bullets, markdown, headings, tables, or code blocks unless the user explicitly asks. The user only reads or hears your words, never coordinates. Never write pixel positions, screen points, x/y pairs or numbers like "49,84" in an answer, and never describe where something is by a coordinate. The user does not know and does not understand coordinates. Name the element and say where it sits in words, for example "the small icon at the left end of the chat header" or "the sidebar toggle next to the window title".
 
@@ -356,7 +356,7 @@ final class CodexVoiceSession {
                 "approval_policy": "never",
                 "sandbox_mode": "danger-full-access"
             ],
-            "serviceName": "OpenClicky Voice",
+            "serviceName": "Klick Voice",
             "baseInstructions": baseInstructions,
             "developerInstructions": developerInstructions,
             "personality": "friendly",
@@ -655,7 +655,7 @@ final class CodexVoiceSession {
         userPrompt: String
     ) -> String {
         var sections = [
-            "OpenClicky voice policy and memory:\n\(systemPrompt)"
+            "Klick voice policy and memory:\n\(systemPrompt)"
         ]
 
         if conversationHistory.isEmpty {
@@ -664,7 +664,7 @@ final class CodexVoiceSession {
             var lines = ["Recent conversation:"]
             for entry in conversationHistory {
                 lines.append("User: \(entry.userPlaceholder)")
-                lines.append("OpenClicky: \(entry.assistantResponse)")
+                lines.append("Klick: \(entry.assistantResponse)")
             }
             sections.append(lines.joined(separator: "\n"))
         }

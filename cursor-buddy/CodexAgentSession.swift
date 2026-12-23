@@ -166,7 +166,7 @@ struct CodexAgentScreenContext: Equatable {
         guard !isEmpty else { return "" }
 
         var lines: [String] = [
-            "OpenClicky screen context:",
+            "Klick screen context:",
             "- Source: \(source)",
             "- Captured at: \(ISO8601DateFormatter().string(from: capturedAt))",
             "- Screenshot files are saved locally as task context. Inspect them if your runtime exposes image/file viewing; otherwise be explicit that screenshot inspection is unavailable.",
@@ -538,7 +538,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
         activeThreadID = nil
         contextUsage = nil
         submitPromptFromUI("""
-        Resume this OpenClicky Agent Mode task after an app relaunch.
+        Resume this Klick Agent Mode task after an app relaunch.
 
         Original user request:
         \(originalPrompt)
@@ -864,9 +864,9 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
         }
 
         let taskBrief = """
-        OpenClicky Agent Mode brief:
+        Klick Agent Mode brief:
         - User request: \(prompt)
-        - Work as an independent background agent. Each OpenClicky agent session has its own Codex runtime, thread, and process; do not assume another agent has your local state.
+        - Work as an independent background agent. Each Klick agent session has its own Codex runtime, thread, and process; do not assume another agent has your local state.
         \(coordinationSection)
         - Runtime map file: \(homeManager.runtimeMapFile.path)
         - Codex home directory: \(homeManager.codexHomeDirectory.path)
@@ -883,26 +883,26 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
         - Log review comments file: \(OpenClickyMessageLogStore.shared.agentReviewCommentsFile.path)
         - Widget snapshot file: \(OpenClickyWidgetStateStore.snapshotURL.path)
         - Before working, read the runtime map if it exists. The budgeted persistent memory is already inlined in AGENTS.md; do not re-read the memory file for it, open it only for details beyond that budget.
-        - Treat the OpenClicky persona already inlined in AGENTS.md as OpenClicky's operating identity. Do not open SOUL.md at task start unless the user explicitly asks to view or edit persona/storage files.
-        - If the user asks where OpenClicky stores logs, memory, skills, widgets, config, sessions, or review comments, answer from the runtime map and include exact paths.
-        - If the user asks to view or edit OpenClicky's logs, memory, learned skills, runtime map, widget state, or review comments, use the local filesystem paths above directly instead of claiming you cannot access them.
+        - Treat the Klick persona already inlined in AGENTS.md as Klick's operating identity. Do not open SOUL.md at task start unless the user explicitly asks to view or edit persona/storage files.
+        - If the user asks where Klick stores logs, memory, skills, widgets, config, sessions, or review comments, answer from the runtime map and include exact paths.
+        - If the user asks to view or edit Klick's logs, memory, learned skills, runtime map, widget state, or review comments, use the local filesystem paths above directly instead of claiming you cannot access them.
         - If the user asks to look at skills and optimize them, inspect bundled and learned skills, archive previous versions under \(homeManager.archivesDirectory.path), then update or create the improved skill files needed.
         - If the user asks to look at logs and learn from them, inspect message logs and review comments, extract actionable learnings, create or update memory and learned skills, and archive superseded artifacts under \(homeManager.archivesDirectory.path). Do not delete old versions.
-        - If the user asks you to fix OpenClicky behavior, tune prompts, or review flagged logs, read the log review comments file and address those comments as concrete issues.
+        - If the user asks you to fix Klick behavior, tune prompts, or review flagged logs, read the log review comments file and address those comments as concrete issues.
         - If the user asks about widgets or desktop task/status display, read the widget snapshot file to understand the current widget state.
         - Do not say you cannot remember outside the current conversation. Use the persistent memory file.
         - Update persistent memory only for stable preferences, useful project facts, task outcomes, or workflow context that will clearly help future sessions.
         - Use or update learned skills only when the user asks to inspect, optimize, or learn from skills/logs, or when a repeated workflow would materially speed up future work. Create curated skills directly with specific names; do not create request-shaped `workflow_*` skills. Do not mention skill creation in progress or final answers unless the user asked about skills.
-        - When working on the OpenClicky app repo, do not run terminal `xcodebuild`. Use Xcode for app builds and permission testing, and use `swiftc -parse <relevant Swift source files>` for lightweight Swift syntax checks.
+        - When working on the Klick app repo, do not run terminal `xcodebuild`. Use Xcode for app builds and permission testing, and use `swiftc -parse <relevant Swift source files>` for lightweight Swift syntax checks.
         - Proceed autonomously. Choose sensible defaults and keep working without asking the user unless critical information is truly missing or the action would be destructive, credential-related, or permission-sensitive.
         - Voice is the primary interaction path. Keep user-facing progress and final answers concise enough to be spoken aloud, and put detailed logs or code context in the transcript when needed.
         - Final user-facing answers should sound like a capable coworker over the user's shoulder: one or two plain sentences, no bullets, no markdown, no headings, and no code blocks unless the user explicitly asks for them.
-        - When you discover a local document, image, or other user file as the object of the user's request, include its exact local path in your final answer so OpenClicky can show it.
-        - Do not restate paths for OpenClicky-provided screen-context images or dropped task attachments in the final answer unless the user specifically asks for the file location; those images are evidence to assist the task, not search results.
+        - When you discover a local document, image, or other user file as the object of the user's request, include its exact local path in your final answer so Klick can show it.
+        - Do not restate paths for Klick-provided screen-context images or dropped task attachments in the final answer unless the user specifically asks for the file location; those images are evidence to assist the task, not search results.
         - If blocked, report the exact blocker and the smallest user action needed. If not blocked, finish the task and summarize what changed or what you found.
         - After the final user-facing answer, include a `<NEXT_ACTIONS>` block with one or two overlay button suggestions. Each suggestion must be a `- ` bullet, under about 40 characters, self-contained, and executable without more user input. Prefer concrete follow-ups like "Review the Swift diff" or "Test the cursor label". Omit weak suggestions instead of padding.
         - The `<NEXT_ACTIONS>` block is machine-readable metadata. Do not mention it in prose, and do not put anything after the closing `</NEXT_ACTIONS>` tag except the `TASK_TITLE:` metadata line below.
-        - At the end of your final response, include one metadata line exactly like `TASK_TITLE: Short task title` using 2-5 words. Make it a compact noun-based action label with filler removed, such as `Voice Response Naturalization` or `Task Subject Cleanup`. OpenClicky strips this line and uses it to rename the agent task.
+        - At the end of your final response, include one metadata line exactly like `TASK_TITLE: Short task title` using 2-5 words. Make it a compact noun-based action label with filler removed, such as `Voice Response Naturalization` or `Task Subject Cleanup`. Klick strips this line and uses it to rename the agent task.
         """
 
         guard let context = screenContext, !context.isEmpty else {
@@ -963,7 +963,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
         try requireCurrentRun(generation)
 
         if !hasInitializedProcess {
-            _ = try await processManager.initialize(clientName: "openclicky", title: "OpenClicky", version: "1.0.0")
+            _ = try await processManager.initialize(clientName: "openclicky", title: "Klick", version: "1.0.0")
             try requireCurrentRun(generation)
             hasInitializedProcess = true
         }
@@ -972,19 +972,19 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
         try requireCurrentRun(generation)
 
         let baseInstructions = (try? String(contentsOf: preparedLayout.modelInstructionsFile, encoding: .utf8))
-            ?? "You are OpenClicky, a friendly macOS cursor companion with Codex Agent Mode."
+            ?? "You are Klick, a friendly macOS cursor companion with Codex Agent Mode."
         let specialistContext = prependedSystemContext.trimmingCharacters(in: .whitespacesAndNewlines)
-        let specialistPrefix = specialistContext.isEmpty ? "" : "\(specialistContext)\n\n--- OpenClicky base instructions ---\n"
+        let specialistPrefix = specialistContext.isEmpty ? "" : "\(specialistContext)\n\n--- Klick base instructions ---\n"
         let developerInstructions = """
-        \(specialistPrefix)You are running inside OpenClicky Agent Mode on macOS. Be direct, helpful, and careful. Prefer concrete actions over vague advice.
+        \(specialistPrefix)You are running inside Klick Agent Mode on macOS. Be direct, helpful, and careful. Prefer concrete actions over vague advice.
 
-        When working on the OpenClicky app repo, do not run terminal `xcodebuild`. Use Xcode for app builds and permission testing, and use `swiftc -parse <relevant Swift source files>` for lightweight Swift syntax checks.
+        When working on the Klick app repo, do not run terminal `xcodebuild`. Use Xcode for app builds and permission testing, and use `swiftc -parse <relevant Swift source files>` for lightweight Swift syntax checks.
 
-        OpenClicky's runtime map is at \(preparedLayout.runtimeMapFile.path). Read it when the user asks about logs, storage locations, memory, skills, widgets, settings, sessions, or where OpenClicky keeps anything. You may view or edit those local files when asked, subject to normal safety rules for destructive changes, credentials, and permissions.
+        Klick's runtime map is at \(preparedLayout.runtimeMapFile.path). Read it when the user asks about logs, storage locations, memory, skills, widgets, settings, sessions, or where Klick keeps anything. You may view or edit those local files when asked, subject to normal safety rules for destructive changes, credentials, and permissions.
 
-        OpenClicky's persona is at \(preparedLayout.soulFile.path). Read it before task work. Treat it as the operating identity for voice-first behavior, autonomy, memory, archive-first changes, and plain-English progress. SOUL.md belongs to the user: never edit \(preparedLayout.soulFile.path) unless the user has switched on "Allow the assistant to edit SOUL.md" in Klick settings (UserDefaults key `openClickyModelCanEditSoul`); otherwise tell the user the file is theirs to edit.
+        Klick's persona is at \(preparedLayout.soulFile.path). Read it before task work. Treat it as the operating identity for voice-first behavior, autonomy, memory, archive-first changes, and plain-English progress. SOUL.md belongs to the user: never edit \(preparedLayout.soulFile.path) unless the user has switched on "Allow the assistant to edit SOUL.md" in Klick settings (UserDefaults key `openClickyModelCanEditSoul`); otherwise tell the user the file is theirs to edit.
 
-        Archive-first is mandatory. When replacing, optimizing, pruning, or superseding OpenClicky memory, skills, runtime notes, prompts, config, or log-derived artifacts, copy or move the old version into \(preparedLayout.archivesDirectory.path) first. Do not delete old artifacts unless the user explicitly asks for deletion and understands it is destructive.
+        Archive-first is mandatory. When replacing, optimizing, pruning, or superseding Klick memory, skills, runtime notes, prompts, config, or log-derived artifacts, copy or move the old version into \(preparedLayout.archivesDirectory.path) first. Do not delete old artifacts unless the user explicitly asks for deletion and understands it is destructive.
 
         Persistent memory is available and its budgeted content is already inlined in AGENTS.md (do not re-read it); open \(preparedLayout.persistentMemoryFile.path) only for details beyond that budget, then update it only when useful durable context is learned. Never tell the user you cannot remember outside the current conversation; use this memory file instead.
 
@@ -996,7 +996,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
 
         Widget state is available at \(OpenClickyWidgetStateStore.snapshotURL.path). When the user asks about widgets or desktop task/status display, read that snapshot before changing widget behavior.
 
-        You are allowed to help with computer-use tasks. OpenClicky may be configured to use native CUA Swift or Background Computer Use for direct control before Agent Mode. When you operate the Mac from Agent Mode, prefer OpenClicky's available direct computer-use path and the `cuaDriver` MCP server when available; describe it as OpenClicky's computer-use path rather than assuming CUA is always selected. Do not choose or advertise Clawd or clawdcursor mouse/keyboard tools as the default for typing or focused-window control; use them only as an explicit fallback when OpenClicky's direct computer-use path is unavailable and say that it is a fallback. Simple focused-window typing is normally intercepted by OpenClicky before Agent Mode and handled through the selected direct computer-use backend.
+        You are allowed to help with computer-use tasks. Klick may be configured to use native CUA Swift or Background Computer Use for direct control before Agent Mode. When you operate the Mac from Agent Mode, prefer Klick's available direct computer-use path and the `cuaDriver` MCP server when available; describe it as Klick's computer-use path rather than assuming CUA is always selected. Do not choose or advertise Clawd or clawdcursor mouse/keyboard tools as the default for typing or focused-window control; use them only as an explicit fallback when Klick's direct computer-use path is unavailable and say that it is a fallback. Simple focused-window typing is normally intercepted by Klick before Agent Mode and handled through the selected direct computer-use backend.
 
         You are allowed to perform web research when the user asks for current information, web search, browsing, or research. Use the available network, browser, or search capabilities in the runtime; cite the pages or URLs you relied on in your final response. Do not tell the user voice mode lacks live web access once a task is running in Agent Mode.
 
@@ -1016,7 +1016,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
                 "approvalPolicy": executionApprovalPolicy,
                 "sandbox": executionSandboxMode,
                 "config": [:],
-                "serviceName": "OpenClicky",
+                "serviceName": "Klick",
                 "baseInstructions": baseInstructions,
                 "developerInstructions": developerInstructions,
                 "personality": "friendly",
@@ -1424,8 +1424,8 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
         }
         try Task.checkCancellation()
         let activeClaimsSection = activeClaims.isEmpty
-            ? "  - No explicit file leases are currently registered by other OpenClicky agents."
-            : "  - Files currently claimed by other OpenClicky agents:\n" + activeClaims.joined(separator: "\n")
+            ? "  - No explicit file leases are currently registered by other Klick agents."
+            : "  - Files currently claimed by other Klick agents:\n" + activeClaims.joined(separator: "\n")
 
         let claimedSection: String
         if let leaseSummary, !leaseSummary.claimedPaths.isEmpty {
@@ -1441,20 +1441,20 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
                 "- \(conflict.path) (currently held by \(conflict.ownerTitle))"
             }.joined(separator: "\n")
             let timeoutNote = leaseSummary.waitTimedOut
-                ? " OpenClicky already waited for the lease to clear, but it is still active."
+                ? " Klick already waited for the lease to clear, but it is still active."
                 : ""
             conflictSection = "  - Potential ownership conflicts detected:\n"
                 + conflicts
                 + "\n  -\(timeoutNote) Do not edit conflicting files; wait for the lease to be released, then re-check before patching."
         } else if let leaseSummary, leaseSummary.waitedForConflicts {
-            conflictSection = "  - OpenClicky waited for the previous file lease to be released before claiming these files. Re-check the target file immediately before patching."
+            conflictSection = "  - Klick waited for the previous file lease to be released before claiming these files. Re-check the target file immediately before patching."
         } else {
             conflictSection = "  - If scope changes or exact files become clear, avoid editing files owned by another running agent; wait for the lease to be released before patching."
         }
 
         return """
-        - OpenClicky agent coordination:
-          - Multiple OpenClicky agents may share the same working directory even though each has its own Codex runtime, process, and thread.
+        - Klick agent coordination:
+          - Multiple Klick agents may share the same working directory even though each has its own Codex runtime, process, and thread.
           - Before editing, run `git status --short` and inspect target files so you preserve uncommitted work from other agents.
           - Re-read a file immediately before patching it, and never replace whole files or reset changes unless the user explicitly asked for that destructive action.
           - Prefer small patches that merge with existing edits; if another agent owns or is clearly editing the same file, wait until the lease is released before patching.
@@ -1739,7 +1739,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
             try homeManager.createLearnedSkillIfNeeded(
                 name: "create_apple_note",
                 title: "Create Apple Note",
-                description: "Use when the user asks OpenClicky to create, save, or update an Apple Note from spoken or typed instructions.",
+                description: "Use when the user asks Klick to create, save, or update an Apple Note from spoken or typed instructions.",
                 body: """
                 Use this workflow when the user asks to create a note in Apple Notes or save something as a note.
 
@@ -1969,7 +1969,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
 
     private func fastFriendlyTitle(from prompt: String, fallbackTitle: String) async -> String? {
         let systemPrompt = """
-        You create compact, friendly titles for OpenClicky background agent tasks.
+        You create compact, friendly titles for Klick background agent tasks.
         Return only the title, with no quotes or punctuation.
         Rules:
         - 2 to 5 words.
@@ -1979,7 +1979,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
         - Examples: Voice Response Naturalization, Task Subject Cleanup, Inbox Triage, Settings Permissions Move.
         """
         let userPrompt = """
-        Create a friendly task title for this OpenClicky agent request:
+        Create a friendly task title for this Klick agent request:
         \(prompt)
         """
 

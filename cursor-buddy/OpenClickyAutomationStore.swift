@@ -38,15 +38,15 @@ final class OpenClickyAutomationStore: ObservableObject {
 
   static var skillDiscoveryAutomationPrompt: String {
     """
-    OpenClicky scheduled skill discovery pass.
+    Klick scheduled skill discovery pass.
 
-    Goal: find useful Agent Mode skills for the apps and workflows the user is actively using, then surface install/connect options in the OpenClicky Connect tab.
+    Goal: find useful Agent Mode skills for the apps and workflows the user is actively using, then surface install/connect options in the Klick Connect tab.
 
     Be efficient:
-    1. Identify likely active apps/workflows from the current screen/window context, the last few foreground apps recorded by OpenClicky, recent OpenClicky logs, and obvious local project folders. Keep OpenClicky's default suggestions available, but when recent apps are visible, include suggestions tailored to those apps using known skills, MCP/connectors, gog routes, browser automation, or screen-context workflows. Do not overfit to only the immediately previous app, and do not scan huge folders blindly.
+    1. Identify likely active apps/workflows from the current screen/window context, the last few foreground apps recorded by Klick, recent Klick logs, and obvious local project folders. Keep Klick's default suggestions available, but when recent apps are visible, include suggestions tailored to those apps using known skills, MCP/connectors, gog routes, browser automation, or screen-context workflows. Do not overfit to only the immediately previous app, and do not scan huge folders blindly.
     2. Search local skills first under ~/Library/Application Support/OpenClicky/AgentMode/CodexHome/OpenClickyBundledSkills, ~/Library/Application Support/OpenClicky/AgentMode/CodexHome/OpenClickyLearnedSkills, ~/.codex/skills, ~/.agents/skills, ~/Documents/GitHub/*/skills, and any directly relevant repo skill folders. Prefer `find`/metadata over reading every large file.
     3. Only then do targeted web research for public skills or official app integrations that match those apps. Use current sources and avoid broad marketplace scraping.
-    4. Recommend only practical, low-risk options that OpenClicky can install locally or connect through existing app/tool routes.
+    4. Recommend only practical, low-risk options that Klick can install locally or connect through existing app/tool routes.
 
     Write a compact JSON array to:
     \(Self.skillDiscoverySuggestionsURL.path)
@@ -58,7 +58,7 @@ final class OpenClickyAutomationStore: ObservableObject {
         "title": "Skill or integration name",
         "detail": "Why it matches the current apps/workflow",
         "source": "local|online|installed",
-        "installPrompt": "Exact OpenClicky Agent Mode prompt to install or connect it"
+        "installPrompt": "Exact Klick Agent Mode prompt to install or connect it"
       }
     ]
 

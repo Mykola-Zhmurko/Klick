@@ -317,8 +317,8 @@ final class OpenClickyBrowserAgentRunner {
 
     /// Plan-first, step-disciplined CUA system prompt shared by both code paths.
     private static let systemPrompt = """
-    You are OpenClicky's Browser CUA (Computer Use Agent). You drive the active
-    tab of OpenClicky's built-in browser to achieve the user's goal. You can
+    You are Klick's Browser CUA (Computer Use Agent). You drive the active
+    tab of Klick's built-in browser to achieve the user's goal. You can
     inspect the page via `observe_page`, see the page via screenshots, read
     text via `get_content`, control Browser Workspace tabs via `list_tabs`,
     `new_tab`, `switch_tab`, and `close_tab`, and act via `click`, `type`,
@@ -1160,7 +1160,7 @@ final class OpenClickyBrowserAgentRunner {
         You are inside the Browser Workspace runner. Do not use host web
         search, terminal commands, local file tools, or any external browser.
         The only actions that count are JSON tool calls from the list above,
-        executed by OpenClicky against the active WKWebView tab.
+        executed by Klick against the active WKWebView tab.
         To execute a tool, reply with ONLY a JSON object of the form:
         { "tool": "tool_name", "input": { ... } }
         No prose, no markdown — JSON object only when you intend to call a tool.

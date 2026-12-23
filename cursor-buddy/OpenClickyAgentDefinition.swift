@@ -69,7 +69,7 @@ struct OpenClickyAgentDefinition: Identifiable, Equatable {
   /// Codex can read/update them on demand.
   func renderedSystemContext() -> String {
     var parts: [String] = []
-    parts.append("You are operating as the \"\(metadata.displayName)\" specialist OpenClicky agent (slug: \(slug)).")
+    parts.append("You are operating as the \"\(metadata.displayName)\" specialist Klick agent (slug: \(slug)).")
     if !metadata.description.isEmpty {
       parts.append(metadata.description)
     }
@@ -148,7 +148,7 @@ struct OpenClickyAgentDefinition: Identifiable, Equatable {
       let trimmed = skillID.trimmingCharacters(in: .whitespacesAndNewlines)
       guard !trimmed.isEmpty else { return nil }
       guard let normalized = Self.safeSkillID(from: trimmed) else {
-        return "### Skill: \(Self.skillIDPreview(trimmed))\nPath: invalid\n\nOpenClicky skipped this skill because its ID contains unsafe path characters."
+        return "### Skill: \(Self.skillIDPreview(trimmed))\nPath: invalid\n\nKlick skipped this skill because its ID contains unsafe path characters."
       }
       guard !seen.contains(normalized) else { return nil }
       seen.insert(normalized)
@@ -161,7 +161,7 @@ struct OpenClickyAgentDefinition: Identifiable, Equatable {
           let byteCount = (attributes?[.size] as? NSNumber)?.intValue ?? 0
           guard byteCount > 0 else { continue }
           guard byteCount <= Self.maxEmbeddedSkillBytes else {
-            return "### Skill: \(normalized)\nPath: \(skillFile.path)\n\nOpenClicky skipped this SKILL.md because it is too large to embed safely (\(byteCount) bytes)."
+            return "### Skill: \(normalized)\nPath: \(skillFile.path)\n\nKlick skipped this SKILL.md because it is too large to embed safely (\(byteCount) bytes)."
           }
           if let text = try? String(contentsOf: skillFile, encoding: .utf8),
              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -170,7 +170,7 @@ struct OpenClickyAgentDefinition: Identifiable, Equatable {
           }
         }
       }
-      return "### Skill: \(normalized)\nPath: unresolved\n\nOpenClicky could not find this SKILL.md locally. If this skill is required, install or create it before relying on it."
+      return "### Skill: \(normalized)\nPath: unresolved\n\nKlick could not find this SKILL.md locally. If this skill is required, install or create it before relying on it."
     }
   }
 

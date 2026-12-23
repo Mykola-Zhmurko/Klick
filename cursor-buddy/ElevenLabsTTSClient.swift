@@ -1375,7 +1375,7 @@ final class DeepgramVoiceAgentClient {
         }
         let instructions = [
             systemPrompt,
-            "You are in OpenClicky's Deepgram Voice Agent realtime mode. Listen to the user's live microphone audio directly and reply out loud as OpenClicky in one concise spoken answer. Do not claim you will start background work, take care of a task, or start an agent unless the app already routed the turn before you receive it. Do not mention transcription, Whisper, markdown, or [POINT:] tags."
+            "You are in Klick's Deepgram Voice Agent realtime mode. Listen to the user's live microphone audio directly and reply out loud as Klick in one concise spoken answer. Do not claim you will start background work, take care of a task, or start an agent unless the app already routed the turn before you receive it. Do not mention transcription, Whisper, markdown, or [POINT:] tags."
         ].compactMap { $0 }.joined(separator: "\n\n")
 
         var listenProvider: [String: Any] = [

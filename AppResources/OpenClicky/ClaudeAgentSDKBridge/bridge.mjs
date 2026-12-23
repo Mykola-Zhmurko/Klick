@@ -70,7 +70,7 @@ function textFromHistory(history) {
   const lines = ["Recent conversation:"];
   for (const entry of history) {
     if (entry?.user) lines.push(`User: ${entry.user}`);
-    if (entry?.assistant) lines.push(`OpenClicky: ${entry.assistant}`);
+    if (entry?.assistant) lines.push(`Klick: ${entry.assistant}`);
   }
   return lines.join("\n");
 }
@@ -80,7 +80,7 @@ function userMessageFromCommand(command) {
   if (typeof command.systemPrompt === "string" && command.systemPrompt.trim()) {
     content.push({
       type: "text",
-      text: `OpenClicky current voice policy and runtime context for this turn:\n${command.systemPrompt}`
+      text: `Klick current voice policy and runtime context for this turn:\n${command.systemPrompt}`
     });
   }
 
@@ -230,7 +230,7 @@ try {
     model: process.env.OPENCLICKY_CLAUDE_MODEL || "sonnet-5",
     maxTokens: integerFromEnv("OPENCLICKY_CLAUDE_MAX_OUTPUT_TOKENS", 64000),
     cwd: process.env.OPENCLICKY_CLAUDE_CWD || process.cwd(),
-    systemPrompt: process.env.OPENCLICKY_CLAUDE_SYSTEM_PROMPT || "You are OpenClicky.",
+    systemPrompt: process.env.OPENCLICKY_CLAUDE_SYSTEM_PROMPT || "You are Klick.",
     pathToClaudeCodeExecutable: process.env.OPENCLICKY_CLAUDE_EXECUTABLE,
     // Auto-approve the read-only web tools so the voice lane can answer
     // live/current questions inline (weather, prices, news) instead of

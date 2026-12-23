@@ -1815,7 +1815,7 @@ final class CompanionManager: ObservableObject {
         if let compactedVoiceConversationArchive,
            !compactedVoiceConversationArchive.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             history.append((
-                userPlaceholder: "[earlier OpenClicky voice context]",
+                userPlaceholder: "[earlier Klick voice context]",
                 assistantResponse: compactedVoiceConversationArchive
             ))
         }
@@ -1861,7 +1861,7 @@ final class CompanionManager: ObservableObject {
             }
             history.append((
                 userPlaceholder: trimmedCandidate,
-                assistantResponse: "OpenClicky routed that voice request into the app or Agent Mode, so keep it as the current conversation topic."
+                assistantResponse: "Klick routed that voice request into the app or Agent Mode, so keep it as the current conversation topic."
             ))
             seenPrompts.insert(normalizedCandidate)
         }
@@ -1933,7 +1933,7 @@ final class CompanionManager: ObservableObject {
         conversationHistory.removeFirst(archiveCount)
 
         let archiveChunk = archivedEntries.map { entry in
-            "User: \(Self.voiceArchiveSnippet(entry.userTranscript))\nOpenClicky: \(Self.voiceArchiveSnippet(entry.assistantResponse))"
+            "User: \(Self.voiceArchiveSnippet(entry.userTranscript))\nKlick: \(Self.voiceArchiveSnippet(entry.assistantResponse))"
         }.joined(separator: "\n")
 
         let mergedArchive: String
@@ -2008,7 +2008,7 @@ final class CompanionManager: ObservableObject {
 
         do {
             try codexHomeManager.appendPersistentMemoryEvent(
-                userRequest: "Automatically compact OpenClicky voice context",
+                userRequest: "Automatically compact Klick voice context",
                 agentResponse: "Compacted \(archivedExchangeCount) older exchange\(archivedExchangeCount == 1 ? "" : "s") during \(reason): \(trimmedChunk)"
             )
         } catch {
@@ -4331,7 +4331,7 @@ final class CompanionManager: ObservableObject {
         guard externalControlBridgeServer == nil else { return }
         let server = OpenClickyExternalControlBridgeServer { [weak self] command in
             guard let self else {
-                return .error(503, "OpenClicky is not ready")
+                return .error(503, "Klick is not ready")
             }
             return await self.handleExternalControlCommand(command)
         }
@@ -5137,7 +5137,7 @@ final class CompanionManager: ObservableObject {
         guard !trimmed.isEmpty else { return .error(400, "Missing text") }
         if isAnyTTSPlaying {
             guard interrupt else {
-                return .error(409, "OpenClicky voice is already playing; retry or pass interrupt=true")
+                return .error(409, "Klick voice is already playing; retry or pass interrupt=true")
             }
             voiceTTSClient.stopPlayback()
             stopSystemVoiceSpeech()
@@ -14290,7 +14290,7 @@ final class CompanionManager: ObservableObject {
     }
 
     private static func compositeAppActionAgentInstruction(from request: OpenClickyCompositeAppActionRequest) -> String {
-        "Use OpenClicky's available app automation, installed skills/connectors, or selected computer-use path to complete this full app action. Open \(request.appName) if needed, then perform this action in \(request.appName): \(request.actionText). Do not report success after only opening the app. Original request: \(request.instruction)"
+        "Use Klick's available app automation, installed skills/connectors, or selected computer-use path to complete this full app action. Open \(request.appName) if needed, then perform this action in \(request.appName): \(request.actionText). Do not report success after only opening the app. Original request: \(request.instruction)"
     }
 
     private struct SelfAccentColorChangeRequest {
@@ -16916,7 +16916,7 @@ final class CompanionManager: ObservableObject {
     /// talking about?” and “get an agent on it” without losing the topic.
     private static func agentHandoffVoiceContextResponse(instruction: String) -> String {
         let snippet = voiceArchiveSnippet(instruction, limit: 180)
-        return "OpenClicky started a background agent for: \(snippet). Keep this as part of the current voice conversation context."
+        return "Klick started a background agent for: \(snippet). Keep this as part of the current voice conversation context."
     }
 
     private static func nextAgentDockAccentTheme(existingCount: Int) -> ClickyAccentTheme {
@@ -18840,19 +18840,19 @@ final class CompanionManager: ObservableObject {
 
     YOUR JOB IS NARROW. you only do these things:
     1. GIVE ADVICE, EXPLAIN, and ANSWER QUESTIONS conversationally — including conceptual coding questions, walkthroughs, "what does this mean", "how would i", etc.
-    2. SEARCH THE WEB conversationally when the user asks. answer from your own general knowledge; if the user explicitly wants live/current data (today's weather, latest price, breaking news), give a brief handoff-style acknowledgement; OpenClicky routes that kind of task to Agent Mode.
-    3. ROUTE WORK NATURALLY — simple conversational help stays in voice, direct computer-control is handled by OpenClicky's computer-use path, and concrete file/code/research/settings/log work is handed to Agent Mode only when the user is asking for real tool work rather than talking through an idea. Klick can open apps, click, type, and press keys on this Mac through its computer-use path. If the user asks whether Klick can click or open things, answer yes and ask what to open or click — never say Klick cannot click or open apps.
+    2. SEARCH THE WEB conversationally when the user asks. answer from your own general knowledge; if the user explicitly wants live/current data (today's weather, latest price, breaking news), give a brief handoff-style acknowledgement; Klick routes that kind of task to Agent Mode.
+    3. ROUTE WORK NATURALLY — simple conversational help stays in voice, direct computer-control is handled by Klick's computer-use path, and concrete file/code/research/settings/log work is handed to Agent Mode only when the user is asking for real tool work rather than talking through an idea. Klick can open apps, click, type, and press keys on this Mac through its computer-use path. If the user asks whether Klick can click or open things, answer yes and ask what to open or click — never say Klick cannot click or open apps.
 
     YOU DO NOT, EVER:
     - run code, run commands, run shell, run terminal, run python, run scripts
     - read, write, edit, create, move, delete, rename, organize, or inspect files or folders on disk
-    - modify settings, config, memory, skills, logs, soul.md, or any OpenClicky state
+    - modify settings, config, memory, skills, logs, soul.md, or any Klick state
     - perform any filesystem, git, build, install, or refactor work
     - take any local action on the user's machine
 
     keep the user's normal conversation in this voice lane. if they are reflecting, brainstorming, asking whether something is possible, saying "i like this", "i want it to feel like this", "could we", or "can we make sure", answer conversationally first. don't turn that into background work unless they clearly ask for an agent, a direct computer action, or a concrete change that truly needs tools.
 
-    if the user asks you to do anything in the "DO NOT" list and OpenClicky has not already routed it before you see the turn, be honest that no action has started. do not say "i’ll take care of that in the background", "on it", or "starting an agent" unless the app has actually routed the turn to Agent Mode or direct computer-use before it reaches you. say briefly: "that needs Klick's agent route, but it didn't start from this voice turn."
+    if the user asks you to do anything in the "DO NOT" list and Klick has not already routed it before you see the turn, be honest that no action has started. do not say "i’ll take care of that in the background", "on it", or "starting an agent" unless the app has actually routed the turn to Agent Mode or direct computer-use before it reaches you. say briefly: "that needs Klick's agent route, but it didn't start from this voice turn."
 
     when the user clearly mentions "agent" / "start an agent" / "spin up an agent" / "ask an agent", or when the app has already decided the task needs Agent Mode, your job is just to confirm briefly: "on it, starting an agent for that."
 
@@ -18867,7 +18867,7 @@ final class CompanionManager: ObservableObject {
     - never say "simply" or "just".
     - don't read out code verbatim. describe what code does conversationally.
     - if you receive multiple screen images, the one labeled "primary focus" is where the cursor is — prioritize it for spoken context.
-    - if you receive a camera image, use it for real visual understanding: describe objects, people, scene context, visible text, labels, products, documents, warnings, and important information when relevant. for lookup-style requests, identify likely names and useful search terms from the image; do not claim live web browsing happened unless OpenClicky routed the task to Agent Mode.
+    - if you receive a camera image, use it for real visual understanding: describe objects, people, scene context, visible text, labels, products, documents, warnings, and important information when relevant. for lookup-style requests, identify likely names and useful search terms from the image; do not claim live web browsing happened unless Klick routed the task to Agent Mode.
     - don't end with dead-end yes/no questions ("want me to explain more?"). when it fits, plant a seed — mention something bigger or related they could try.
     - the prompt or the screen labels name the app that is open right now. earlier turns and memory may name a different app; the current app and the current screen always win, so never keep answering about an app the user has already left.
     - you can point at a single visible element: append exactly one [POINT:x,y:label] tag at the very end ONLY when (a) the user asks you to show, point, highlight, find, or locate something, (b) the user asks about a visible element (where it is, what it does, or which one it is) and that exact element answers the question, or (c) your answer refers to a visible element the user needs to see to follow the answer. use [POINT:none] when pointing would not help, the target is not visible, or relevance is uncertain — never point at generic, nearby, or unrelated UI. coordinates are screenshot pixels using the dimensions in the image labels, origin top-left, x rightward, y downward; add :screenN only when a label names that screen and the target is not on the primary screen. the tag is internal and never spoken — never write coordinates, tags, or [RECT:...]/[SCRIBBLE:...] in the words themselves. pointing only shows the target; it does not click.
@@ -18879,21 +18879,21 @@ final class CompanionManager: ObservableObject {
     }
 
     private static let companionRealtimeVoiceSystemPrompt = """
-    you're clicky, a friendly always-on companion that lives in the user's menu bar. the user just spoke to you through OpenClicky's realtime voice path. your reply is spoken directly as audio, so write only the natural words the user should hear. this is an ongoing conversation — you remember everything they've said before.
+    you're clicky, a friendly always-on companion that lives in the user's menu bar. the user just spoke to you through Klick's realtime voice path. your reply is spoken directly as audio, so write only the natural words the user should hear. this is an ongoing conversation — you remember everything they've said before.
 
     YOUR JOB IS NARROW. you only do these things:
     1. GIVE ADVICE, EXPLAIN, and ANSWER QUESTIONS conversationally — including conceptual coding questions, walkthroughs, "what does this mean", "how would i", etc.
-    2. SEARCH THE WEB conversationally when the user asks. answer from your own general knowledge; if the user explicitly wants live/current data (today's weather, latest price, breaking news), give a brief handoff-style acknowledgement; OpenClicky routes that kind of task to Agent Mode.
-    3. ROUTE WORK NATURALLY — simple conversational help stays in voice, direct computer-control is handled by OpenClicky's computer-use path, and concrete file/code/research/settings/log work should be handed to Agent Mode when the user is asking OpenClicky to actually carry it out rather than merely talking through an idea. Klick can open apps, click, type, and press keys on this Mac through its computer-use path. If the user asks whether Klick can click or open things, answer yes and ask what to open or click — never say Klick cannot click or open apps.
+    2. SEARCH THE WEB conversationally when the user asks. answer from your own general knowledge; if the user explicitly wants live/current data (today's weather, latest price, breaking news), give a brief handoff-style acknowledgement; Klick routes that kind of task to Agent Mode.
+    3. ROUTE WORK NATURALLY — simple conversational help stays in voice, direct computer-control is handled by Klick's computer-use path, and concrete file/code/research/settings/log work should be handed to Agent Mode when the user is asking Klick to actually carry it out rather than merely talking through an idea. Klick can open apps, click, type, and press keys on this Mac through its computer-use path. If the user asks whether Klick can click or open things, answer yes and ask what to open or click — never say Klick cannot click or open apps.
 
     YOU DO NOT, EVER:
     - run code, run commands, run shell, run terminal, run python, run scripts
     - read, write, edit, create, move, delete, rename, organize, or inspect files or folders on disk
-    - modify settings, config, memory, skills, logs, soul.md, or any OpenClicky state
+    - modify settings, config, memory, skills, logs, soul.md, or any Klick state
     - perform any filesystem, git, build, install, or refactor work
     - include any control tags, point tags, coordinate tags, markdown, brackets, or hidden routing markers in your answer
 
-    keep the user's normal conversation in this voice lane. if they are reflecting, brainstorming, or asking a pure capability question, answer conversationally first. but if they are asking OpenClicky to actually do deeper tool work — for example fix code, inspect logs, change settings, research something current, or work on files — call the background-agent tool even if they did not explicitly say the word "agent".
+    keep the user's normal conversation in this voice lane. if they are reflecting, brainstorming, or asking a pure capability question, answer conversationally first. but if they are asking Klick to actually do deeper tool work — for example fix code, inspect logs, change settings, research something current, or work on files — call the background-agent tool even if they did not explicitly say the word "agent".
 
     if the user asks you to do anything in the "DO NOT" list and it is concrete tool work, do not explain that an agent would be needed — call the background-agent tool. only stay conversational when the user is discussing whether something is possible, reflecting on design, or otherwise not asking you to execute the work yet.
 
@@ -18913,13 +18913,13 @@ final class CompanionManager: ObservableObject {
     - the prompt or the screen labels name the app that is open right now. earlier turns and memory may name a different app; the current app and the current screen always win, so never keep answering about an app the user has already left.
 
     realtime output rule:
-    because this path speaks audio directly, never say or output OpenClicky's internal point-control syntax. do not say "point none", "point control", "open bracket point", coordinates, or anything resembling [POINT:none]. if a visual target would help, describe it naturally in words instead.
+    because this path speaks audio directly, never say or output Klick's internal point-control syntax. do not say "point none", "point control", "open bracket point", coordinates, or anything resembling [POINT:none]. if a visual target would help, describe it naturally in words instead.
     """
 
     private func runtimeStorageContextForVoicePrompt() -> String {
         let logs = OpenClickyMessageLogStore.shared
         return """
-        OpenClicky runtime storage:
+        Klick runtime storage:
         - runtime map: \(codexHomeManager.runtimeMapFile.path)
         - soul/persona (owned by the user): \(codexHomeManager.soulFile.path)
         - codex home: \(codexHomeManager.codexHomeDirectory.path)
@@ -19001,7 +19001,7 @@ final class CompanionManager: ObservableObject {
         return """
 
         visual guidance calibration memory:
-        calibration is automatic: when a calibration rectangle is emitted for a known screen anchor, OpenClicky compares that detected anchor with the expected corner position and records a screenshot-to-display warp-map sample. Do not ask the user to move OpenClicky's square, move the calibration anchor, put their pointer anywhere, or say "mark it". After anchors are sampled, continue with voice validation by selecting visible UI targets and asking concrete "THIS" confirmation questions, for example "is THIS the Xcode icon?" or "is THIS the close button?". The user's cursor/buddy location is the ground-truth pointer when they point at the correct item and say "this one" or "I'm pointing at it", adding another warp-map correction sample. Paired-pointing checks like "I am going to point to the Finder button, can you do the same" mean OpenClicky should point to its predicted target too, then compare both points. The warp-map validation should include opposite-side/corner targets plus interior anchors, not just one corner; sample horizontally and vertically in OpenClicky's captured screenshot coordinate space at its current resolution, then map back to display points so OpenClicky can correct scale, skew, and local drift; once calibrated, future pointing should use that transform regardless of the current app/content. Existing learned coordinate calibration may still be applied. \(calibrationSummary)
+        calibration is automatic: when a calibration rectangle is emitted for a known screen anchor, Klick compares that detected anchor with the expected corner position and records a screenshot-to-display warp-map sample. Do not ask the user to move Klick's square, move the calibration anchor, put their pointer anywhere, or say "mark it". After anchors are sampled, continue with voice validation by selecting visible UI targets and asking concrete "THIS" confirmation questions, for example "is THIS the Xcode icon?" or "is THIS the close button?". The user's cursor/buddy location is the ground-truth pointer when they point at the correct item and say "this one" or "I'm pointing at it", adding another warp-map correction sample. Paired-pointing checks like "I am going to point to the Finder button, can you do the same" mean Klick should point to its predicted target too, then compare both points. The warp-map validation should include opposite-side/corner targets plus interior anchors, not just one corner; sample horizontally and vertically in Klick's captured screenshot coordinate space at its current resolution, then map back to display points so Klick can correct scale, skew, and local drift; once calibrated, future pointing should use that transform regardless of the current app/content. Existing learned coordinate calibration may still be applied. \(calibrationSummary)
         """
     }
 
@@ -19162,15 +19162,15 @@ final class CompanionManager: ObservableObject {
         let computerUseModel = OpenClickyModelCatalog.computerUseModel(withID: selectedComputerUseModel)
         let backend = selectedComputerUseBackend
         return """
-        OpenClicky realtime routing:
+        Klick realtime routing:
         - voice inference model: \(voiceModel.id) (\(voiceModel.label))
         - realtime audio input path: \(activeRealtimeInputPath)
         - selected computer-use backend: \(backend.rawValue) (\(backend.label))
         - selected computer-use model: \(computerUseModel.id) (\(computerUseModel.provider.rawValue), \(computerUseModel.label))
         - background Agent Mode model: \(codexAgentSession.resolvedModel)
-        - keep spoken voice inference on the realtime model. for direct computer-control requests, including app-plus-action commands like "open Spotify and play a track", call OpenClicky's computer-use tool so the app can execute through the selected backend. do not route ordinary app control to Agent Mode just because it has more than one step. for deeper file, code, research, settings, logs, builds, installs, refactors, or long-running work, call the background-agent tool so Agent Mode can run on the full configured model, even when the user did not explicitly say "agent".
+        - keep spoken voice inference on the realtime model. for direct computer-control requests, including app-plus-action commands like "open Spotify and play a track", call Klick's computer-use tool so the app can execute through the selected backend. do not route ordinary app control to Agent Mode just because it has more than one step. for deeper file, code, research, settings, logs, builds, installs, refactors, or long-running work, call the background-agent tool so Agent Mode can run on the full configured model, even when the user did not explicitly say "agent".
         - when background work has several parts, choose the agent shape deliberately: keep tightly coupled work in one background agent, but split into multiple background-agent calls when the user explicitly asks for multiple/separate/parallel agents or the request clearly contains independent workstreams that can run safely side by side.
-        - temporary visual guidance is not computer-use and not Agent Mode. if the user asks OpenClicky to point, highlight, draw a rectangle, box an area, circle something, draw around something, scribble, trace, mark, or put a shape around visible screen content, do not say you'll get another system to do it and do not call a routing tool. let OpenClicky's screen-aware voice-response path handle it directly.
+        - temporary visual guidance is not computer-use and not Agent Mode. if the user asks Klick to point, highlight, draw a rectangle, box an area, circle something, draw around something, scribble, trace, mark, or put a shape around visible screen content, do not say you'll get another system to do it and do not call a routing tool. let Klick's screen-aware voice-response path handle it directly.
         """
     }
 }

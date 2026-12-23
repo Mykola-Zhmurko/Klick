@@ -16,6 +16,6 @@ Scheduled check-ins and pending maintenance for the Specialist Builder agent.
 
 ## Pending
 
-- [ ] Keep specialist creation guidance aligned with OpenClicky Agent Mode skill handling.
+- [ ] Keep specialist creation guidance aligned with Klick Agent Mode skill handling.
 
 ## Done

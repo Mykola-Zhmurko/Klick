@@ -88,7 +88,7 @@ nonisolated final class OpenClickyMessageLogStore: @unchecked Sendable {
             try ensureLogDirectoryExists()
             if !fileManager.fileExists(atPath: agentReviewCommentsFile.path) {
                 let header = """
-                # OpenClicky Log Review Comments
+                # Klick Log Review Comments
 
                 Review comments retain diagnostic metadata and a privacy-filtered source excerpt. They expire automatically; use the live log viewer for current context.
                 """
@@ -124,7 +124,7 @@ nonisolated final class OpenClickyMessageLogStore: @unchecked Sendable {
             try ensureLogDirectoryExists()
             if !fileManager.fileExists(atPath: agentReviewCommentsFile.path) {
                 let header = """
-                # OpenClicky Log Review Comments
+                # Klick Log Review Comments
 
                 Review comments retain diagnostic metadata and a privacy-filtered source excerpt. They expire automatically; use the live log viewer for current context.
                 """
@@ -324,7 +324,7 @@ nonisolated final class OpenClickyMessageLogStore: @unchecked Sendable {
         fallbackEntries: [[String: Any]]
     ) -> String {
         let header = """
-        # OpenClicky Log Review Comments
+        # Klick Log Review Comments
 
         Review comments retain diagnostic metadata and a privacy-filtered source excerpt. They expire automatically; use the live log viewer for current context.
         """

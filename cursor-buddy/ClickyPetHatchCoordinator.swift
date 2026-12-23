@@ -55,7 +55,7 @@ final class ClickyPetHatchCoordinator {
             descLine = "Description: \(description)"
         }
         return """
-        Use the hatch-pet skill to hatch a new Codex pet for OpenClicky.
+        Use the hatch-pet skill to hatch a new Codex pet for Klick.
 
         Name: \(name)
         \(descLine)

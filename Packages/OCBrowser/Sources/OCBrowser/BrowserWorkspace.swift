@@ -2292,7 +2292,7 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
         let currentTab = activeTab
         let origin = Self.browserOriginSummary(for: currentTab.currentURL)
         return """
-        OpenClicky Browser Workspace chat request.
+        Klick Browser Workspace chat request.
 
         Specialist mode: \(specialist.title) - \(specialist.help)
         User request: \(userPrompt)

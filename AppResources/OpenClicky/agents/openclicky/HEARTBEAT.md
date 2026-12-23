@@ -1,4 +1,4 @@
-# HEARTBEAT — OpenClicky default agent
+# HEARTBEAT — Klick default agent
 
 Scheduled check-ins and pending maintenance.
 

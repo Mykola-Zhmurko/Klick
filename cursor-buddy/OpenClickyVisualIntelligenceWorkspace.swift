@@ -1009,7 +1009,7 @@ final class OpenClickyMeetingNotesController: ObservableObject {
         let boundedTranscript = String(transcript.suffix(7_000))
         let boundedPriorNotes = String(priorNotes.suffix(3_000))
         return """
-        You are OpenClicky's live meeting-notes copilot. Use the transcript and any attached camera/screen images to help the user during a meeting.
+        You are Klick's live meeting-notes copilot. Use the transcript and any attached camera/screen images to help the user during a meeting.
 
         Capture state:
         - microphone: \(includeMicrophone ? "on" : "off")
@@ -1030,7 +1030,7 @@ final class OpenClickyMeetingNotesController: ObservableObject {
         - Action items: owner + action when inferable.
         - Useful lookups: names, products, docs, objects, visible text, acronyms, or claims worth looking up. Include likely search terms and why they matter.
         - Visual notes: any important objects, scenes, situations, or text from camera/screen images.
-        - Suggested assists: one or two things OpenClicky could quietly find or prepare next.
+        - Suggested assists: one or two things Klick could quietly find or prepare next.
 
         If there is not enough information yet, say what is missing and keep it short.
         """

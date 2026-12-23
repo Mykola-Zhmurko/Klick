@@ -79,7 +79,7 @@ final class CodexPointDetector {
         var historyLines: [String] = []
         for entry in conversationHistory {
             historyLines.append("User: \(entry.userPlaceholder)")
-            historyLines.append("OpenClicky: \(entry.assistantResponse)")
+            historyLines.append("Klick: \(entry.assistantResponse)")
         }
 
         let prompt = """
@@ -114,7 +114,7 @@ final class CodexPointDetector {
         displayHeightInPoints: Int
     ) async -> CGPoint? {
         let systemPrompt = """
-        You are OpenClicky's screen pointing detector. Look at the screenshot and identify the single visible UI element ONLY when (a) the user asks to show, point, highlight, find, or locate something, (b) the user asks about a visible element (where it is, what it does, or which one it is) and that exact element answers the question, or (c) the answer refers to a visible element the user needs to see to follow it. Do not select unrelated, nearby, generic, decorative, stale, or merely available UI. If the request is conceptual, the target is not visible, or relevance is uncertain, return [POINT:none].
+        You are Klick's screen pointing detector. Look at the screenshot and identify the single visible UI element ONLY when (a) the user asks to show, point, highlight, find, or locate something, (b) the user asks about a visible element (where it is, what it does, or which one it is) and that exact element answers the question, or (c) the answer refers to a visible element the user needs to see to follow it. Do not select unrelated, nearby, generic, decorative, stale, or merely available UI. If the request is conceptual, the target is not visible, or relevance is uncertain, return [POINT:none].
 
         Coordinates must use screenshot pixel space. Origin is top-left, x increases rightward, y increases downward. Return only this exact format:
         [POINT:x,y:label]

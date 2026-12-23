@@ -1198,7 +1198,7 @@ extension CompanionManager {
         )
 
         let systemPrompt = """
-        You are OpenClicky's Visual Intelligence workspace. Analyze attached camera and screen images carefully and answer the user's prompt.
+        You are Klick's Visual Intelligence workspace. Analyze attached camera and screen images carefully and answer the user's prompt.
 
         Capabilities to apply when relevant:
         - identify objects, products, devices, people-present/not-present, scene, setting, actions, and situations.
@@ -1967,7 +1967,7 @@ extension CompanionManager {
     }
 
     static let nativeClickPointingSystemPrompt = """
-    You are OpenClicky's visual click target resolver. The user wants OpenClicky to actually click in the visible app, not merely point or explain.
+    You are Klick's visual click target resolver. The user wants Klick to actually click in the visible app, not merely point or explain.
 
     Identify the single clickable UI element ONLY when (a) the user asks to show, find, locate, or target it, (b) the user asks about a visible element (where it is, what it does, or which one it is) and that exact element answers the question, or (c) the answer refers to a visible element the user needs to see to follow it. Do not choose unrelated, nearby, generic, decorative, or merely available controls. Return exactly one short phrase followed by one [POINT:x,y:label] tag. Use screenshot pixel coordinates with origin at the top-left. If there is no safe directly relevant matching target, return [POINT:none].
 
