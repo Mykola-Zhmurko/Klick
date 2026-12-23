@@ -17,7 +17,7 @@ struct ClickyNextStageParityTests {
 
 
     @Test func wikiManagerIndexesBundledWikiSeedAndSkills() throws {
-        let resourcesRoot = URL(fileURLWithPath: "/Users/jkneen/Documents/GitHub/openclicky/AppResources/OpenClicky", isDirectory: true)
+        let resourcesRoot = URL(fileURLWithPath: "/Users/jkneen/Documents/GitHub/openclicky/AppResources/Klick", isDirectory: true)
 
         let index = try OCCore.WikiManager.Index.load(fromBundledResourcesRoot: resourcesRoot)
 

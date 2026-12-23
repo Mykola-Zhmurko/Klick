@@ -17,7 +17,7 @@ Additional editable source material was found in:
 
 OpenClicky target root:
 
-- `/Users/jkneen/Documents/GitHub/openclicky/AppResources/OpenClicky`
+- `/Users/jkneen/Documents/GitHub/openclicky/AppResources/Klick`
 
 ## Source Bundle Inventory
 
@@ -100,9 +100,9 @@ Skill support files:
 
 OpenClicky currently contains:
 
-- 29 top-level markdown resources under `AppResources/OpenClicky`
+- 29 top-level markdown resources under `AppResources/Klick`
 - 62 bundled skills with `SKILL.md`
-- 200 files under `AppResources/OpenClicky/OpenClickyBundledSkills`
+- 200 files under `AppResources/Klick/OpenClickyBundledSkills`
 - Shared policy folder: `OpenClickyBundledSkills/_shared`
 
 Every source bundled-skill folder name from the installed app is represented in OpenClicky's current bundled-skill tree. There are no source-only `SKILL.md` folders in the installed bundle that are missing from OpenClicky.
@@ -177,6 +177,6 @@ The imported context was normalized for OpenClicky's macOS runtime where the sou
 
 ```sh
 find /Applications/Clicky.app/Contents/Resources -type f \( -iname 'AGENTS.md' -o -iname 'README.md' -o -iname 'SKILL.md' -o -iname '*.md' \) | sort
-diff -qr /Applications/Clicky.app/Contents/Resources/ClickyBundledSkills /Users/jkneen/Documents/GitHub/openclicky/AppResources/OpenClicky/OpenClickyBundledSkills
+diff -qr /Applications/Clicky.app/Contents/Resources/ClickyBundledSkills /Users/jkneen/Documents/GitHub/openclicky/AppResources/Klick/OpenClickyBundledSkills
 find /Users/jkneen/Documents/GitHub/clicky-with-skills/leanring-buddy/skills -type f -name '*.json' | sort
 ```

@@ -43,7 +43,7 @@ Bundle these into your host app target **at the resource root** (matching the ex
 Example copy phase (same style as this repo):
 
 ```sh
-ROOT="${PROJECT_DIR}/AppResources/OpenClicky"
+ROOT="${PROJECT_DIR}/AppResources/Klick"
 DST="${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}"
 mkdir -p "$DST"
 for rel in SOUL.md OpenClickyModelInstructions.md AGENTS.md OpenClickyBundledSkills OpenClickyBundledWikiSeed CodexRuntime ClaudeAgentSDKBridge agent-done.mp3; do

@@ -11,12 +11,12 @@ DerivedData/
 /.xcode-derived-signed-dev
 /recovered
 /ShippedResources
-/AppResources/OpenClicky/ClaudeAgentSDKBridge/node_modules/
+/AppResources/Klick/ClaudeAgentSDKBridge/node_modules/
 
 worker/.dev.vars
 worker/.env
 worker/.env.local
-/AppResources/OpenClicky/CodexRuntime
+/AppResources/Klick/CodexRuntime
 /.codesurf
 /.contex
 /output

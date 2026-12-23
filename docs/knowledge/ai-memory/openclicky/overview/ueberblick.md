@@ -11,7 +11,7 @@ Klick is a native macOS 14.2+ (Apple Silicon) menu-bar AI assistant (`LSUIElemen
 - **VPS working copy (Syncthing mirror):** `/root/syncthing_data/hermes_data/openclicky` (Mac copy: `/Users/mykolazhmurko/Desktop/AI/hermes_data/openclicky`).
 - **Project knowledge (ai-memory, this project):** `analyse/heyclicky-app` (analysis of the commercial HeyClicky app), `verlauf/2026-11` and `verlauf/2026-12` (change journal, 26/11–15/12/2026, German), plus `overview/ueberblick`, `status/wo-sind-wir`, `architecture/wo-was-aendern`, `architecture/lokale-server`, `entscheidungen/uebersicht`, `conventions/regeln`.
 - **Remotes:** `origin` = `jasonkneen/openclicky` (never push), `mine` = `Mykola-Zhmurko/openclickyWithAllModells` (branch `main`; shallow clone needs `git fetch --unshallow origin` before first push).
-- **Swift file count:** **166** `.swift` files total (`cursor-buddy/`: 115, `Packages/`: 39, `cursor-buddyTests/`: 7, `OpenClickyWidgets/`: 3, `cursor-buddyUITests/`: 2). Note: `SKILL.md` mentions ~127 app/test files + packages.
+- **Swift file count:** **166** `.swift` files total (`cursor-buddy/`: 115, `Packages/`: 39, `cursor-buddyTests/`: 7, `KlickWidgets/`: 3, `cursor-buddyUITests/`: 2). Note: `SKILL.md` mentions ~127 app/test files + packages.
 - **10 Local SwiftPM Packages (`Packages/`):**
   - `OCCore` -> `OCUI` -> `OCMarkdown`, `OCMemory`, `OCBrowser` (macOS 26)
   - `OC3D` (`OC3DCore` -> `OCTripo`, macOS 10.15)
@@ -19,4 +19,4 @@ Klick is a native macOS 14.2+ (Apple Silicon) menu-bar AI assistant (`LSUIElemen
   - `OCAutomation` (macOS 10.15)
   - `OCAudioCore` (macOS 10.15)
   - `OCComputerUseCore` (macOS 10.15)
-- **Other folders:** `AppResources/OpenClicky/` (agent instructions, skills, wiki seed, `SOUL.md`), `OpenClickyWidgets/`, `docs/`, `scripts/`, `skills/system/`.
+- **Other folders:** `AppResources/Klick/` (agent instructions, skills, wiki seed, `SOUL.md`), `KlickWidgets/`, `docs/`, `scripts/`, `skills/system/`.

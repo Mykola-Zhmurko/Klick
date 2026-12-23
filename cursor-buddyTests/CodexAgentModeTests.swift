@@ -203,7 +203,7 @@ struct CodexAgentModeTests {
 
     @Test func cuaDriverBundledRuntimeExecutableURLResolvesFromSourceCheckout() throws {
         // In a dev/test run, sourceAppResourcesDirectory() resolves to the
-        // repo's AppResources/OpenClicky, where a real cua-driver binary is
+        // repo's AppResources/Klick, where a real cua-driver binary is
         // checked in. Assert against that shape rather than a fixed absolute
         // path so this doesn't depend on the checkout location.
         let bundled = try #require(CuaDriverMCPConfiguration.bundledRuntimeExecutableURL())

@@ -21,10 +21,10 @@
 		24E363952FB3400600B27AB1 /* GLTFSceneKit in Frameworks */ = {isa = PBXBuildFile; productRef = AA00BB042F6500040039DA55 /* GLTFSceneKit */; };
 		AA00BB032F6500030039DA55 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = AA00BB022F6500020039DA55 /* Sparkle */; };
 		AA00BB072F6500070039DA55 /* FluidAudio in Frameworks */ = {isa = PBXBuildFile; productRef = AA00BB062F6500060039DA55 /* FluidAudio */; };
-		AA20BF010000000000000001 /* OpenClickyWidgetModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA20FR010000000000000001 /* OpenClickyWidgetModels.swift */; };
-		AA20BF020000000000000001 /* OpenClickyWidgetSnapshotReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA20FR020000000000000001 /* OpenClickyWidgetSnapshotReader.swift */; };
-		AA20BF030000000000000001 /* OpenClickyWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA20FR030000000000000001 /* OpenClickyWidgets.swift */; };
-		AA20BF040000000000000001 /* OpenClickyWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = AA20FR060000000000000001 /* OpenClickyWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		AA20BF010000000000000001 /* KlickWidgetModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA20FR010000000000000001 /* KlickWidgetModels.swift */; };
+		AA20BF020000000000000001 /* KlickWidgetSnapshotReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA20FR020000000000000001 /* KlickWidgetSnapshotReader.swift */; };
+		AA20BF030000000000000001 /* KlickWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA20FR030000000000000001 /* KlickWidgets.swift */; };
+		AA20BF040000000000000001 /* KlickWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = AA20FR060000000000000001 /* KlickWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		AA77D0032FBF00010039DA55 /* DynamicNotchKit in Frameworks */ = {isa = PBXBuildFile; productRef = AA77D0022FBF00010039DA55 /* DynamicNotchKit */; };
 /* End PBXBuildFile section */
 
@@ -48,7 +48,7 @@
 			containerPortal = 28F22CB72F56440300A0FC59 /* Project object */;
 			proxyType = 1;
 			remoteGlobalIDString = AA20NT010000000000000001;
-			remoteInfo = OpenClickyWidgets;
+			remoteInfo = KlickWidgets;
 		};
 /* End PBXContainerItemProxy section */
 
@@ -59,7 +59,7 @@
 			dstPath = "";
 			dstSubfolderSpec = 13;
 			files = (
-				AA20BF040000000000000001 /* OpenClickyWidgets.appex in Embed Foundation Extensions */,
+				AA20BF040000000000000001 /* KlickWidgets.appex in Embed Foundation Extensions */,
 			);
 			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -78,12 +78,12 @@
 		28F22CBF2F56440300A0FC59 /* OpenClicky.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = OpenClicky.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		28F22CCC2F56440300A0FC59 /* cursor-buddyTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = "cursor-buddyTests.xctest"; sourceTree = BUILT_PRODUCTS_DIR; };
 		28F22CD62F56440300A0FC59 /* cursor-buddyUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = "cursor-buddyUITests.xctest"; sourceTree = BUILT_PRODUCTS_DIR; };
-		AA20FR010000000000000001 /* OpenClickyWidgetModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenClickyWidgetModels.swift; sourceTree = "<group>"; };
-		AA20FR020000000000000001 /* OpenClickyWidgetSnapshotReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenClickyWidgetSnapshotReader.swift; sourceTree = "<group>"; };
-		AA20FR030000000000000001 /* OpenClickyWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenClickyWidgets.swift; sourceTree = "<group>"; };
-		AA20FR040000000000000001 /* OpenClickyWidgets.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = OpenClickyWidgets.entitlements; sourceTree = "<group>"; };
+		AA20FR010000000000000001 /* KlickWidgetModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KlickWidgetModels.swift; sourceTree = "<group>"; };
+		AA20FR020000000000000001 /* KlickWidgetSnapshotReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KlickWidgetSnapshotReader.swift; sourceTree = "<group>"; };
+		AA20FR030000000000000001 /* KlickWidgets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KlickWidgets.swift; sourceTree = "<group>"; };
+		AA20FR040000000000000001 /* KlickWidgets.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = KlickWidgets.entitlements; sourceTree = "<group>"; };
 		AA20FR050000000000000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
-		AA20FR060000000000000001 /* OpenClickyWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = OpenClickyWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		AA20FR060000000000000001 /* KlickWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = KlickWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -190,7 +190,7 @@
 			isa = PBXGroup;
 			children = (
 				28F22CC12F56440300A0FC59 /* cursor-buddy */,
-				AA20GR010000000000000001 /* OpenClickyWidgets */,
+				AA20GR010000000000000001 /* KlickWidgets */,
 				28F22CCF2F56440300A0FC59 /* cursor-buddyTests */,
 				28F22CD92F56440300A0FC59 /* cursor-buddyUITests */,
 				28F22CC02F56440300A0FC59 /* Products */,
@@ -203,23 +203,23 @@
 			isa = PBXGroup;
 			children = (
 				28F22CBF2F56440300A0FC59 /* OpenClicky.app */,
-				AA20FR060000000000000001 /* OpenClickyWidgets.appex */,
+				AA20FR060000000000000001 /* KlickWidgets.appex */,
 				28F22CCC2F56440300A0FC59 /* cursor-buddyTests.xctest */,
 				28F22CD62F56440300A0FC59 /* cursor-buddyUITests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
 		};
-		AA20GR010000000000000001 /* OpenClickyWidgets */ = {
+		AA20GR010000000000000001 /* KlickWidgets */ = {
 			isa = PBXGroup;
 			children = (
 				AA20FR050000000000000001 /* Info.plist */,
-				AA20FR040000000000000001 /* OpenClickyWidgets.entitlements */,
-				AA20FR010000000000000001 /* OpenClickyWidgetModels.swift */,
-				AA20FR020000000000000001 /* OpenClickyWidgetSnapshotReader.swift */,
-				AA20FR030000000000000001 /* OpenClickyWidgets.swift */,
+				AA20FR040000000000000001 /* KlickWidgets.entitlements */,
+				AA20FR010000000000000001 /* KlickWidgetModels.swift */,
+				AA20FR020000000000000001 /* KlickWidgetSnapshotReader.swift */,
+				AA20FR030000000000000001 /* KlickWidgets.swift */,
 			);
-			path = OpenClickyWidgets;
+			path = KlickWidgets;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -311,9 +311,9 @@
 			productReference = 28F22CD62F56440300A0FC59 /* cursor-buddyUITests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
 		};
-		AA20NT010000000000000001 /* OpenClickyWidgets */ = {
+		AA20NT010000000000000001 /* KlickWidgets */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = 242F6ACB2F9BB61A00E60F11 /* Build configuration list for PBXNativeTarget "OpenClickyWidgets" */;
+			buildConfigurationList = 242F6ACB2F9BB61A00E60F11 /* Build configuration list for PBXNativeTarget "KlickWidgets" */;
 			buildPhases = (
 				AA20SO010000000000000001 /* Sources */,
 				AA20FW010000000000000001 /* Frameworks */,
@@ -323,11 +323,11 @@
 			);
 			dependencies = (
 			);
-			name = OpenClickyWidgets;
+			name = KlickWidgets;
 			packageProductDependencies = (
 			);
-			productName = OpenClickyWidgets;
-			productReference = AA20FR060000000000000001 /* OpenClickyWidgets.appex */;
+			productName = KlickWidgets;
+			productReference = AA20FR060000000000000001 /* KlickWidgets.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
@@ -388,7 +388,7 @@
 			projectRoot = "";
 			targets = (
 				28F22CBE2F56440300A0FC59 /* cursor-buddy */,
-				AA20NT010000000000000001 /* OpenClickyWidgets */,
+				AA20NT010000000000000001 /* KlickWidgets */,
 				28F22CCB2F56440300A0FC59 /* cursor-buddyTests */,
 				28F22CD52F56440300A0FC59 /* cursor-buddyUITests */,
 			);
@@ -444,7 +444,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "set -euo pipefail\nROOT=\"${PROJECT_DIR}/AppResources/OpenClicky\"\nDST=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}\"\nmkdir -p \"$DST\"\nfor rel in SOUL.md OpenClickyModelInstructions.md AGENTS.md ATTRIBUTION.md ClickyBuildInfo.plist skill-suggestion-rules.json OpenClickyBundledSkills OpenClickyBundledWikiSeed CodexRuntime CuaDriverRuntime ClaudeAgentSDKBridge BackgroundComputerUseRuntime agent-done.mp3; do\n  if [ -e \"$ROOT/$rel\" ]; then\n    rm -rf \"$DST/$rel\"\n    /usr/bin/ditto \"$ROOT/$rel\" \"$DST/$rel\"\n  fi\ndone\n";
+			shellScript = "set -euo pipefail\nROOT=\"${PROJECT_DIR}/AppResources/Klick\"\nDST=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}\"\nmkdir -p \"$DST\"\nfor rel in SOUL.md OpenClickyModelInstructions.md AGENTS.md ATTRIBUTION.md ClickyBuildInfo.plist skill-suggestion-rules.json OpenClickyBundledSkills OpenClickyBundledWikiSeed CodexRuntime CuaDriverRuntime ClaudeAgentSDKBridge BackgroundComputerUseRuntime agent-done.mp3; do\n  if [ -e \"$ROOT/$rel\" ]; then\n    rm -rf \"$DST/$rel\"\n    /usr/bin/ditto \"$ROOT/$rel\" \"$DST/$rel\"\n  fi\ndone\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
@@ -474,9 +474,9 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				AA20BF010000000000000001 /* OpenClickyWidgetModels.swift in Sources */,
-				AA20BF020000000000000001 /* OpenClickyWidgetSnapshotReader.swift in Sources */,
-				AA20BF030000000000000001 /* OpenClickyWidgets.swift in Sources */,
+				AA20BF010000000000000001 /* KlickWidgetModels.swift in Sources */,
+				AA20BF020000000000000001 /* KlickWidgetSnapshotReader.swift in Sources */,
+				AA20BF030000000000000001 /* KlickWidgets.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -495,7 +495,7 @@
 		};
 		AA20TD010000000000000001 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
-			target = AA20NT010000000000000001 /* OpenClickyWidgets */;
+			target = AA20NT010000000000000001 /* KlickWidgets */;
 			targetProxy = AA20CP010000000000000001 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
@@ -505,7 +505,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
-				CODE_SIGN_ENTITLEMENTS = OpenClickyWidgets/OpenClickyWidgets.entitlements;
+				CODE_SIGN_ENTITLEMENTS = KlickWidgets/KlickWidgets.entitlements;
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
@@ -517,7 +517,7 @@
 				ENABLE_PREVIEWS = YES;
 				GCC_DYNAMIC_NO_PIC = NO;
 				GCC_OPTIMIZATION_LEVEL = 0;
-				INFOPLIST_FILE = OpenClickyWidgets/Info.plist;
+				INFOPLIST_FILE = KlickWidgets/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
@@ -543,7 +543,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
-				CODE_SIGN_ENTITLEMENTS = OpenClickyWidgets/OpenClickyWidgets.entitlements;
+				CODE_SIGN_ENTITLEMENTS = KlickWidgets/KlickWidgets.entitlements;
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = YES;
@@ -554,7 +554,7 @@
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_HARDENED_RUNTIME = YES;
 				ENABLE_PREVIEWS = YES;
-				INFOPLIST_FILE = OpenClickyWidgets/Info.plist;
+				INFOPLIST_FILE = KlickWidgets/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
@@ -881,7 +881,7 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
-		242F6ACB2F9BB61A00E60F11 /* Build configuration list for PBXNativeTarget "OpenClickyWidgets" */ = {
+		242F6ACB2F9BB61A00E60F11 /* Build configuration list for PBXNativeTarget "KlickWidgets" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				242F6AC92F9BB60800E60F11 /* Debug */,

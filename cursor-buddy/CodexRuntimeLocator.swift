@@ -132,13 +132,13 @@ nonisolated enum CodexRuntimeLocator {
         var candidates: [URL] = [
             sourceRoot
                 .appendingPathComponent("AppResources", isDirectory: true)
-                .appendingPathComponent("OpenClicky", isDirectory: true),
+                .appendingPathComponent("Klick", isDirectory: true),
             sourceRoot
                 .appendingPathComponent("Resources", isDirectory: true)
                 .appendingPathComponent("OpenClicky", isDirectory: true),
             packageRoot
                 .appendingPathComponent("AppResources", isDirectory: true)
-                .appendingPathComponent("OpenClicky", isDirectory: true),
+                .appendingPathComponent("Klick", isDirectory: true),
             packageRoot
                 .appendingPathComponent("Muxy", isDirectory: true)
                 .appendingPathComponent("Resources", isDirectory: true)

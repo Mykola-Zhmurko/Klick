@@ -26,7 +26,7 @@ The product identity is OpenClicky:
 - Voice response: Claude through Anthropic API-key configuration
 - Text-to-speech: ElevenLabs through local key configuration
 - Screen context: ScreenCaptureKit screenshots when the user invokes help
-- Agent Mode: bundled Codex runtime and OpenClicky resource pack in `AppResources/OpenClicky`
+- Agent Mode: bundled Codex runtime and OpenClicky resource pack in `AppResources/Klick`
 
 ## Key Files
 
@@ -39,7 +39,7 @@ The product identity is OpenClicky:
 - `cursor-buddy/CodexHomeManager.swift`: prepares the local Codex home using OpenClicky bundled resources.
 - `cursor-buddy/ClickyCodexConfigTemplate.swift`: renders Codex configuration for OpenClicky Agent Mode.
 - `cursor-buddy/ClickyNextStageParityModels.swift`: knowledge index, permission guide, response-card, and handoff support models.
-- `AppResources/OpenClicky/`: bundled Agent Mode instructions, skills, wiki seed, runtime, and completion sound.
+- `AppResources/Klick/`: bundled Agent Mode instructions, skills, wiki seed, runtime, and completion sound.
 
 ## Configuration
 

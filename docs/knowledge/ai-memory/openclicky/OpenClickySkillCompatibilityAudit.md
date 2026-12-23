@@ -6,7 +6,7 @@ This audit maps bundled OpenClicky skills to the capabilities currently implemen
 
 ## Priority Checklist
 
-1. **Shared policy** — Add and enforce `AppResources/OpenClicky/OpenClickyBundledSkills/_shared/OpenClickySkillCompatibilityPolicy.md` across bundled skills.
+1. **Shared policy** — Add and enforce `AppResources/Klick/OpenClickyBundledSkills/_shared/OpenClickySkillCompatibilityPolicy.md` across bundled skills.
 2. **Visual guidance truthfulness** — Keep screen skills aligned with the implemented bridge: point, multi-cursor markers, captions, screenshot, click, clear, speak, notify, batches, scribble/freehand paths, rectangle highlights, and MCP descriptors. Document scribble and rectangle as supported only when the installed app reports `visual_guidance.scribble` and `visual_guidance.rectangle` as `supported` and exposes `show_scribble`, `show_highlight`, and `show_rectangle`.
 3. **External write approvals** — Require immediate approval for email/message sends, calendar mutations, cloud document edits, deploys, GitHub merges/releases, playlist/library removals, task completions, deletes, moves, and app-control clicks.
 4. **Credential boundaries** — Stop and report missing auth for `gog`, Spotify, Vercel, GitHub, Airtable, Linear, Notion, and similar tools. Do not start OAuth/keychain/passphrase setup unless requested.
@@ -99,7 +99,7 @@ OpenClicky currently implements `[POINT]`, `[RECT]`, and `[SCRIBBLE]` in `Compan
 ### Remaining Mismatches
 
 - Installed Clicky.app still carries the older `ClickyBundledSkills` set: `clicky-artifacts`, `clicky-build-preview`, `clicky-creative-studio`, `clicky-dev-setup-doctor`, `clicky-email-assistant`, `clicky-google-workspace`, `clicky-repo-operator`, `clicky-research-report`, `cua-driver`, `doc`, `frontend-design`, `obsidian`, `pdf`, `spreadsheet`, and `vercel-deploy`.
-- No installed-only bundled skill directories were found when compared against `AppResources/OpenClicky/OpenClickyBundledSkills`.
+- No installed-only bundled skill directories were found when compared against `AppResources/Klick/OpenClickyBundledSkills`.
 - The repo contains additional OpenClicky skills and aliases that are not in the installed bundle, including `_shared`, `openclicky-screen-control`, `openclicky-screen-tour`, `openclicky-guided-tutorials`, and the broader app/integration skill set.
 - The installed executable contains annotation guidance for `TARGET`, `HOVER`, `HIGHLIGHT`, and `SHAPE` tags that OpenClicky does not implement. Treat these as installed-only until the guided annotation parser, state model, overlay rendering, recapture loop, and tests are ported.
 - Because the installed bridge was not reachable, runtime health output could not verify whether a launched instance would report these capabilities as `supported`; the static installed bundle check does not show the expected capability/tool strings.

@@ -279,7 +279,7 @@ final class OpenClickyAgentStore: ObservableObject {
     guard let resourcesURL = Bundle.main.resourceURL else { return }
     let bundledRoot = resourcesURL
       .appendingPathComponent("AppResources", isDirectory: true)
-      .appendingPathComponent("OpenClicky", isDirectory: true)
+      .appendingPathComponent("Klick", isDirectory: true)
       .appendingPathComponent("agents", isDirectory: true)
     guard FileManager.default.fileExists(atPath: bundledRoot.path) else { return }
     let entries = (try? FileManager.default.contentsOfDirectory(atPath: bundledRoot.path)) ?? []

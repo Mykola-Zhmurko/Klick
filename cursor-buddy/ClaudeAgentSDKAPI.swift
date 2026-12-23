@@ -828,7 +828,7 @@ final class ClaudeAgentSDKAPI {
         }
 
         appendBridgeCandidate(URL(
-            fileURLWithPath: "\(fileManager.homeDirectoryForCurrentUser.path)/Documents/GitHub/openclicky/AppResources/OpenClicky/ClaudeAgentSDKBridge",
+            fileURLWithPath: "\(fileManager.homeDirectoryForCurrentUser.path)/Documents/GitHub/openclicky/AppResources/Klick/ClaudeAgentSDKBridge",
             isDirectory: true
         ))
 
@@ -837,7 +837,7 @@ final class ClaudeAgentSDKAPI {
             appendBridgeCandidate(
                 currentDirectory
                     .appendingPathComponent("AppResources", isDirectory: true)
-                    .appendingPathComponent("OpenClicky", isDirectory: true)
+                    .appendingPathComponent("Klick", isDirectory: true)
                     .appendingPathComponent("ClaudeAgentSDKBridge", isDirectory: true)
             )
             let parent = currentDirectory.deletingLastPathComponent()
