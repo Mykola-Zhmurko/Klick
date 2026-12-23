@@ -91,6 +91,7 @@ Do not delete `ClaudeAPI.swift` or the HTTP path — it is the deliberate fallba
 - **Input from another app keeps that app as context:** `OpenClickyInputFocusReturn` (in `OpenClickyDynamicNotchKitBridge.swift`) remembers the foreign frontmost app before `OpenClickyInputActivation.restore()`; `routeFinalVoiceTranscriptActionIfNeeded` calls `restorePreviousAppIfNeeded()`, and `currentAppSkillContextPrompt`, `CompanionScreenCaptureUtility` and `OpenClickyComputerUseWindowEnumerator.frontmostTargetWindow` read `OpenClickyInputFocusReturn.contextApp` instead of `NSWorkspace.shared.frontmostApplication`. Pending app is cleared only when Klick's own main panel opens.
 - Click commands that name the app ("klicke in Safari auf X") are parsed by `nativeClickRequest`, and the Codex pointing path falls back to the configured OpenAI-compatible cloud endpoint when the Codex detector throws, returns nothing, or returns no `[POINT:`/`[REF:` tag (`native_cua.pointing.codex_fallback`).
 - The notch/status pill shows the target app from `OpenClickyInputFocusReturn.contextApp`: Klick's own icon and name appear only when Klick's own window (main panel/settings) is the working app, while a remembered foreign app wins whenever Klick is front only to take input.
+- Models settings offers "Mac voice" (TTS via `AVSpeechSynthesizer`, `OpenClickyTTSProvider.systemVoice`) and "Mac speech" (STT via `AppleSpeechTranscriptionProvider`, `BuddyTranscriptionProviderID.appleSpeech`) as built-in macOS options requiring no server and no API key.
 
 ## Verification
 

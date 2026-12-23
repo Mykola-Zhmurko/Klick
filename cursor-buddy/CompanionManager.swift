@@ -871,7 +871,7 @@ final class CompanionManager: ObservableObject {
 
     @MainActor
     private func warmRealtimeVoiceInputIfNeeded(reason: String) {
-        guard !shouldUseLocalMLXAudioTTS && !shouldUseSystemVoiceTTSForCustomEndpoint else { return }
+        guard !shouldUseLocalMLXAudioTTS && !shouldUseSystemVoiceTTS else { return }
         guard !shouldBypassOpenAIRealtimeForCustomEndpoint else { return }
         guard !hasCompletedRealtimeVoiceInputWarmupThisLaunch,
               realtimeVoiceInputWarmupTask == nil else { return }
@@ -985,7 +985,7 @@ final class CompanionManager: ObservableObject {
     /// short system responses.
     var voiceTTSClient: any OpenClickyTTSClient {
         switch effectiveTTSProvider {
-        case .localMLXAudio, .localEndpoint, .mainModel, .cloud: return localMLXAudioTTSClient
+        case .localMLXAudio, .localEndpoint, .mainModel, .cloud, .systemVoice: return localMLXAudioTTSClient
         case .openAIRealtime: return openAIRealtimeSpeechClient
         case .elevenLabs: return elevenLabsTTSClient
         case .cartesia:   return cartesiaTTSClient
@@ -998,11 +998,12 @@ final class CompanionManager: ObservableObject {
     /// `markRequestStageCompleted` so request logs report the provider
     /// that actually handled the audio (not a hardcoded "ElevenLabs").
     var activeTTSControllerName: String {
-        if shouldUseSystemVoiceTTSForCustomEndpoint {
+        if shouldUseSystemVoiceTTS {
             return "AVSpeechSynthesizer"
         }
         switch effectiveTTSProvider {
         case .localMLXAudio, .localEndpoint, .mainModel, .cloud: return "LocalMLXAudioTTSClient"
+        case .systemVoice: return "AVSpeechSynthesizer"
         case .openAIRealtime: return "OpenAIRealtimeSpeechClient"
         case .elevenLabs: return "ElevenLabsTTSClient"
         case .cartesia:   return "CartesiaTTSClient"
@@ -1012,11 +1013,12 @@ final class CompanionManager: ObservableObject {
     }
 
     private var activeTTSExecutionMethodSpeakText: String {
-        if shouldUseSystemVoiceTTSForCustomEndpoint {
+        if shouldUseSystemVoiceTTS {
             return "AVSpeechSynthesizer.speak"
         }
         switch effectiveTTSProvider {
         case .localMLXAudio, .localEndpoint, .mainModel, .cloud: return "LocalMLXAudioTTSClient.speakText"
+        case .systemVoice: return "AVSpeechSynthesizer.speak"
         case .openAIRealtime: return "OpenAIRealtimeSpeechClient.speakText"
         case .elevenLabs: return "ElevenLabsTTSClient.speakText"
         case .cartesia:   return "CartesiaTTSClient.speakText"
@@ -1026,11 +1028,12 @@ final class CompanionManager: ObservableObject {
     }
 
     var activeTTSExecutionMethodBeginStreaming: String {
-        if shouldUseSystemVoiceTTSForCustomEndpoint {
+        if shouldUseSystemVoiceTTS {
             return "AVSpeechSynthesizer.speak"
         }
         switch effectiveTTSProvider {
         case .localMLXAudio, .localEndpoint, .mainModel, .cloud: return "LocalMLXAudioTTSClient.speakText"
+        case .systemVoice: return "AVSpeechSynthesizer.speak"
         case .openAIRealtime: return "OpenAIRealtimeSpeechClient.beginStreamingResponse"
         case .elevenLabs: return "ElevenLabsTTSClient.beginStreamingResponse"
         case .cartesia:   return "CartesiaTTSClient.beginStreamingResponse"
@@ -1074,6 +1077,9 @@ final class CompanionManager: ObservableObject {
         }
         if selectedTTSProvider == .cloud {
             return .cloud
+        }
+        if selectedTTSProvider == .systemVoice {
+            return .systemVoice
         }
         return selectedTTSProvider
     }
@@ -1478,7 +1484,7 @@ final class CompanionManager: ObservableObject {
     func setTTSProvider(_ provider: OpenClickyTTSProvider) {
         let resolvedProvider = OpenClickyTTSProvider.resolve(provider.rawValue)
         guard selectedTTSProvider != resolvedProvider else {
-            if resolvedProvider == .localMLXAudio || resolvedProvider == .localEndpoint || resolvedProvider == .mainModel || resolvedProvider == .cloud {
+            if resolvedProvider == .localMLXAudio || resolvedProvider == .localEndpoint || resolvedProvider == .mainModel || resolvedProvider == .cloud || resolvedProvider == .systemVoice {
                 DispatchQueue.main.async { [weak self] in
                     self?.syncLocalMLXAudioServerLifecycle()
                 }
@@ -1498,7 +1504,7 @@ final class CompanionManager: ObservableObject {
             if resolvedProvider == .deepgram {
                 self.invalidateDeepgramTTSClient(reason: "tts_provider_switched")
             }
-            if !self.shouldUseLocalMLXAudioTTS && !self.shouldUseSystemVoiceTTSForCustomEndpoint && self.effectiveTTSProvider != .cloud && self.effectiveTTSProvider != .localEndpoint {
+            if !self.shouldUseLocalMLXAudioTTS && !self.shouldUseSystemVoiceTTS && self.effectiveTTSProvider != .cloud && self.effectiveTTSProvider != .localEndpoint {
                 self.voiceTTSClient.warmUpConnection()
                 FillerPhraseLibrary.shared.prepare(client: self.voiceTTSClient)
             }
@@ -1510,7 +1516,7 @@ final class CompanionManager: ObservableObject {
         let resolvedModel = OpenClickyModelCatalog.speechModel(withID: model).id
         selectedSpeechModel = resolvedModel
         UserDefaults.standard.set(resolvedModel, forKey: "openClickySpeechModel")
-        if selectedTTSProvider != .localMLXAudio && selectedTTSProvider != .localEndpoint && selectedTTSProvider != .mainModel && selectedTTSProvider != .cloud {
+        if selectedTTSProvider != .localMLXAudio && selectedTTSProvider != .localEndpoint && selectedTTSProvider != .mainModel && selectedTTSProvider != .cloud && selectedTTSProvider != .systemVoice {
             openAIRealtimeSpeechClient.model = resolvedModel
             setTTSProvider(.openAIRealtime)
             warmRealtimeVoiceInputIfNeeded(reason: "speech_model_selected")
@@ -2106,7 +2112,11 @@ final class CompanionManager: ObservableObject {
     }
 
     var shouldBypassOpenAIRealtimeForLocalAudio: Bool {
-        shouldUseLocalMLXAudioTTS || shouldUseSystemVoiceTTSForCustomEndpoint || shouldBypassOpenAIRealtimeForCustomEndpoint
+        shouldUseLocalMLXAudioTTS || shouldUseSystemVoiceTTS || shouldBypassOpenAIRealtimeForCustomEndpoint
+    }
+
+    var shouldUseSystemVoiceTTS: Bool {
+        selectedTTSProvider == .systemVoice || shouldUseSystemVoiceTTSForCustomEndpoint
     }
 
     var shouldUseSystemVoiceTTSForCustomEndpoint: Bool {
@@ -2309,7 +2319,7 @@ final class CompanionManager: ObservableObject {
         _ text: String,
         onPlaybackStarted: (() -> Void)? = nil
     ) async throws {
-        if shouldUseSystemVoiceTTSForCustomEndpoint {
+        if shouldUseSystemVoiceTTS {
             try await speakWithSystemVoice(text, onPlaybackStarted: onPlaybackStarted)
         } else {
             try await voiceTTSClient.speakText(text, onPlaybackStarted: onPlaybackStarted)
@@ -4211,7 +4221,7 @@ final class CompanionManager: ObservableObject {
         // Sync local server lifecycles so built-in servers start only when needed and
         // stop (including any leftover external processes) when unused.
         syncLocalMLXAudioServerLifecycle(stopReason: "startup")
-        if !shouldUseLocalMLXAudioTTS && !shouldUseSystemVoiceTTSForCustomEndpoint && effectiveTTSProvider != .cloud && effectiveTTSProvider != .localEndpoint {
+        if !shouldUseLocalMLXAudioTTS && !shouldUseSystemVoiceTTS && effectiveTTSProvider != .cloud && effectiveTTSProvider != .localEndpoint {
             voiceTTSClient.warmUpConnection()
             FillerPhraseLibrary.shared.prepare(client: voiceTTSClient)
         }
@@ -6246,7 +6256,7 @@ final class CompanionManager: ObservableObject {
             "model": resolvedExecutionModelID,
             "modelProvider": executionModel.provider.rawValue,
             "maxOutputTokens": executionModel.maxOutputTokens,
-            "playbackEngine": shouldUseSystemVoiceTTSForCustomEndpoint ? "system_voice" : effectiveTTSProvider.rawValue,
+            "playbackEngine": shouldUseSystemVoiceTTS ? "system_voice" : effectiveTTSProvider.rawValue,
             "playbackController": activeTTSControllerName,
             "speechModel": selectedSpeechModel,
             "speechVoice": activeRealtimeSpeechVoiceID
@@ -6697,7 +6707,7 @@ final class CompanionManager: ObservableObject {
     }
 
     var shouldUseBidirectionalRealtimeVoiceInput: Bool {
-        if shouldUseLocalMLXAudioTTS || shouldUseSystemVoiceTTSForCustomEndpoint {
+        if shouldUseLocalMLXAudioTTS || shouldUseSystemVoiceTTS {
             return false
         }
         let model = OpenClickyModelCatalog.voiceResponseModel(withID: selectedModel)
@@ -11892,7 +11902,7 @@ final class CompanionManager: ObservableObject {
 
             do {
                 let shouldSpeak = self.shouldSpeakCurrentResponse
-                let useSystemVoiceTTS = self.shouldUseSystemVoiceTTSForCustomEndpoint
+                let useSystemVoiceTTS = self.shouldUseSystemVoiceTTS
                 let useLocalMLXAudioTTS = self.shouldUseLocalMLXAudioTTS
                 let markAudioStarted: @MainActor () -> Void = {
                     guard !didMarkAudioStarted else { return }

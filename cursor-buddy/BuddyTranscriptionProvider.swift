@@ -37,7 +37,7 @@ enum BuddyTranscriptionProviderID: String, CaseIterable, Identifiable {
         case .parakeet:
             return "Parakeet"
         case .appleSpeech:
-            return "Apple Speech"
+            return "Mac speech"
         case .assemblyAI:
             return "AssemblyAI"
         case .deepgram:
@@ -62,7 +62,7 @@ enum BuddyTranscriptionProviderID: String, CaseIterable, Identifiable {
         case .parakeet:
             return "Local Parakeet"
         case .appleSpeech:
-            return "On-device Apple"
+            return "Built-in macOS speech recognition. No server, no API key."
         case .assemblyAI:
             return "Streaming"
         case .deepgram:
@@ -133,8 +133,8 @@ enum BuddyTranscriptionProviderFactory {
     }
 
     static func providerIDsForSelectionGrid() -> [BuddyTranscriptionProviderID] {
-        // Listening choices: Main model, Cloud, and Local endpoint (local, no API key).
-        [.mainModel, .cloud, .localEndpoint]
+        // Listening choices: Main model, Cloud, Local endpoint, and built-in Mac speech.
+        [.mainModel, .cloud, .localEndpoint, .appleSpeech]
     }
 
     static func selectedProviderID() -> BuddyTranscriptionProviderID {
@@ -149,6 +149,9 @@ enum BuddyTranscriptionProviderFactory {
         }
         if rawValue == BuddyTranscriptionProviderID.cloud.rawValue {
             return .cloud
+        }
+        if rawValue == BuddyTranscriptionProviderID.appleSpeech.rawValue {
+            return .appleSpeech
         }
         return .localMLXAudio
     }
@@ -210,6 +213,13 @@ enum BuddyTranscriptionProviderFactory {
                 requestedProviderID: .cloud,
                 displayedProviderID: .cloud,
                 provider: provider
+            )
+        }
+        if preferredProvider == .appleSpeech {
+            return ProviderSelection(
+                requestedProviderID: .appleSpeech,
+                displayedProviderID: .appleSpeech,
+                provider: AppleSpeechTranscriptionProvider()
             )
         }
         if preferredProvider == .mainModel {

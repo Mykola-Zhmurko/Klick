@@ -336,7 +336,7 @@ extension CompanionManager {
                 let ttsStartedAt = Date()
                 var didMarkAudioStarted = false
 
-                let useSystemVoiceTTS = self.shouldUseSystemVoiceTTSForCustomEndpoint
+                let useSystemVoiceTTS = self.shouldUseSystemVoiceTTS
                 let useLocalMLXAudioTTS = self.shouldUseLocalMLXAudioTTS
                 let markAudioStarted: @MainActor () -> Void = {
                     guard !didMarkAudioStarted else { return }
@@ -1553,7 +1553,7 @@ extension CompanionManager {
         switch ttsProvider {
         case .cartesia, .elevenLabs, .microsoftEdge, .deepgram:
             return wordCount >= 6
-        case .openAIRealtime, .localMLXAudio, .localEndpoint, .mainModel, .cloud:
+        case .openAIRealtime, .localMLXAudio, .localEndpoint, .mainModel, .cloud, .systemVoice:
             return false
         }
     }

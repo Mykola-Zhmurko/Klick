@@ -1677,7 +1677,7 @@ struct OpenClickySettingsView: View {
     }
 
     private var visiblePlaybackProviders: [OpenClickyTTSProvider] {
-        [.mainModel, .cloud, .localEndpoint]
+        [.mainModel, .cloud, .localEndpoint, .systemVoice]
     }
 
     private func visibleTTSSource(_ provider: OpenClickyTTSProvider) -> OpenClickyTTSProvider {
@@ -1788,6 +1788,7 @@ struct OpenClickySettingsView: View {
         case .localEndpoint: return companionManager.effectiveTTSModelID ?? "Local"
         case .cloud: return companionManager.effectiveTTSModelID ?? "Cloud"
         case .mainModel: return voiceRouteThinkLabel
+        case .systemVoice: return OpenClickyTTSProvider.systemVoice.displayName
         case .openAIRealtime: return OpenClickyModelCatalog.speechModel(withID: companionManager.selectedSpeechModel).label
         case .elevenLabs, .cartesia, .deepgram, .microsoftEdge: return companionManager.selectedTTSProvider.displayName
         }
@@ -2096,6 +2097,8 @@ struct OpenClickySettingsView: View {
             return "Uses the main model's endpoint and model for speech."
         case .cloud:
             return "Uses your cloud speech model."
+        case .systemVoice:
+            return "Built-in macOS voice. No server, no API key."
         case .openAIRealtime:
             return "Spoken via OpenAI Realtime."
         case .elevenLabs:

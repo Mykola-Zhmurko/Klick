@@ -1793,6 +1793,7 @@ nonisolated enum OpenClickyTTSProvider: String, CaseIterable, Identifiable {
     case localEndpoint = "local_endpoint"
     case mainModel = "main_model"
     case cloud = "cloud"
+    case systemVoice = "system_voice"
     case openAIRealtime = "openai_realtime"
     case elevenLabs = "elevenlabs"
     case cartesia = "cartesia"
@@ -1805,6 +1806,7 @@ nonisolated enum OpenClickyTTSProvider: String, CaseIterable, Identifiable {
         case .localEndpoint: return "Local"
         case .mainModel: return "Main model"
         case .cloud: return "Cloud"
+        case .systemVoice: return "Mac voice"
         case .openAIRealtime: return "GPT Realtime"
         case .elevenLabs: return "ElevenLabs"
         case .cartesia: return "Cartesia"
@@ -1821,6 +1823,9 @@ nonisolated enum OpenClickyTTSProvider: String, CaseIterable, Identifiable {
         }
         if raw == OpenClickyTTSProvider.cloud.rawValue {
             return .cloud
+        }
+        if raw == OpenClickyTTSProvider.systemVoice.rawValue {
+            return .systemVoice
         }
         // Built-in / cloud TTS providers are disabled; local mlx-audio is the default active TTS provider.
         return .localMLXAudio
