@@ -6,7 +6,7 @@ import OCMarkdown
 final class OpenClickyLogViewerWindowManager {
     private let windowController = OpenClickyManagedWindowController<OpenClickyLogViewerView>(
         configuration: .init(
-            title: "OpenClicky Logs",
+            title: "Klick Logs",
             size: NSSize(width: 1120, height: 720),
             minSize: NSSize(width: 940, height: 580),
             cornerRadius: 22
@@ -114,7 +114,7 @@ struct OpenClickyLogViewerView: View {
     private var fileSidebar: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Log Files")
-                .font(.system(size: 16, weight: .semibold))
+                .clickyInterfaceFont(size: 16, weight: .semibold)
                 .padding(.horizontal, 14)
                 .padding(.top, 16)
 
@@ -126,9 +126,9 @@ struct OpenClickyLogViewerView: View {
                         } label: {
                             HStack {
                                 Image(systemName: "doc.text")
-                                    .font(.system(size: 13, weight: .medium))
+                                    .clickyInterfaceFont(size: 13, weight: .medium)
                                 Text(fileURL.lastPathComponent)
-                                    .font(.system(size: 12, weight: .medium))
+                                    .clickyInterfaceFont(size: 12, weight: .medium)
                                     .lineLimit(1)
                                 Spacer()
                             }
@@ -167,7 +167,7 @@ struct OpenClickyLogViewerView: View {
                 }
             }
             .buttonStyle(.borderless)
-            .font(.system(size: 12, weight: .medium))
+            .clickyInterfaceFont(size: 12, weight: .medium)
             .padding(.horizontal, 14)
             .padding(.bottom, 14)
         }
@@ -207,12 +207,12 @@ struct OpenClickyLogViewerView: View {
 
             HStack {
                 Text("\(filteredEntries.count) of \(entries.count) entries")
-                    .font(.system(size: 12, weight: .medium))
+                    .clickyInterfaceFont(size: 12, weight: .medium)
                     .foregroundColor(.secondary)
                 Spacer()
                 if !statusMessage.isEmpty {
                     Text(statusMessage)
-                        .font(.system(size: 12, weight: .medium))
+                        .clickyInterfaceFont(size: 12, weight: .medium)
                         .foregroundColor(.secondary)
                 }
             }
@@ -228,24 +228,24 @@ struct OpenClickyLogViewerView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
                         Text(entry.event)
-                            .font(.system(size: 12, weight: .semibold))
+                            .clickyInterfaceFont(size: 12, weight: .semibold)
                             .lineLimit(1)
                         Spacer()
                         Text(entry.direction)
-                            .font(.system(size: 10, weight: .medium))
+                            .clickyInterfaceFont(size: 10, weight: .medium)
                             .foregroundColor(.secondary)
                     }
 
                     HStack(spacing: 8) {
                         Text(entry.lane)
-                            .font(.system(size: 10, weight: .medium))
+                            .clickyInterfaceFont(size: 10, weight: .medium)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
                             .background(
                                 Capsule().fill(Color.accentColor.opacity(0.14))
                             )
                         Text(entry.timestamp)
-                            .font(.system(size: 10, weight: .regular))
+                            .clickyInterfaceFont(size: 10, weight: .regular)
                             .foregroundColor(.secondary)
                             .lineLimit(1)
                     }
@@ -273,10 +273,10 @@ struct OpenClickyLogViewerView: View {
             } else {
                 VStack(spacing: 8) {
                     Image(systemName: "doc.text.magnifyingglass")
-                        .font(.system(size: 32, weight: .regular))
+                        .clickyInterfaceFont(size: 32, weight: .regular)
                         .foregroundColor(.secondary)
                     Text("No log entry selected")
-                        .font(.system(size: 14, weight: .medium))
+                        .clickyInterfaceFont(size: 14, weight: .medium)
                         .foregroundColor(.secondary)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -288,21 +288,21 @@ struct OpenClickyLogViewerView: View {
     private func header(for entry: OpenClickyLogViewerEntry) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(entry.event)
-                .font(.system(size: 18, weight: .semibold))
+                .clickyInterfaceFont(size: 18, weight: .semibold)
             HStack(spacing: 8) {
                 metadataPill(entry.lane)
                 metadataPill(entry.direction)
                 metadataPill("\(entry.sourceFileURL.lastPathComponent):\(entry.sourceLineNumber)")
             }
             Text(entry.timestamp)
-                .font(.system(size: 12, weight: .regular))
+                .clickyInterfaceFont(size: 12, weight: .regular)
                 .foregroundColor(.secondary)
         }
     }
 
     private func metadataPill(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: 11, weight: .medium))
+            .clickyInterfaceFont(size: 11, weight: .medium)
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
             .background(
@@ -314,7 +314,7 @@ struct OpenClickyLogViewerView: View {
     private func jsonBlock(title: String, text: String) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title)
-                .font(.system(size: 12, weight: .semibold))
+                .clickyInterfaceFont(size: 12, weight: .semibold)
                 .foregroundColor(.secondary)
             ScrollView(.horizontal) {
                 Text(text.isEmpty ? "{}" : text)
@@ -337,10 +337,10 @@ struct OpenClickyLogViewerView: View {
     private func commentEditor(for entry: OpenClickyLogViewerEntry) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Flag For Agent")
-                .font(.system(size: 12, weight: .semibold))
+                .clickyInterfaceFont(size: 12, weight: .semibold)
                 .foregroundColor(.secondary)
             TextEditor(text: $commentText)
-                .font(.system(size: 12, weight: .regular))
+                .clickyInterfaceFont(size: 12, weight: .regular)
                 .frame(minHeight: 82)
                 .scrollContentBackground(.hidden)
                 .background(Color(nsColor: .textBackgroundColor))
@@ -349,8 +349,8 @@ struct OpenClickyLogViewerView: View {
                         .stroke(Color.primary.opacity(0.08), lineWidth: 1)
                 )
             HStack {
-                Text("Saved comments are written to \(OpenClickyMessageLogStore.shared.agentReviewCommentsFile.path)")
-                    .font(.system(size: 11, weight: .regular))
+                Text("Saved comments are written to Klick's logs folder.")
+                    .clickyInterfaceFont(size: 11, weight: .regular)
                     .foregroundColor(.secondary)
                     .lineLimit(2)
                 Spacer()
@@ -367,29 +367,29 @@ struct OpenClickyLogViewerView: View {
     private var reviewCommentList: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Recent Comments")
-                .font(.system(size: 12, weight: .semibold))
+                .clickyInterfaceFont(size: 12, weight: .semibold)
                 .foregroundColor(.secondary)
 
             if reviewComments.isEmpty {
                 Text("No flagged log comments yet.")
-                    .font(.system(size: 12, weight: .regular))
+                    .clickyInterfaceFont(size: 12, weight: .regular)
                     .foregroundColor(.secondary)
             } else {
                 ForEach(reviewComments.prefix(6)) { comment in
                     VStack(alignment: .leading, spacing: 5) {
                         HStack {
                             Text(comment.event)
-                                .font(.system(size: 12, weight: .semibold))
+                                .clickyInterfaceFont(size: 12, weight: .semibold)
                             Spacer()
                             Text(comment.source)
-                                .font(.system(size: 11, weight: .regular))
+                                .clickyInterfaceFont(size: 11, weight: .regular)
                                 .foregroundColor(.secondary)
                         }
                         Text(comment.comment)
-                            .font(.system(size: 12, weight: .regular))
+                            .clickyInterfaceFont(size: 12, weight: .regular)
                             .foregroundColor(.primary)
                         Text(comment.createdAt)
-                            .font(.system(size: 10, weight: .regular))
+                            .clickyInterfaceFont(size: 10, weight: .regular)
                             .foregroundColor(.secondary)
                     }
                     .padding(10)

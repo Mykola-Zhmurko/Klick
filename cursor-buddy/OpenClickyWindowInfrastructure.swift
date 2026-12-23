@@ -60,6 +60,50 @@ final class OpenClickyLiquidGlassBackdropView: NSView {
         true
     }
 
+    var usesSolidThemeBackground = false {
+        didSet {
+            updateLiquidGlassState()
+        }
+    }
+
+    var usesFullscreenWindowedBackground = false {
+        didSet {
+            updateLiquidGlassState()
+        }
+    }
+
+    private var isDarkAppearance: Bool {
+        effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+    }
+
+    private var fullscreenBackdropTopColor: NSColor {
+        if isDarkAppearance {
+            return NSColor(srgbRed: 0x12 / 255.0, green: 0x16 / 255.0, blue: 0x1C / 255.0, alpha: 1.0)
+        }
+        return NSColor(srgbRed: 0x81 / 255.0, green: 0x8D / 255.0, blue: 0x9D / 255.0, alpha: 1.0)
+    }
+
+    private func fullscreenGradient() -> NSGradient? {
+        if isDarkAppearance {
+            return NSGradient(colorsAndLocations:
+                (NSColor(srgbRed: 0x14 / 255.0, green: 0x1A / 255.0, blue: 0x22 / 255.0, alpha: 1.0), 0.00),
+                (NSColor(srgbRed: 0x1B / 255.0, green: 0x22 / 255.0, blue: 0x2C / 255.0, alpha: 1.0), 0.35),
+                (NSColor(srgbRed: 0x15 / 255.0, green: 0x1B / 255.0, blue: 0x24 / 255.0, alpha: 1.0), 0.58),
+                (NSColor(srgbRed: 0x1E / 255.0, green: 0x33 / 255.0, blue: 0x55 / 255.0, alpha: 1.0), 0.74),
+                (NSColor(srgbRed: 0x22 / 255.0, green: 0x3B / 255.0, blue: 0x62 / 255.0, alpha: 1.0), 0.82),
+                (fullscreenBackdropTopColor, 1.00)
+            )
+        }
+        return NSGradient(colorsAndLocations:
+            (NSColor(srgbRed: 0xCE / 255.0, green: 0xDB / 255.0, blue: 0xEA / 255.0, alpha: 1.0), 0.00),
+            (NSColor(srgbRed: 0xDF / 255.0, green: 0xEC / 255.0, blue: 0xFC / 255.0, alpha: 1.0), 0.35),
+            (NSColor(srgbRed: 0xC4 / 255.0, green: 0xD4 / 255.0, blue: 0xEB / 255.0, alpha: 1.0), 0.58),
+            (NSColor(srgbRed: 0x7E / 255.0, green: 0xA6 / 255.0, blue: 0xEE / 255.0, alpha: 1.0), 0.74),
+            (NSColor(srgbRed: 0x9D / 255.0, green: 0xB9 / 255.0, blue: 0xF4 / 255.0, alpha: 1.0), 0.82),
+            (fullscreenBackdropTopColor, 1.00)
+        )
+    }
+
     private let glassContainerView = NSGlassEffectContainerView()
     private let glassContentView = NSView()
     private let glassView = NSGlassEffectView()
@@ -73,7 +117,17 @@ final class OpenClickyLiquidGlassBackdropView: NSView {
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
-        updateLiquidGlassState()
+        refreshAppearance()
+    }
+
+    func refreshAppearance() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            updateLiquidGlassState()
+            applyShape()
+        }
+        persistentAccentView.needsDisplay = true
+        glassView.needsDisplay = true
+        needsDisplay = true
     }
 
     init(cornerRadius: CGFloat) {
@@ -135,6 +189,26 @@ final class OpenClickyLiquidGlassBackdropView: NSView {
     }
 
     private func updateLiquidGlassState() {
+        if usesSolidThemeBackground {
+            glassContainerView.isHidden = true
+            persistentAccentView.isHidden = true
+            layer?.backgroundColor = resolvedSolidThemeColor().cgColor
+            needsDisplay = true
+            return
+        }
+
+        if usesFullscreenWindowedBackground {
+            glassContainerView.isHidden = true
+            persistentAccentView.isHidden = true
+            layer?.backgroundColor = fullscreenBackdropTopColor.cgColor
+            needsDisplay = true
+            return
+        }
+
+        glassContainerView.isHidden = false
+        persistentAccentView.isHidden = false
+        layer?.backgroundColor = NSColor.clear.cgColor
+
         let opacity = UserDefaults.standard.object(forKey: AppBundleConfiguration.userGlassOpacityDefaultsKey) as? Double ?? 0.75
         let frosting = UserDefaults.standard.object(forKey: AppBundleConfiguration.userGlassFrostingDefaultsKey) as? Double ?? 0.20
 
@@ -152,6 +226,17 @@ final class OpenClickyLiquidGlassBackdropView: NSView {
         needsDisplay = true
     }
 
+    private func resolvedSolidThemeColor() -> NSColor {
+        switch ClickyTheme.current {
+        case .dark:
+            return .black
+        case .light:
+            return .white
+        case .system:
+            return effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .black : .white
+        }
+    }
+
     func configure(cornerRadius: CGFloat, roundsTopCorners: Bool, accentColor: NSColor, strength: Strength) {
         self.cornerRadius = cornerRadius
         self.roundsTopCorners = roundsTopCorners
@@ -167,6 +252,15 @@ final class OpenClickyLiquidGlassBackdropView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
+        if usesSolidThemeBackground {
+            resolvedSolidThemeColor().setFill()
+            bounds.fill()
+            return
+        }
+        if usesFullscreenWindowedBackground {
+            fullscreenGradient()?.draw(from: NSPoint(x: bounds.midX, y: bounds.minY), to: NSPoint(x: bounds.midX, y: bounds.maxY), options: [])
+            return
+        }
         // Native Liquid Glass rendering is handled by NSGlassEffectView.
     }
 
@@ -180,6 +274,7 @@ final class OpenClickyLiquidGlassBackdropView: NSView {
                 layer?.cornerCurve = .continuous
             }
         } else {
+            layer?.cornerRadius = 0
             let path = cgPath(in: bounds)
             maskLayer.path = path
             layer?.mask = maskLayer
@@ -187,7 +282,11 @@ final class OpenClickyLiquidGlassBackdropView: NSView {
                 maskLayer.cornerCurve = .continuous
             }
         }
-        layer?.backgroundColor = NSColor.clear.cgColor
+        if usesFullscreenWindowedBackground {
+            layer?.backgroundColor = fullscreenBackdropTopColor.cgColor
+        } else {
+            layer?.backgroundColor = usesSolidThemeBackground ? resolvedSolidThemeColor().cgColor : NSColor.clear.cgColor
+        }
         glassView.cornerRadius = cornerRadius
         persistentAccentView.cornerRadius = cornerRadius
         persistentAccentView.roundsTopCorners = roundsTopCorners
@@ -260,6 +359,11 @@ private final class OpenClickyLiquidGlassAccentWashView: NSView {
     var strength: OpenClickyLiquidGlassBackdropView.Strength = .expanded { didSet { needsDisplay = true } }
 
     override var isFlipped: Bool { true }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
 
     func configure(
         accentColor: NSColor,

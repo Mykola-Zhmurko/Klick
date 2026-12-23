@@ -14,7 +14,11 @@ import OCCore
 
 private final class OpenClickyNotchCapturePanel: NSPanel {
     override var canBecomeKey: Bool { true }
-    override var canBecomeMain: Bool { false }
+}
+
+final class OpenClickyMainWindow: NSWindow {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
 }
 
 enum OpenClickyNotchVoicePhase {
@@ -32,7 +36,7 @@ final class OpenClickyNotchCaptureWindowManager {
     }
 
     private var panel: OpenClickyNotchCapturePanel?
-    private var mainPanel: OpenClickyNotchCapturePanel?
+    private var mainPanel: OpenClickyMainWindow?
     private let dynamicNotchKitBridge = OpenClickyDynamicNotchKitBridge()
     private var contentView: OpenClickyNotchCaptureRootView?
     private var mainHostingView: NSHostingView<OpenClickyNotchPanelView>?
@@ -40,6 +44,9 @@ final class OpenClickyNotchCaptureWindowManager {
     private var mainPanelGlobalClickMonitor: Any?
     private var mainPanelLocalClickMonitor: Any?
     private var mainPanelEscapeKeyMonitor: Any?
+    private var collapsedStatusClickGlobalMonitor: Any?
+    private var collapsedStatusClickLocalMonitor: Any?
+    private var lastCollapsedStatusOpenAt: Date?
     private var mainPanelContentSizeObserver: NSObjectProtocol?
     private var accentThemeObserver: NSObjectProtocol?
     private var mainPanelContentResizeWorkItem: DispatchWorkItem?
@@ -50,10 +57,17 @@ final class OpenClickyNotchCaptureWindowManager {
     private var mainPanelPreferredContentHeight: CGFloat?
     private var mainPanelCurrentMinimumSize = OpenClickyNotchCaptureWindowManager.mainPanelMinimumSize
     private var isMainPanelPinned = false
+    private var isMainPanelFullScreen = false
+    private var pendingHideMainPanelRestoresStatusSurface: Bool?
+    private var mainPanelFullScreenWillEnterObserver: NSObjectProtocol?
+    private var mainPanelFullScreenDidEnterObserver: NSObjectProtocol?
+    private var mainPanelFullScreenExitObserver: NSObjectProtocol?
+    private var isSettingsPresentationActive = false
     private var activeMode: ActiveMode?
     private var persistentAccentColor = NSColor(calibratedRed: 0.20, green: 0.50, blue: 1.00, alpha: 1.0)
     private var persistentSubmitText: ((String) -> Void)?
     private var persistentShowMainPanel: (() -> Void)?
+    private var persistentDismissSettingsInMainPanel: (() -> Void)?
     private var persistentHasRunningAgentWork = false
     private var persistentAgentLiveActivity = OpenClickyAgentLiveActivity()
     private var currentVoicePhase: OpenClickyNotchVoicePhase = .idle
@@ -61,7 +75,6 @@ final class OpenClickyNotchCaptureWindowManager {
     private var isUsingDynamicNotchKitStatusSurface = false
     private var anchorScreenOverride: NSScreen?
     private var keepAnchorForNextMainPanelOpen = false
-    private var collapsedHoverProbeTimer: Timer?
     private var foregroundAppActivationObserver: NSObjectProtocol?
     private var foregroundAppIcon: NSImage?
     private var foregroundAppName: String = "Current app"
@@ -69,14 +82,14 @@ final class OpenClickyNotchCaptureWindowManager {
     private var lastContextAffordanceSignature: String?
     private var lastContextAffordanceShownAt: Date?
     private var lastSelectedTextSignature: String?
-    private var externalHoverInputScreenID: CGDirectDisplayID?
     // AppKit window frames are in points, not pixels. Keep these as real
     // point sizes; do not divide by backingScaleFactor or the content clips on
     // Retina displays.
     private static let expandedPanelWidth: CGFloat = 520
-    private static let mainPanelWidth: CGFloat = 475
-    private static let mainPanelHeight: CGFloat = 620
-    private static let mainPanelMinimumSize = NSSize(width: 390, height: 340)
+    private static let mainPanelWidth: CGFloat = 1080
+    private static let mainPanelHeight: CGFloat = 720
+    private static let mainPanelMinimumSize = NSSize(width: 720, height: 480)
+    private static let mainPanelSettingsMinimumSize = NSSize(width: 1040, height: 660)
     private static let mainPanelMaximumSize = NSSize(width: 620, height: 820)
     private static let builtInMainPanelMaximumWidth: CGFloat = mainPanelWidth
     private static let statusPanelWidthScale: CGFloat = 0.24
@@ -115,6 +128,12 @@ final class OpenClickyNotchCaptureWindowManager {
     private static let screenEdgePadding: CGFloat = 12
     private static let escapeKeyCode: UInt16 = 53
     private static let contextAffordanceCooldown: TimeInterval = 12
+    private static let ownAppDisplayName = "Klick"
+
+    private static func isCommandW(_ event: NSEvent) -> Bool {
+        let relevant: NSEvent.ModifierFlags = event.modifierFlags.intersection([.command, .shift, .control, .option])
+        return relevant == .command && event.charactersIgnoringModifiers?.lowercased() == "w"
+    }
 
     init() {
         mainPanelContentSizeObserver = NotificationCenter.default.addObserver(
@@ -170,6 +189,15 @@ final class OpenClickyNotchCaptureWindowManager {
         if let observer = accentThemeObserver {
             NotificationCenter.default.removeObserver(observer)
         }
+        if let observer = mainPanelFullScreenWillEnterObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        if let observer = mainPanelFullScreenDidEnterObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        if let observer = mainPanelFullScreenExitObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
         if let observer = foregroundAppActivationObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(observer)
         }
@@ -199,6 +227,9 @@ final class OpenClickyNotchCaptureWindowManager {
             guard let companionManager else { return }
             self?.showMainPanel(companionManager: companionManager)
         }
+        persistentDismissSettingsInMainPanel = { [weak companionManager] in
+            companionManager?.dismissSettingsInMainPanel()
+        }
         contentView?.configureCollapsed(
             accentColor: accentColor,
             foregroundAppIcon: foregroundAppIcon,
@@ -211,7 +242,7 @@ final class OpenClickyNotchCaptureWindowManager {
             },
             dismiss: { [weak self] in self?.collapseToPill(accentColor: accentColor, submitText: submitText) }
         )
-        startCollapsedHoverProbe()
+        startCollapsedStatusClickObservation()
         let statusScreen = preferredPhysicalNotchStatusScreen()
         let isShowingDynamicNotchKitStatusSurface = showDynamicNotchKitCollapsedIfAvailable(
             on: statusScreen,
@@ -361,7 +392,13 @@ final class OpenClickyNotchCaptureWindowManager {
         presentNotchInput(focusesInput: false, focusSource: "status")
     }
 
-    private func presentNotchInput(focusesInput: Bool, focusSource: String) {
+    func klickTourDraftTextSnapshot() -> String { dynamicNotchKitBridge.notchDraftTextSnapshot }
+
+    func showTextInputForTour() {
+        presentNotchInput(focusesInput: false, focusSource: "tour", keepsInputOpenForTour: true)
+    }
+
+    private func presentNotchInput(focusesInput: Bool, focusSource: String, keepsInputOpenForTour: Bool = false) {
         // Quick input is a pointer/display action: if the user invokes it
         // while working on an external monitor, do not let an older frontmost
         // MacBook window pull the input back to the built-in notch display.
@@ -387,6 +424,7 @@ final class OpenClickyNotchCaptureWindowManager {
             hidesWhenClosed: hidesWhenClosed,
             focusesInput: focusesInput,
             focusSource: focusSource,
+            keepsInputOpenForTour: keepsInputOpenForTour,
             onHiddenWhenClosed: hidesWhenClosed ? { [weak self, weak screen] in
                 guard let screen else { return }
                 self?.restoreFallbackPillAfterExternalInput(on: screen)
@@ -400,7 +438,6 @@ final class OpenClickyNotchCaptureWindowManager {
         guard let submitText = persistentSubmitText else { return }
         anchorScreenOverride = screen
         isUsingDynamicNotchKitStatusSurface = false
-        externalHoverInputScreenID = nil
         collapseToPill(accentColor: persistentAccentColor, submitText: submitText)
     }
 
@@ -475,7 +512,7 @@ final class OpenClickyNotchCaptureWindowManager {
                     height: Self.voicePanelHeight
                 )
             }
-            startCollapsedHoverProbe()
+            startCollapsedStatusClickObservation()
         }
     }
 
@@ -492,14 +529,35 @@ final class OpenClickyNotchCaptureWindowManager {
         panel?.orderOut(nil)
         hideDynamicNotchKitStatusSurface()
         hideMainPanel(restoresStatusSurface: false)
-        stopCollapsedHoverProbe()
+        stopCollapsedStatusClickObservation()
         stopContextAffordanceObservation()
         activeMode = nil
         anchorScreenOverride = nil
     }
 
     private func hideMainPanel(restoresStatusSurface: Bool = true) {
+        if let mainPanel, mainPanel.isVisible, !isMainPanelFullScreen, !mainPanel.styleMask.contains(.fullScreen) {
+            mainPanelUserPreferredSize = constrainedMainPanelSize(mainPanel.frame.size)
+        }
+        if let mainPanel, mainPanel.styleMask.contains(.fullScreen) {
+            pendingHideMainPanelRestoresStatusSurface = restoresStatusSurface
+            mainPanel.toggleFullScreen(nil)
+            return
+        }
+        if mainPanel != nil, isMainPanelFullScreen {
+            restoreMainPanelFromFullScreen()
+        }
+        finishHideMainPanel(restoresStatusSurface: restoresStatusSurface)
+    }
+
+    private func finishHideMainPanel(restoresStatusSurface: Bool) {
+        pendingHideMainPanelRestoresStatusSurface = nil
         mainPanel?.orderOut(nil)
+        persistentDismissSettingsInMainPanel?()
+        KlickTourAnchorStore.shared.remove(.panelInput)
+        KlickTourAnchorStore.shared.remove(.panelModes)
+        KlickTourAnchorStore.shared.remove(.panelHistory)
+        KlickTourAnchorStore.shared.remove(.panelSettingsButton)
         mainPanelContentResizeWorkItem?.cancel()
         mainPanelContentResizeWorkItem = nil
         mainPanelOpenSettlingWorkItem?.cancel()
@@ -512,8 +570,18 @@ final class OpenClickyNotchCaptureWindowManager {
         if restoresStatusSurface {
             restoreStatusSurfaceAfterMainPanelClosed()
         } else if activeMode == .collapsedText {
-            startCollapsedHoverProbe()
+            startCollapsedStatusClickObservation()
         }
+        CompanionAppDelegate.shared?.refreshActivationPolicy(reason: "main chat panel hidden")
+    }
+
+    /// Hides the main chat panel on app switch unless pinned, in full screen, or showing the guided tour.
+    private func closeMainPanelOnAppSwitchIfNeeded() {
+        guard let mainPanel, mainPanel.isVisible else { return }
+        guard !isMainPanelPinned else { return }
+        guard !isMainPanelFullScreen, !mainPanel.styleMask.contains(.fullScreen) else { return }
+        guard !KlickTourOverlayWindowManager.shared.isShowing else { return }
+        hideMainPanel()
     }
 
     private func restoreStatusSurfaceAfterMainPanelClosed() {
@@ -550,7 +618,7 @@ final class OpenClickyNotchCaptureWindowManager {
             },
             dismiss: { [weak self] in self?.collapseToPill(accentColor: accentColor, submitText: submitText) }
         )
-        startCollapsedHoverProbe()
+        startCollapsedStatusClickObservation()
         let statusScreen = preferredPhysicalNotchStatusScreen()
         let isShowingDynamicNotchKitStatusSurface = showDynamicNotchKitCollapsedIfAvailable(
             on: statusScreen,
@@ -564,13 +632,70 @@ final class OpenClickyNotchCaptureWindowManager {
         }
     }
 
+    var isMainPanelVisible: Bool {
+        mainPanel?.isVisible == true
+    }
+
+    var isMainPanelInFullScreen: Bool {
+        isMainPanelFullScreen || mainPanel?.styleMask.contains(.fullScreen) == true
+    }
+
+    /// True while the main panel workspace is visible on screen.
+    var isMainPanelWorkspaceVisible: Bool {
+        isMainPanelVisible
+    }
+
     func showMainInterfacePanel(companionManager: CompanionManager, focusedAgentSessionID: UUID? = nil) {
         showMainPanel(companionManager: companionManager, focusedAgentSessionID: focusedAgentSessionID)
     }
 
-    private func showMainPanel(companionManager: CompanionManager, focusedAgentSessionID: UUID? = nil) {
-        stopCollapsedHoverProbe()
-        externalHoverInputScreenID = nil
+    func bringMainPanelToFront() {
+        OpenClickyInputFocusReturn.clear()
+        guard let mainPanel, mainPanel.isVisible else { return }
+        pendingHideMainPanelRestoresStatusSurface = nil
+        NSApp.activate(ignoringOtherApps: true)
+        mainPanel.makeKeyAndOrderFront(nil)
+        mainPanel.orderFrontRegardless()
+        print("[OpenClicky][MainPanel] bring to front (fullScreen=\(isMainPanelFullScreen))")
+    }
+
+    /// Settings needs a bigger minimum window size than the chat; grows the window when it is smaller.
+    func applySettingsPresentationWindowSizing(_ active: Bool) {
+        isSettingsPresentationActive = active
+        applyMainPanelResizeBehavior()
+        guard active, let mainPanel, !isMainPanelInFullScreen else { return }
+        let minimum = Self.mainPanelSettingsMinimumSize
+        let current = mainPanel.frame
+        guard current.width < minimum.width || current.height < minimum.height else { return }
+        let size = NSSize(width: max(current.width, minimum.width), height: max(current.height, minimum.height))
+        let frame = NSRect(x: current.minX, y: current.maxY - size.height, width: size.width, height: size.height)
+        mainPanel.setFrame(Self.constrainedMainPanelFrame(frame, on: mainPanel.screen), display: true)
+    }
+
+    /// Releases the tour hold keeping the expanded notch open.
+    func endTourTextInput() {
+        dynamicNotchKitBridge.setTourKeepsInputOpen(false)
+    }
+
+    func openMainPanelForTour(companionManager: CompanionManager) {
+        endTourTextInput()
+        keepAnchorForNextMainPanelOpen = true
+        showMainPanel(companionManager: companionManager, activating: false)
+    }
+
+    func closeMainPanelForTour() {
+        hideMainPanel()
+    }
+
+    private func showMainPanel(companionManager: CompanionManager, focusedAgentSessionID: UUID? = nil, activating: Bool = true) {
+        pendingHideMainPanelRestoresStatusSurface = nil
+        persistentDismissSettingsInMainPanel = { [weak companionManager] in
+            companionManager?.dismissSettingsInMainPanel()
+        }
+        if activating {
+            companionManager.dismissSettingsWindowForChatIfNeeded()
+        }
+        stopCollapsedStatusClickObservation()
         mainPanelContentResizeWorkItem?.cancel()
         mainPanelContentResizeWorkItem = nil
         mainPanelOpenSettlingWorkItem?.cancel()
@@ -583,11 +708,15 @@ final class OpenClickyNotchCaptureWindowManager {
             pinAnchorScreenToActiveInteractionIfNeeded()
         }
         ensureMainPanel()
+        if let mainPanel, isMainPanelFullScreen {
+            exitMainPanelFullScreenMode(for: mainPanel)
+        }
         applyMainPanelResizeBehavior()
         let notchPanelView = OpenClickyNotchPanelView(
             companionManager: companionManager,
             isPanelPinned: isMainPanelPinned,
             initialFocusedAgentSessionID: focusedAgentSessionID,
+            toggleFullScreen: { [weak self] in self?.toggleMainPanelFullScreen() },
             setPanelPinned: { [weak self] isPinned in
                 self?.setMainPanelPinned(isPinned)
             },
@@ -610,7 +739,7 @@ final class OpenClickyNotchCaptureWindowManager {
         let resizeContainer = OpenClickyMainPanelResizeContainerView(frame: NSRect(origin: .zero, size: initialSize))
         resizeContainer.autoresizingMask = [.width, .height]
         resizeContainer.layer?.backgroundColor = NSColor.clear.cgColor
-        resizeContainer.isResizeEnabled = { true }
+        resizeContainer.isResizeEnabled = { false }
         resizeContainer.onResizeBegan = { [weak self] in
             self?.isMainPanelUserResizing = true
             NotificationCenter.default.post(
@@ -638,6 +767,7 @@ final class OpenClickyNotchCaptureWindowManager {
         let glassBackdrop = OpenClickyLiquidGlassBackdropView(cornerRadius: 28)
         glassBackdrop.frame = NSRect(origin: .zero, size: initialSize)
         glassBackdrop.autoresizingMask = [.width, .height]
+        glassBackdrop.usesFullscreenWindowedBackground = false
         glassBackdrop.configure(
             cornerRadius: 28,
             roundsTopCorners: true,
@@ -651,7 +781,10 @@ final class OpenClickyNotchCaptureWindowManager {
         mainPanel?.contentView = resizeContainer
         mainHostingView = hostingView
         let fittingSize = preferredMainPanelSize()
-        showMainPanelWindow(activating: true, width: fittingSize.width, height: fittingSize.height)
+        showMainPanelWindow(activating: activating, width: fittingSize.width, height: fittingSize.height)
+        if let mainPanel {
+            print("[OpenClicky][MainPanel] open window size=\(Int(mainPanel.frame.width.rounded()))x\(Int(mainPanel.frame.height.rounded())) mask=\(mainPanel.styleMask.rawValue)")
+        }
         let settlingWorkItem = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.isMainPanelSettlingOpen = false
@@ -665,6 +798,7 @@ final class OpenClickyNotchCaptureWindowManager {
         resizeAndReposition(width: width, height: height)
         panel?.level = OpenClickyWindowLevels.statusSurface
         if activating {
+            OpenClickyInputFocusReturn.clear()
             NSApp.activate(ignoringOtherApps: true)
             panel?.makeKeyAndOrderFront(nil)
         } else {
@@ -686,16 +820,17 @@ final class OpenClickyNotchCaptureWindowManager {
 
     private func showMainPanelWindow(activating: Bool, width: CGFloat, height: CGFloat) {
         resizeAndRepositionMainPanel(width: width, height: height)
-        OpenClickyWindowLevels.applyMainPanelLevel(to: mainPanel)
+        if let mainPanel, !isMainPanelFullScreen, !mainPanel.styleMask.contains(.fullScreen) {
+            mainPanel.level = .normal
+        }
         if activating {
+            OpenClickyInputFocusReturn.clear()
             NSApp.activate(ignoringOtherApps: true)
             mainPanel?.makeKeyAndOrderFront(nil)
         } else {
             mainPanel?.orderFrontRegardless()
         }
-        mainPanel?.orderFrontRegardless()
         installMainPanelEscapeKeyMonitor()
-        installMainPanelClickOutsideMonitors()
         refreshFallbackStatusPanelOrderingIfNeeded()
     }
 
@@ -721,30 +856,150 @@ final class OpenClickyNotchCaptureWindowManager {
             mainPanel?.orderFrontRegardless()
         } else if mainPanel?.isVisible == true {
             resizeVisibleMainPanelToCurrentContent(animated: true)
-            installMainPanelClickOutsideMonitors()
+        }
+    }
+
+    func toggleMainPanelFullScreen() {
+        guard let mainPanel, mainPanel.isVisible else { return }
+        if isMainPanelFullScreen || mainPanel.styleMask.contains(.fullScreen) {
+            exitMainPanelFullScreenMode(for: mainPanel)
+        } else {
+            enterMainPanelFullScreenMode(for: mainPanel)
+        }
+    }
+
+    private func enterMainPanelFullScreenMode(for mainPanel: OpenClickyMainWindow) {
+        guard !isMainPanelFullScreen, !mainPanel.styleMask.contains(.fullScreen) else { return }
+        let unlimitedSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        mainPanel.maxSize = unlimitedSize
+        mainPanel.contentMaxSize = unlimitedSize
+        mainPanel.toggleFullScreen(nil)
+    }
+
+    private func exitMainPanelFullScreenMode(for mainPanel: OpenClickyMainWindow) {
+        if mainPanel.styleMask.contains(.fullScreen) {
+            mainPanel.toggleFullScreen(nil)
+            return
+        }
+        guard isMainPanelFullScreen else { return }
+        restoreMainPanelFromFullScreen()
+    }
+
+    private func removeMainPanelFullScreenObservers() {
+        if let observer = mainPanelFullScreenWillEnterObserver {
+            NotificationCenter.default.removeObserver(observer)
+            mainPanelFullScreenWillEnterObserver = nil
+        }
+        if let observer = mainPanelFullScreenDidEnterObserver {
+            NotificationCenter.default.removeObserver(observer)
+            mainPanelFullScreenDidEnterObserver = nil
+        }
+        if let observer = mainPanelFullScreenExitObserver {
+            NotificationCenter.default.removeObserver(observer)
+            mainPanelFullScreenExitObserver = nil
+        }
+    }
+
+    private func installMainPanelFullScreenObservers(for mainPanel: NSWindow) {
+        removeMainPanelFullScreenObservers()
+        mainPanelFullScreenWillEnterObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.willEnterFullScreenNotification,
+            object: mainPanel,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.enterMainPanelFullScreen()
+            }
+        }
+        mainPanelFullScreenDidEnterObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didEnterFullScreenNotification,
+            object: mainPanel,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.enterMainPanelFullScreen()
+            }
+        }
+        mainPanelFullScreenExitObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didExitFullScreenNotification,
+            object: mainPanel,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.restoreMainPanelFromFullScreen()
+            }
+        }
+    }
+
+    private func enterMainPanelFullScreen() {
+        guard let mainPanel else { return }
+        if let contentView = mainPanel.contentView {
+            mainPanel.invalidateCursorRects(for: contentView)
+        }
+        guard !isMainPanelFullScreen else { return }
+        isMainPanelFullScreen = true
+        applyMainPanelResizeBehavior()
+        mainPanelContentResizeWorkItem?.cancel()
+        mainPanelContentResizeWorkItem = nil
+        mainPanelOpenSettlingWorkItem?.cancel()
+        mainPanelOpenSettlingWorkItem = nil
+        removeMainPanelClickOutsideMonitors()
+        installMainPanelEscapeKeyMonitor()
+        mainPanelGlassBackdrop?.usesFullscreenWindowedBackground = true
+        mainPanelGlassBackdrop?.configure(
+            cornerRadius: 0,
+            roundsTopCorners: false,
+            accentColor: Self.nsAccentColor(for: nil),
+            strength: .expanded
+        )
+        print("[OpenClicky][FullScreen] enter level=\(mainPanel.level.rawValue) mask=\(mainPanel.styleMask.rawValue)")
+        NotificationCenter.default.post(
+            name: .clickyMainPanelFullScreenStateDidChange,
+            object: mainPanel,
+            userInfo: ["isFullScreen": true]
+        )
+    }
+
+    private func restoreMainPanelFromFullScreen() {
+        let pendingRestoresStatusSurface = pendingHideMainPanelRestoresStatusSurface
+        pendingHideMainPanelRestoresStatusSurface = nil
+
+        guard let mainPanel else { return }
+        let wasFullScreen = isMainPanelFullScreen
+        guard wasFullScreen || pendingRestoresStatusSurface != nil else { return }
+        isMainPanelFullScreen = false
+
+        applyMainPanelResizeBehavior()
+        if let contentView = mainPanel.contentView {
+            mainPanel.invalidateCursorRects(for: contentView)
+        }
+
+        mainPanelGlassBackdrop?.usesFullscreenWindowedBackground = false
+        mainPanelGlassBackdrop?.configure(
+            cornerRadius: 28,
+            roundsTopCorners: true,
+            accentColor: Self.nsAccentColor(for: nil),
+            strength: .expanded
+        )
+        print("[OpenClicky][FullScreen] exit level=\(mainPanel.level.rawValue) mask=\(mainPanel.styleMask.rawValue)")
+        if wasFullScreen {
+            NotificationCenter.default.post(
+                name: .clickyMainPanelFullScreenStateDidChange,
+                object: mainPanel,
+                userInfo: ["isFullScreen": false]
+            )
+        }
+        if let restoresStatusSurface = pendingRestoresStatusSurface {
+            finishHideMainPanel(restoresStatusSurface: restoresStatusSurface)
+            return
+        }
+        if mainPanel.isVisible {
+            installMainPanelEscapeKeyMonitor()
         }
     }
 
     private func installMainPanelClickOutsideMonitors() {
         removeMainPanelClickOutsideMonitors()
-        guard !isMainPanelPinned else { return }
-
-        mainPanelGlobalClickMonitor = NSEvent.addGlobalMonitorForEvents(
-            matching: [.leftMouseDown, .rightMouseDown]
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.dismissMainPanelIfClickIsOutside()
-            }
-        }
-
-        mainPanelLocalClickMonitor = NSEvent.addLocalMonitorForEvents(
-            matching: [.leftMouseDown, .rightMouseDown]
-        ) { [weak self] event in
-            Task { @MainActor [weak self] in
-                self?.dismissMainPanelIfClickIsOutside()
-            }
-            return event
-        }
     }
 
     private func removeMainPanelClickOutsideMonitors() {
@@ -761,15 +1016,25 @@ final class OpenClickyNotchCaptureWindowManager {
     private func installMainPanelEscapeKeyMonitor() {
         removeMainPanelEscapeKeyMonitor()
         mainPanelEscapeKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
-            guard event.keyCode == Self.escapeKeyCode else { return event }
-            // M20: only swallow Escape when the main panel is actually the key
-            // window. Previously this consumed Escape for EVERY window in the
-            // app while the panel was shown, breaking Escape in sibling sheets,
-            // popovers, and inline-edit fields. Also pass through if no panel.
+            let isEscape = event.keyCode == Self.escapeKeyCode
+            let isCommandW = Self.isCommandW(event)
+            guard isEscape || isCommandW else { return event }
+            // M20: only swallow Escape or Cmd+W when the main panel is actually
+            // the key window. Previously this consumed Escape for EVERY window in
+            // the app while the panel was shown, breaking Escape in sibling
+            // sheets, popovers, and inline-edit fields. Also pass through if no
+            // panel.
             guard let self,
                   let panel = self.mainPanel,
                   panel.isKeyWindow else {
                 return event
+            }
+            if KlickTourOverlayWindowManager.shared.isShowing { return event }
+            if isEscape && (self.isMainPanelFullScreen || panel.styleMask.contains(.fullScreen)) {
+                return event
+            }
+            if isCommandW {
+                print("[OpenClicky][MainPanel] close requested (cmd+w)")
             }
             Task { @MainActor [weak self] in
                 self?.hideMainPanel()
@@ -788,6 +1053,9 @@ final class OpenClickyNotchCaptureWindowManager {
     private func dismissMainPanelIfClickIsOutside() {
         guard !isMainPanelPinned, let mainPanel, mainPanel.isVisible else { return }
         let clickLocation = NSEvent.mouseLocation
+        if KlickTourOverlayWindowManager.shared.isTourControlWindow(at: clickLocation) { return }
+        // While the guided tour overlay is on screen, clicks outside must not close the big window; the tour closes it itself (step .menuBar calls closeMainPanelForTour()).
+        if KlickTourOverlayWindowManager.shared.isShowing { return }
         if mainPanel.frame.contains(clickLocation) {
             return
         }
@@ -842,35 +1110,26 @@ final class OpenClickyNotchCaptureWindowManager {
     private func ensureMainPanel() {
         guard mainPanel == nil else { return }
 
-        let interfacePanel = OpenClickyNotchCapturePanel(
+        let interfacePanel = OpenClickyMainWindow(
             contentRect: NSRect(x: 0, y: 0, width: Self.mainPanelWidth, height: Self.mainPanelHeight),
-            styleMask: [.borderless, .nonactivatingPanel],
+            styleMask: [.titled, .resizable, .fullSizeContentView],
             backing: .buffered,
             defer: false
         )
-        interfacePanel.isFloatingPanel = true
-        interfacePanel.level = OpenClickyWindowLevels.mainPanel
-        interfacePanel.isOpaque = false
-        interfacePanel.backgroundColor = .clear
-        // Keep shadows inside the SwiftUI surface. AppKit's window shadow can
-        // create a faint rectangular/rounded outline around transparent panels,
-        // especially over bright browser content.
-        interfacePanel.hasShadow = false
+        interfacePanel.level = .normal
         interfacePanel.hidesOnDeactivate = false
         interfacePanel.isReleasedWhenClosed = false
-        interfacePanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        // Do not let arbitrary SwiftUI content drag the panel. The resize
-        // container and visible grab handle provide the deliberate move zones.
-        interfacePanel.isMovableByWindowBackground = false
-        interfacePanel.titleVisibility = .hidden
-        interfacePanel.titlebarAppearsTransparent = true
-        interfacePanel.minSize = mainPanelCurrentMinimumSize
-        interfacePanel.contentMinSize = mainPanelCurrentMinimumSize
+        interfacePanel.collectionBehavior = [.fullScreenPrimary]
+        applyMainPanelWindowedChrome(to: interfacePanel)
+        mainPanelCurrentMinimumSize = Self.mainPanelMinimumSize
+        interfacePanel.minSize = Self.mainPanelMinimumSize
+        interfacePanel.contentMinSize = Self.mainPanelMinimumSize
         let maximumSize = mainPanelMaximumSizeForCurrentScreen()
         interfacePanel.maxSize = maximumSize
         interfacePanel.contentMaxSize = maximumSize
 
         mainPanel = interfacePanel
+        installMainPanelFullScreenObservers(for: interfacePanel)
         applyMainPanelResizeBehavior()
         refreshThemeAppearance()
     }
@@ -904,7 +1163,7 @@ final class OpenClickyNotchCaptureWindowManager {
     }
 
     private func resizeAndRepositionMainPanel(width: CGFloat, height: CGFloat) {
-        guard let mainPanel else { return }
+        guard let mainPanel, !isMainPanelFullScreen, !mainPanel.styleMask.contains(.fullScreen) else { return }
         let size = NSSize(width: width, height: height)
         let origin = isMainPanelPinned ? mainPanel.frame.origin : mainPanelOrigin(for: size)
         let frame = constrainedMainPanelFrame(NSRect(origin: origin, size: size))
@@ -916,102 +1175,17 @@ final class OpenClickyNotchCaptureWindowManager {
         mainHostingView?.frame = NSRect(origin: .zero, size: size)
     }
 
-    private func scheduleVisibleMainPanelResize(preferredHeight: CGFloat?) {
-        guard !isMainPanelPinned else {
-            mainPanelContentResizeWorkItem?.cancel()
-            mainPanelContentResizeWorkItem = nil
-            mainPanelPreferredContentHeight = nil
-            return
-        }
-
-        if let preferredHeight {
-            mainPanelPreferredContentHeight = preferredHeight
-        }
-        refreshMainPanelMinimumSize(preferredHeight: preferredHeight)
-
-        guard !isMainPanelSettlingOpen else { return }
-
-        mainPanelContentResizeWorkItem?.cancel()
-        let workItem = DispatchWorkItem { [weak self] in
-            guard let self else { return }
-            // Content-size notifications can arrive in clusters while SwiftUI
-            // swaps tab bodies, attaches files, or streams chat rows. Animating
-            // each intermediate window frame is what makes the panel visibly
-            // shudder up and down, so coalesce them and apply the final size
-            // without AppKit's window-frame animation.
-            self.resizeVisibleMainPanelToCurrentContent(animated: false)
-        }
-        mainPanelContentResizeWorkItem = workItem
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.04, execute: workItem)
+    private func scheduleVisibleMainPanelResize(preferredHeight _: CGFloat?) {
+        return
     }
 
-    private func resizeVisibleMainPanelToCurrentContent(animated: Bool) {
-        guard let mainPanel, mainPanel.isVisible else { return }
-        if isMainPanelUserResizing || (mainPanel.contentView as? OpenClickyMainPanelResizeContainerView)?.isUserResizing == true { return }
-        if isMainPanelPinned {
-            let size = constrainedMainPanelSize(mainPanel.frame.size)
-            let targetFrame = constrainedMainPanelFrame(NSRect(origin: mainPanel.frame.origin, size: size))
-            let hostingFrame = NSRect(origin: .zero, size: size)
-            guard targetFrame.integral != mainPanel.frame.integral || mainHostingView?.frame.integral != hostingFrame.integral else { return }
-            mainPanel.setFrame(targetFrame, display: true, animate: false)
-            mainHostingView?.frame = hostingFrame
-            mainHostingView?.needsLayout = true
-            return
-        }
-
-        let size = preferredMainPanelSize()
-        let origin: NSPoint
-        if animated {
-            // Keep the top edge anchored where the user is already reading it.
-            // AppKit window frames grow upward when only the bottom-left origin
-            // is preserved, so tab/content changes like Agents or Settings must
-            // lower the origin by the height delta and extend the dialog down.
-            let topY = mainPanel.frame.maxY
-            origin = NSPoint(x: mainPanel.frame.origin.x, y: topY - size.height)
-        } else {
-            origin = mainPanelOrigin(for: size)
-        }
-        let targetFrame = constrainedMainPanelFrame(NSRect(origin: origin, size: size))
-
-        guard targetFrame.integral != mainPanel.frame.integral else { return }
-
-        let updateHostingFrame = { [weak self] in
-            self?.mainHostingView?.frame = NSRect(origin: .zero, size: size)
-            self?.mainHostingView?.needsLayout = true
-        }
-
-        if animated {
-            updateHostingFrame()
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.18
-                context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-                mainPanel.animator().setFrame(targetFrame, display: true)
-            }
-        } else {
-            mainPanel.setFrame(targetFrame, display: true, animate: false)
-            updateHostingFrame()
-        }
+    private func resizeVisibleMainPanelToCurrentContent(animated _: Bool) {
+        return
     }
 
     private func preferredMainPanelSize() -> NSSize {
-        if isMainPanelPinned, let mainPanel {
-            return constrainedMainPanelSize(mainPanel.frame.size)
-        }
-        let width = mainPanelUserPreferredSize?.width ?? Self.mainPanelWidth
-
-        if let mainPanelPreferredContentHeight {
-            return constrainedMainPanelSize(NSSize(width: width, height: mainPanelPreferredContentHeight))
-        }
-
-        if let mainPanelUserPreferredSize {
-            return constrainedMainPanelSize(mainPanelUserPreferredSize)
-        }
-
-        guard let fittingHeight = mainHostingView?.fittingSize.height, fittingHeight > 0 else {
-            return constrainedMainPanelSize(NSSize(width: Self.mainPanelWidth, height: Self.mainPanelHeight))
-        }
-        let height = min(max(ceil(fittingHeight), mainPanelCurrentMinimumSize.height), Self.mainPanelMaximumHeight)
-        return NSSize(width: width, height: height)
+        let preferredSize = mainPanelUserPreferredSize ?? NSSize(width: Self.mainPanelWidth, height: Self.mainPanelHeight)
+        return constrainedMainPanelSize(preferredSize)
     }
 
     nonisolated private static func mainPanelPreferredHeight(from notification: Notification) -> CGFloat? {
@@ -1041,7 +1215,7 @@ final class OpenClickyNotchCaptureWindowManager {
     }
 
     private func clampMainPanelToVisibleScreen() {
-        guard let mainPanel else { return }
+        guard let mainPanel, !isMainPanelFullScreen, !mainPanel.styleMask.contains(.fullScreen) else { return }
         let frame = constrainedMainPanelFrame(mainPanel.frame)
         guard frame.integral != mainPanel.frame.integral else { return }
         mainPanel.setFrame(frame, display: true, animate: false)
@@ -1073,64 +1247,61 @@ final class OpenClickyNotchCaptureWindowManager {
     }
 
     private func mainPanelMaximumSizeForCurrentScreen() -> NSSize {
-        guard let screen = preferredAnchorScreen(), Self.isLikelyBuiltInNotchScreen(screen) else {
-            return Self.mainPanelMaximumSize
+        guard let screen = preferredAnchorScreen() ?? mainPanel?.screen ?? NSScreen.main ?? NSScreen.screens.first else {
+            return NSSize(width: Self.mainPanelWidth, height: Self.mainPanelHeight)
         }
-        return NSSize(width: Self.builtInMainPanelMaximumWidth, height: Self.mainPanelMaximumSize.height)
+        let visibleFrame = screen.visibleFrame
+        let usableFrame = visibleFrame.isEmpty ? screen.frame : visibleFrame
+        return NSSize(
+            width: max(Self.mainPanelMinimumSize.width, usableFrame.width - Self.screenEdgePadding * 2),
+            height: max(Self.mainPanelMinimumSize.height, usableFrame.height - Self.screenEdgePadding * 2)
+        )
     }
 
-    private func refreshMainPanelMinimumSize(preferredHeight: CGFloat?) {
-        let minimumHeight = min(
-            max((preferredHeight ?? Self.mainPanelMinimumSize.height).rounded(.up), Self.mainPanelMinimumSize.height),
-            Self.mainPanelMaximumSize.height
-        )
-        mainPanelCurrentMinimumSize = NSSize(width: Self.mainPanelMinimumSize.width, height: minimumHeight)
+    private func refreshMainPanelMinimumSize(preferredHeight _: CGFloat?) {
+        mainPanelCurrentMinimumSize = isSettingsPresentationActive ? Self.mainPanelSettingsMinimumSize : Self.mainPanelMinimumSize
         guard let mainPanel else { return }
         mainPanel.minSize = mainPanelCurrentMinimumSize
         mainPanel.contentMinSize = mainPanelCurrentMinimumSize
-        let maximumSize = mainPanelMaximumSizeForCurrentScreen()
+        let maximumSize = (isMainPanelFullScreen || mainPanel.styleMask.contains(.fullScreen))
+            ? NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+            : mainPanelMaximumSizeForCurrentScreen()
         mainPanel.maxSize = maximumSize
         mainPanel.contentMaxSize = maximumSize
     }
 
     private func applyMainPanelResizeBehavior() {
         guard let mainPanel else { return }
-        if isMainPanelPinned {
-            // Keep the panel visually custom and chrome-free. Resizing is
-            // handled entirely by OpenClicky's edge/corner container below;
-            // leaving AppKit's resizable mask on lets the hidden system resize
-            // tracking fight our manual setFrame calls and makes drags hitch.
-            mainPanel.styleMask.remove(.resizable)
-            mainPanel.styleMask.remove(.fullSizeContentView)
-            mainPanel.styleMask.remove(.titled)
-        } else {
-            mainPanel.styleMask.remove(.resizable)
-            mainPanel.styleMask.remove(.fullSizeContentView)
-            mainPanel.styleMask.remove(.titled)
-        }
-        mainPanel.titleVisibility = .hidden
-        mainPanel.titlebarAppearsTransparent = true
-        hideMainPanelWindowControls()
+        mainPanelCurrentMinimumSize = isSettingsPresentationActive ? Self.mainPanelSettingsMinimumSize : Self.mainPanelMinimumSize
         mainPanel.minSize = mainPanelCurrentMinimumSize
         mainPanel.contentMinSize = mainPanelCurrentMinimumSize
-        let maximumSize = mainPanelMaximumSizeForCurrentScreen()
+        let maximumSize = (isMainPanelFullScreen || mainPanel.styleMask.contains(.fullScreen))
+            ? NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+            : mainPanelMaximumSizeForCurrentScreen()
         mainPanel.maxSize = maximumSize
         mainPanel.contentMaxSize = maximumSize
-        if let contentView = mainPanel.contentView {
-            mainPanel.invalidateCursorRects(for: contentView)
-        }
     }
 
-    private func hideMainPanelWindowControls() {
-        guard let mainPanel else { return }
+    private func applyMainPanelWindowedChrome(to panel: NSWindow) {
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        // Keep shadows inside the SwiftUI surface. AppKit's window shadow can
+        // create a faint rectangular/rounded outline around transparent panels,
+        // especially over bright browser content.
+        panel.hasShadow = false
+        panel.isMovableByWindowBackground = true
+        panel.title = "Klick"
+        panel.titleVisibility = .hidden
+        panel.titlebarAppearsTransparent = true
         for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
-            mainPanel.standardWindowButton(button)?.isHidden = true
-            mainPanel.standardWindowButton(button)?.isEnabled = false
+            panel.standardWindowButton(button)?.isHidden = false
+            panel.standardWindowButton(button)?.isEnabled = true
         }
     }
 
     private func repositionMainPanelIfVisible() {
         guard !isMainPanelPinned, let mainPanel, mainPanel.isVisible else { return }
+        guard !isMainPanelFullScreen, !mainPanel.styleMask.contains(.fullScreen) else { return }
         // The status/notch bar can resize or move as tasks start, finish, or
         // buttons are pressed. Once the main panel is visible, keep its origin
         // stable so those unrelated bar updates do not make the panel drift up
@@ -1147,42 +1318,18 @@ final class OpenClickyNotchCaptureWindowManager {
 
     private func positionMainPanel(size: NSSize) {
         guard !isMainPanelPinned, let mainPanel else { return }
+        guard !isMainPanelFullScreen, !mainPanel.styleMask.contains(.fullScreen) else { return }
         mainPanel.setFrameOrigin(mainPanelOrigin(for: size))
     }
 
     private func mainPanelOrigin(for size: NSSize) -> NSPoint {
-        guard let screen = preferredAnchorScreen() else { return mainPanel?.frame.origin ?? .zero }
-        let fullFrame = screen.frame
-        let visibleFrame = screen.visibleFrame
-        let usableFrame = visibleFrame.isEmpty ? fullFrame : visibleFrame
-        let x = Self.centeredX(for: size, on: screen)
-        // Anchor the dropdown a small gap below the pill (or the menu bar if
-        // the pill is hidden). Do NOT subtract the pill height from
-        // usableFrame.maxY -- the pill sits above the menu bar (in the notch
-        // safe area on built-in displays, overlapping the menu bar on
-        // externals), so its placement already accounts for any overhang.
-        let pillBottomY: CGFloat
-        if Self.hasPhysicalNotch(on: screen) {
-            var safeTop: CGFloat = 0
-            if #available(macOS 12.0, *) {
-                safeTop = screen.safeAreaInsets.top
-            }
-            pillBottomY = screen.frame.maxY - max(38, safeTop + 6)
-        } else if let panel, panel.isVisible {
-            pillBottomY = panel.frame.minY
-        } else {
-            let captureSize = NSSize(
-                width: Self.collapsedPanelWidth(for: screen, appName: foregroundAppName),
-                height: Self.collapsedPanelHeight
-            )
-            pillBottomY = Self.statusLozengeY(for: captureSize, on: screen)
+        guard let screen = preferredAnchorScreen() ?? NSScreen.main ?? NSScreen.screens.first else {
+            return mainPanel?.frame.origin ?? .zero
         }
-        let opensFromPhysicalNotch = Self.hasPhysicalNotch(on: screen)
-        let anchorY = min(pillBottomY, usableFrame.maxY)
-        let notchDownOffset = opensFromPhysicalNotch ? Self.mainPanelPhysicalNotchDownOffset : 0
-        let preferredY = anchorY - Self.mainPanelGapBelowCapture - notchDownOffset - size.height
-        let minY = usableFrame.minY + Self.screenEdgePadding
-        let y = max(preferredY, minY)
+        let visibleFrame = screen.visibleFrame
+        let usableFrame = visibleFrame.isEmpty ? screen.frame : visibleFrame
+        let x = (usableFrame.midX - size.width / 2).rounded()
+        let y = (usableFrame.midY - size.height / 2).rounded()
         return NSPoint(x: x, y: y)
     }
 
@@ -1222,20 +1369,30 @@ final class OpenClickyNotchCaptureWindowManager {
         pinAnchorScreenToActiveInteractionIfNeeded()
     }
 
-    private func startCollapsedHoverProbe() {
-        guard collapsedHoverProbeTimer == nil else { return }
-        let timer = Timer(timeInterval: 0.08, repeats: true) { [weak self] _ in
+    private func startCollapsedStatusClickObservation() {
+        guard collapsedStatusClickGlobalMonitor == nil, collapsedStatusClickLocalMonitor == nil else { return }
+        collapsedStatusClickGlobalMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] _ in
             Task { @MainActor [weak self] in
-                self?.probeCollapsedNotchHover()
+                self?.openCollapsedStatusSurfaceIfClickLanded(in: nil)
             }
         }
-        collapsedHoverProbeTimer = timer
-        RunLoop.main.add(timer, forMode: .common)
+        collapsedStatusClickLocalMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] event in
+            Task { @MainActor [weak self] in
+                self?.openCollapsedStatusSurfaceIfClickLanded(in: event.window)
+            }
+            return event
+        }
     }
 
-    private func stopCollapsedHoverProbe() {
-        collapsedHoverProbeTimer?.invalidate()
-        collapsedHoverProbeTimer = nil
+    private func stopCollapsedStatusClickObservation() {
+        if let monitor = collapsedStatusClickGlobalMonitor {
+            NSEvent.removeMonitor(monitor)
+            collapsedStatusClickGlobalMonitor = nil
+        }
+        if let monitor = collapsedStatusClickLocalMonitor {
+            NSEvent.removeMonitor(monitor)
+            collapsedStatusClickLocalMonitor = nil
+        }
     }
 
     private func startContextAffordanceObservation() {
@@ -1254,70 +1411,55 @@ final class OpenClickyNotchCaptureWindowManager {
         contextAffordanceTimer = nil
     }
 
-    private func probeCollapsedNotchHover() {
-        guard (activeMode == .collapsedText || activeMode == .voice), mainPanel?.isVisible != true else {
-            stopCollapsedHoverProbe()
+    /// The collapsed status pill opens on an explicit click only. It sits on the
+    /// top screen edge, so hovering it must not expand anything.
+    private func openCollapsedStatusSurfaceIfClickLanded(in clickWindow: NSWindow?) {
+        guard activeMode == .collapsedText || activeMode == .voice else { return }
+        guard mainPanel?.isVisible != true else { return }
+        // Clicks inside OpenClicky's own regular windows (settings, agent panel,
+        // browser) must not expand the notch.
+        if let clickWindow, clickWindow !== panel, clickWindow.styleMask.contains(.titled) {
             return
         }
-        refreshFallbackStatusPanelOrderingIfNeeded()
-        let mouseLocation = NSEvent.mouseLocation
-        guard let hoveredScreen = NSScreen.screens.first(where: { Self.notchHoverRegion(on: $0).contains(mouseLocation) }) else { return }
+        let clickLocation = NSEvent.mouseLocation
+        guard let clickedScreen = NSScreen.screens.first(where: { Self.notchClickRegion(on: $0).contains(clickLocation) }),
+              Self.hasPhysicalNotch(on: clickedScreen) else { return }
+        // A click on the compact pill icons also fires DynamicNotchKit's own tap
+        // gesture, and the global and local monitors can both see one click.
+        // Debounce so a single click expands the notch exactly once.
+        if let lastOpenAt = lastCollapsedStatusOpenAt, Date().timeIntervalSince(lastOpenAt) < 0.35 { return }
+        lastCollapsedStatusOpenAt = Date()
+        openCollapsedStatusSurface(on: clickedScreen)
+    }
 
-        if anchorScreenOverride?.displayID != hoveredScreen.displayID {
-            anchorScreenOverride = hoveredScreen
-            externalHoverInputScreenID = nil
+    private func openCollapsedStatusSurface(on screen: NSScreen) {
+        refreshFallbackStatusPanelOrderingIfNeeded()
+        if anchorScreenOverride?.displayID != screen.displayID {
+            anchorScreenOverride = screen
             let width = activeMode == .voice
-                ? Self.voicePanelWidth(for: hoveredScreen, appName: foregroundAppName)
-                : Self.collapsedPanelWidth(for: hoveredScreen, appName: foregroundAppName)
+                ? Self.voicePanelWidth(for: screen, appName: foregroundAppName)
+                : Self.collapsedPanelWidth(for: screen, appName: foregroundAppName)
             let height = activeMode == .voice ? Self.voicePanelHeight : Self.collapsedPanelHeight
             resizeAndReposition(width: width, height: height)
         }
-        if showDynamicNotchKitStatusForCurrentModeIfAvailable(on: hoveredScreen, opensExpanded: true) {
+        if showDynamicNotchKitStatusForCurrentModeIfAvailable(on: screen, opensExpanded: true) {
             panel?.orderOut(nil)
-        } else if !Self.hasPhysicalNotch(on: hoveredScreen) {
-            showExternalHoverInput(on: hoveredScreen)
         }
     }
 
-    private func showExternalHoverInput(on screen: NSScreen) {
-        guard externalHoverInputScreenID != screen.displayID else { return }
-        guard let submitText = persistentSubmitText else { return }
-        externalHoverInputScreenID = screen.displayID
-        isUsingDynamicNotchKitStatusSurface = true
-        panel?.orderOut(nil)
-        dynamicNotchKitBridge.showTextInput(
-            on: screen,
-            accentColor: persistentAccentColor,
-            foregroundAppIcon: foregroundAppIcon,
-            foregroundAppName: foregroundAppName,
-            submitText: submitText,
-            openMainPanel: { [weak self] in
-                self?.openPersistentMainPanelKeepingCurrentAnchor()
-            },
-            hidesWhenClosed: true,
-            focusesInput: false,
-            onHiddenWhenClosed: { [weak self, weak screen] in
-                guard let screen else { return }
-                self?.restoreFallbackPillAfterExternalInput(on: screen)
-            }
-        )
-    }
-
-
-    private static func notchHoverRegion(on screen: NSScreen) -> NSRect {
-        let baseWidth = collapsedPanelWidth(for: screen) + 28
+    private static func notchClickRegion(on screen: NSScreen) -> NSRect {
         let physicalNotchWidth = hasPhysicalNotch(on: screen)
             ? (physicalNotchWidth(on: screen) ?? 0)
             : 0
-        // DynamicNotchKit's compact SwiftUI content only lives on the small
-        // leading/trailing icon areas. Keep the global hover probe wide enough
-        // to include the black physical notch itself so hovering the main
-        // island surface opens it, not just the icons.
-        let width = max(baseWidth, physicalNotchWidth + 72, 196)
-        let height = max(collapsedPanelHeight + 28, 48)
+        // Only the visible pill counts. Any padding here turned a click on the
+        // menu bar (or right below the pill) into "open the window", which the
+        // user reports as random opening while he works at the top of the
+        // screen. The window opens on an exact click on the pill, nothing else.
+        let width = max(collapsedPanelWidth(for: screen), physicalNotchWidth)
+        let height = collapsedPanelHeight
         return NSRect(
             x: screen.frame.midX - width / 2,
-            y: statusLozengeY(for: NSSize(width: width, height: height), on: screen) - 16,
+            y: statusLozengeY(for: NSSize(width: width, height: height), on: screen),
             width: width,
             height: height
         )
@@ -1491,11 +1633,13 @@ final class OpenClickyNotchCaptureWindowManager {
 
         if let keyWindow = NSApp.keyWindow,
            !(keyWindow is OpenClickyNotchCapturePanel),
+           !(keyWindow is OpenClickyMainWindow),
            let keyWindowScreen = keyWindow.screen {
             return keyWindowScreen
         }
         if let mainWindow = NSApp.mainWindow,
            !(mainWindow is OpenClickyNotchCapturePanel),
+           !(mainWindow is OpenClickyMainWindow),
            let mainWindowScreen = mainWindow.screen {
             return mainWindowScreen
         }
@@ -1614,15 +1758,32 @@ final class OpenClickyNotchCaptureWindowManager {
     }
 
     private func updateForegroundAppIcon(bundleIdentifier: String?, bundlePath: String?, appIcon: NSImage?, name: String) {
-        guard bundleIdentifier != Bundle.main.bundleIdentifier else { return }
-        if let appIcon {
-            foregroundAppIcon = appIcon
-        } else if let bundlePath {
-            foregroundAppIcon = NSWorkspace.shared.icon(forFile: bundlePath)
+        let context = OpenClickyInputFocusReturn.contextApp
+        if context.bundleIdentifier == nil || context.bundleIdentifier == Bundle.main.bundleIdentifier {
+            foregroundAppIcon = NSApp.applicationIconImage
+            foregroundAppName = Self.ownAppDisplayName
         } else {
-            foregroundAppIcon = nil
+            closeMainPanelOnAppSwitchIfNeeded()
+            if context.bundleIdentifier == bundleIdentifier {
+                if let appIcon {
+                    foregroundAppIcon = appIcon
+                } else if let bundlePath {
+                    foregroundAppIcon = NSWorkspace.shared.icon(forFile: bundlePath)
+                } else {
+                    foregroundAppIcon = nil
+                }
+                foregroundAppName = name
+            } else {
+                foregroundAppIcon = context.pid.flatMap { NSRunningApplication(processIdentifier: $0)?.icon }
+                    ?? NSWorkspace.shared.icon(
+                        forFile: context.bundleIdentifier.flatMap {
+                            NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0)?.path
+                        } ?? ""
+                    )
+                let resolvedName = (context.name ?? name).trimmingCharacters(in: .whitespacesAndNewlines)
+                foregroundAppName = resolvedName.isEmpty ? "Current app" : resolvedName
+            }
         }
-        foregroundAppName = name
         contentView?.updateForegroundApp(icon: foregroundAppIcon, name: foregroundAppName)
         if isUsingDynamicNotchKitStatusSurface {
             dynamicNotchKitBridge.updateForegroundApp(icon: foregroundAppIcon, name: foregroundAppName)
@@ -1709,9 +1870,9 @@ final class OpenClickyNotchCaptureWindowManager {
             )
         }
         let primaryPrompt = activeSuggestions.first?.installPrompt
-            ?? "Use OpenClicky with the active \(trimmedAppName) window and suggest the next useful action."
-        let title = activeSuggestions.first?.title ?? "Use OpenClicky with \(trimmedAppName)?"
-        let subtitle = activeSuggestions.first?.detail ?? "A relevant OpenClicky capability is available for \(trimmedAppName)."
+            ?? "Use Klick with the active \(trimmedAppName) window and suggest the next useful action."
+        let title = activeSuggestions.first?.title ?? "Use Klick with \(trimmedAppName)?"
+        let subtitle = activeSuggestions.first?.detail ?? "A relevant Klick capability is available for \(trimmedAppName)."
 
         return OpenClickyNotchContextSuggestion(
             source: .app,
@@ -1736,28 +1897,28 @@ final class OpenClickyNotchCaptureWindowManager {
     private static func appContextSuggestion(appName: String, appIcon: NSImage?) -> OpenClickyNotchContextSuggestion {
         OpenClickyNotchContextSuggestion(
             source: .app,
-            title: "Use OpenClicky with \(appName)?",
-            subtitle: "OpenClicky can read the active app context and suggest safe actions.",
+            title: "Use Klick with \(appName)?",
+            subtitle: "Klick can read the active app context and suggest safe actions.",
             appIcon: appIcon,
             appName: appName,
             actions: [
                 OpenClickyNotchContextAction(
                     title: "Summarise this window",
                     systemImage: "text.page",
-                    prompt: "Summarise what is visible in \(appName) using OpenClicky's current screen context."
+                    prompt: "Summarise what is visible in \(appName) using Klick's current screen context."
                 ),
                 OpenClickyNotchContextAction(
                     title: "Suggest actions",
                     systemImage: "sparkles",
-                    prompt: "Look at the active \(appName) window and suggest the most useful OpenClicky actions."
+                    prompt: "Look at the active \(appName) window and suggest the most useful Klick actions."
                 ),
                 OpenClickyNotchContextAction(
                     title: "Start an agent",
                     systemImage: "shippingbox",
-                    prompt: "Start an OpenClicky agent using the current \(appName) window as context."
+                    prompt: "Start a Klick agent using the current \(appName) window as context."
                 )
             ],
-            primaryPrompt: "Use OpenClicky with the active \(appName) window and suggest the next useful action."
+            primaryPrompt: "Use Klick with the active \(appName) window and suggest the next useful action."
         )
     }
 
@@ -1767,7 +1928,7 @@ final class OpenClickyNotchCaptureWindowManager {
         let shortSnippet = String(snippet.prefix(90))
         return OpenClickyNotchContextSuggestion(
             source: .selection,
-            title: "Use selected text with OpenClicky?",
+            title: "Use selected text with Klick?",
             subtitle: shortSnippet.isEmpty ? "Selection detected in \(appName)." : "“\(shortSnippet)”",
             appIcon: appIcon,
             appName: appName,
@@ -1860,13 +2021,24 @@ final class OpenClickyNotchCaptureWindowManager {
     }
 
     private static func detectForegroundApp() -> (icon: NSImage?, name: String) {
-        guard let app = NSWorkspace.shared.frontmostApplication,
-              app.bundleIdentifier != Bundle.main.bundleIdentifier else {
-            return (nil, "Current app")
+        let context = OpenClickyInputFocusReturn.contextApp
+        if context.bundleIdentifier == nil || context.bundleIdentifier == Bundle.main.bundleIdentifier {
+            return (NSApp.applicationIconImage, Self.ownAppDisplayName)
         }
-        let icon = app.icon ?? NSWorkspace.shared.icon(forFile: app.bundleURL?.path ?? "")
-        let name = app.localizedName ?? app.bundleURL?.deletingPathExtension().lastPathComponent ?? "Current app"
-        return (icon, name)
+        let icon = context.pid.flatMap { NSRunningApplication(processIdentifier: $0)?.icon }
+            ?? NSWorkspace.shared.icon(
+                forFile: context.bundleIdentifier.flatMap {
+                    NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0)?.path
+                } ?? ""
+            )
+        if let contextName = context.name?.trimmingCharacters(in: .whitespacesAndNewlines), !contextName.isEmpty {
+            return (icon, contextName)
+        }
+        if let app = NSWorkspace.shared.frontmostApplication {
+            let fallbackName = app.localizedName ?? app.bundleURL?.deletingPathExtension().lastPathComponent ?? "Current app"
+            return (icon, fallbackName)
+        }
+        return (icon, "Current app")
     }
 
     private func refreshAccentColorFromDefaults() {
@@ -1878,8 +2050,8 @@ final class OpenClickyNotchCaptureWindowManager {
         }
         if let glassBackdrop = mainPanelGlassBackdrop {
             glassBackdrop.configure(
-                cornerRadius: 28,
-                roundsTopCorners: true,
+                cornerRadius: isMainPanelFullScreen ? 0 : 28,
+                roundsTopCorners: !isMainPanelFullScreen,
                 accentColor: accentColor,
                 strength: .expanded
             )
@@ -1887,7 +2059,7 @@ final class OpenClickyNotchCaptureWindowManager {
         refreshThemeAppearance()
     }
 
-    private func refreshThemeAppearance() {
+    func refreshThemeAppearance() {
         let theme = ClickyTheme.current
         let appearanceName: NSAppearance.Name?
         switch theme {
@@ -1910,6 +2082,11 @@ final class OpenClickyNotchCaptureWindowManager {
 
         applyToWindow(panel)
         applyToWindow(mainPanel)
+        mainPanelGlassBackdrop?.refreshAppearance()
+        contentView?.refreshThemeAppearance()
+        if isUsingDynamicNotchKitStatusSurface {
+            dynamicNotchKitBridge.updateTheme(accentColor: persistentAccentColor, theme: theme)
+        }
     }
 
     static func nsAccentColor(for theme: ClickyAccentTheme?) -> NSColor {
@@ -1973,6 +2150,7 @@ private final class OpenClickyNotchCaptureRootView: NSView {
     private var expand: (() -> Void)?
     private var accentColor = NSColor(calibratedRed: 0.20, green: 0.50, blue: 1.00, alpha: 1.0)
     private var pendingDeferredShellLayout = false
+    private var didReceiveCollapsedMouseDown = false
 
     private static let collapsedLabelMaxWidth: CGFloat = 300
 
@@ -1988,6 +2166,16 @@ private final class OpenClickyNotchCaptureRootView: NSView {
 
     deinit {
         NotificationCenter.default.removeObserver(self)
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        refreshThemeAppearance()
+    }
+
+    func refreshThemeAppearance() {
+        updateShellViewFillColor()
+        shellGlassView.refreshAppearance()
     }
 
     private func updateShellViewFillColor() {
@@ -2136,34 +2324,6 @@ private final class OpenClickyNotchCaptureRootView: NSView {
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         trackingAreas.forEach { removeTrackingArea($0) }
-        
-        let trackingRect: NSRect
-        if let screen = window?.screen, OpenClickyNotchCaptureWindowManager.hasPhysicalNotch(on: screen) {
-            trackingRect = shellView.frame
-        } else {
-            trackingRect = bounds
-        }
-        
-        addTrackingArea(NSTrackingArea(
-            rect: trackingRect,
-            options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        ))
-    }
-
-    override func mouseEntered(with event: NSEvent) {
-        guard mode == .collapsed || mode == .voice else { return }
-        let localPoint = convert(event.locationInWindow, from: nil)
-        guard let screen = window?.screen,
-              OpenClickyNotchCaptureWindowManager.hasPhysicalNotch(on: screen) else {
-            // External no-notch displays are handled by the manager's hover
-            // probe so hover opens the compact input surface, not the full
-            // main dialog. Clicks still use the explicit expand action below.
-            return
-        }
-        guard shellView.frame.contains(localPoint) else { return }
-        expand?()
     }
 
     override func viewDidMoveToWindow() {
@@ -2349,7 +2509,7 @@ private final class OpenClickyNotchCaptureRootView: NSView {
             imageView.layer?.masksToBounds = true
             imageView.isHidden = true
         }
-        collapsedPlayIconView.image = NSImage(systemSymbolName: "play.fill", accessibilityDescription: "Open OpenClicky")
+        collapsedPlayIconView.image = NSImage(systemSymbolName: "play.fill", accessibilityDescription: "Open Klick")
         collapsedPlayIconView.symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 20, weight: .bold)
         collapsedAppNameLabel.translatesAutoresizingMaskIntoConstraints = false
         collapsedAppNameLabel.font = .systemFont(ofSize: 13, weight: .heavy)
@@ -2550,6 +2710,8 @@ private final class OpenClickyNotchCaptureRootView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
+        let localPoint = convert(event.locationInWindow, from: nil)
+        didReceiveCollapsedMouseDown = (mode == .collapsed) && shellView.frame.contains(localPoint)
         if let screen = window?.screen, OpenClickyNotchCaptureWindowManager.hasPhysicalNotch(on: screen) {
             super.mouseDown(with: event)
             return
@@ -2561,8 +2723,13 @@ private final class OpenClickyNotchCaptureRootView: NSView {
     }
 
     override func mouseUp(with event: NSEvent) {
+        let wasCollapsedMouseDown = didReceiveCollapsedMouseDown
+        didReceiveCollapsedMouseDown = false
         if mode == .collapsed {
-            expand?()
+            let localPoint = convert(event.locationInWindow, from: nil)
+            if wasCollapsedMouseDown && shellView.frame.contains(localPoint) {
+                expand?()
+            }
             return
         }
         super.mouseUp(with: event)
@@ -2601,6 +2768,12 @@ private final class OpenClickyRoundedView: NSView {
     override func layout() {
         super.layout()
         updateLayerShape()
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateLayerShape()
+        needsDisplay = true
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -2740,6 +2913,7 @@ private final class OpenClickyMainPanelHostingView<Content: View>: NSHostingView
     // movement is handled by the explicit drag affordance/top drag band below,
     // so sliders and other draggable controls should not start moving the panel.
     override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 }
 
 private final class OpenClickyMainPanelResizeContainerView: NSView {
@@ -2763,7 +2937,6 @@ private final class OpenClickyMainPanelResizeContainerView: NSView {
     private let cornerHitLength: CGFloat = 40
     private let bottomRightHitSize: CGFloat = 58
     private let topDragHitHeight: CGFloat = 18
-    private let resizeHandleView = OpenClickyMainPanelResizeHandleView(frame: .zero)
     private var activeEdges: ResizeEdges = []
     private var dragStartMouseLocation: NSPoint = .zero
     private var dragStartFrame: NSRect = .zero
@@ -2782,46 +2955,34 @@ private final class OpenClickyMainPanelResizeContainerView: NSView {
     private func commonInit() {
         wantsLayer = true
         layerContentsRedrawPolicy = .duringViewResize
-        addSubview(resizeHandleView)
-    }
-
-    override func didAddSubview(_ subview: NSView) {
-        super.didAddSubview(subview)
-        if subview !== resizeHandleView {
-            resizeHandleView.removeFromSuperview()
-            addSubview(resizeHandleView)
-        }
     }
 
     override func layout() {
         super.layout()
         subviews.forEach { subview in
-            if subview === resizeHandleView {
-                subview.frame = NSRect(
-                    x: max(0, bounds.maxX - 64),
-                    y: bounds.minY,
-                    width: min(64, bounds.width),
-                    height: min(64, bounds.height)
-                )
-            } else {
-                subview.frame = bounds
-            }
+            subview.frame = bounds
         }
+    }
+
+    private var isWindowFullScreen: Bool {
+        window?.styleMask.contains(.fullScreen) == true
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard bounds.contains(point) else { return nil }
-        if isResizeEnabled?() == true, !resizeEdges(at: point).isEmpty {
-            return self
-        }
-        if draggablePanelPoint(point) {
-            return self
+        if !isWindowFullScreen, isResizeEnabled?() == true {
+            if !resizeEdges(at: point).isEmpty {
+                return self
+            }
+            if draggablePanelPoint(point) {
+                return self
+            }
         }
         return super.hitTest(point) ?? self
     }
 
     override func resetCursorRects() {
-        guard isResizeEnabled?() == true else { return }
+        guard !isWindowFullScreen, isResizeEnabled?() == true else { return }
         addCursorRect(NSRect(x: 0, y: 0, width: edgeHitWidth, height: bounds.height), cursor: .resizeLeftRight)
         addCursorRect(NSRect(x: bounds.maxX - edgeHitWidth, y: 0, width: edgeHitWidth, height: bounds.height), cursor: .resizeLeftRight)
         addCursorRect(NSRect(x: 0, y: 0, width: bounds.width, height: edgeHitWidth), cursor: .resizeUpDown)
@@ -2830,7 +2991,7 @@ private final class OpenClickyMainPanelResizeContainerView: NSView {
     }
 
     override func mouseDown(with event: NSEvent) {
-        guard isResizeEnabled?() == true else {
+        guard !isWindowFullScreen, isResizeEnabled?() == true else {
             super.mouseDown(with: event)
             return
         }
@@ -2853,7 +3014,7 @@ private final class OpenClickyMainPanelResizeContainerView: NSView {
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard isResizeEnabled?() == true, !activeEdges.isEmpty, let window else {
+        guard !isWindowFullScreen, isResizeEnabled?() == true, !activeEdges.isEmpty, let window else {
             super.mouseDragged(with: event)
             return
         }
@@ -2971,50 +3132,6 @@ private final class OpenClickyMainPanelResizeContainerView: NSView {
     private func draggablePanelPoint(_ point: NSPoint) -> Bool {
         guard bounds.contains(point), resizeEdges(at: point).isEmpty else { return false }
         return point.y >= bounds.maxY - topDragHitHeight
-    }
-}
-
-private final class OpenClickyMainPanelResizeHandleView: NSView {
-    override var isFlipped: Bool { true }
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        wantsLayer = true
-        layer?.backgroundColor = NSColor.clear.cgColor
-    }
-
-    required init?(coder: NSCoder) {
-        super.init(coder: coder)
-        wantsLayer = true
-        layer?.backgroundColor = NSColor.clear.cgColor
-    }
-
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        nil
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        super.draw(dirtyRect)
-        guard let context = NSGraphicsContext.current?.cgContext else { return }
-        context.saveGState()
-        context.setLineCap(.round)
-        context.setLineWidth(2)
-        context.setStrokeColor(NSColor.white.withAlphaComponent(0.34).cgColor)
-
-        let inset: CGFloat = 13
-        let spacing: CGFloat = 7
-        let maxX = bounds.maxX - inset
-        let maxY = bounds.maxY - inset
-        for index in 0..<3 {
-            let offset = CGFloat(index) * spacing
-            context.move(to: CGPoint(x: maxX - 22 + offset, y: maxY))
-            context.addLine(to: CGPoint(x: maxX, y: maxY - 22 + offset))
-        }
-        context.strokePath()
-
-        context.setFillColor(NSColor.white.withAlphaComponent(0.08).cgColor)
-        context.fillEllipse(in: CGRect(x: bounds.maxX - 18, y: bounds.maxY - 18, width: 5, height: 5))
-        context.restoreGState()
     }
 }
 

@@ -39,16 +39,16 @@ struct OpenClickyAgentsSettingsSection: View {
   private var header: some View {
     HStack(spacing: 8) {
       Image(systemName: "person.2")
-        .font(.system(size: 13, weight: .medium))
+        .clickyInterfaceFont(size: 13, weight: .medium)
       Text("Specialist agents")
-        .font(.system(size: 13, weight: .semibold))
+        .clickyInterfaceFont(size: 13, weight: .semibold)
       Text("(\(store.agents.count))")
-        .font(.system(size: 11))
+        .clickyInterfaceFont(size: 11)
         .foregroundColor(.secondary)
       Spacer()
       Button(action: { showingCreate = true }) {
         Label("New agent", systemImage: "plus")
-          .font(.system(size: 12, weight: .medium))
+          .clickyInterfaceFont(size: 12, weight: .medium)
       }
       .buttonStyle(.bordered)
     }
@@ -58,7 +58,7 @@ struct OpenClickyAgentsSettingsSection: View {
     VStack(alignment: .leading, spacing: 4) {
       if store.agents.isEmpty {
         Text("No specialist agents yet.\nCreate one to define a custom soul, memory, instructions, and skill set.")
-          .font(.system(size: 11))
+          .clickyInterfaceFont(size: 11)
           .foregroundColor(.secondary)
           .padding(8)
       } else {
@@ -81,15 +81,15 @@ struct OpenClickyAgentsSettingsSection: View {
           .foregroundColor(agent.isUserDefined ? .accentColor : .secondary)
         VStack(alignment: .leading, spacing: 1) {
           Text(agent.metadata.displayName)
-            .font(.system(size: 12, weight: .medium))
+            .clickyInterfaceFont(size: 12, weight: .medium)
           Text(agent.slug)
-            .font(.system(size: 10))
+            .clickyInterfaceFont(size: 10)
             .foregroundColor(.secondary)
         }
         Spacer()
         if agent.isProtectedSystemAgent || !agent.isUserDefined {
           Text(agent.isProtectedSystemAgent ? "system" : "built-in")
-            .font(.system(size: 9, weight: .medium))
+            .clickyInterfaceFont(size: 9, weight: .medium)
             .foregroundColor(.secondary)
             .padding(.horizontal, 5)
             .padding(.vertical, 1)
@@ -114,7 +114,7 @@ struct OpenClickyAgentsSettingsSection: View {
     } else {
       VStack(alignment: .leading, spacing: 8) {
         Text("Select or create an agent to edit its soul, memory, instructions, and skills.")
-          .font(.system(size: 12))
+          .clickyInterfaceFont(size: 12)
           .foregroundColor(.secondary)
       }
       .padding(14)
@@ -170,7 +170,7 @@ private struct AgentEditorView: View {
 
           if let saveError {
             Text(saveError)
-              .font(.system(size: 11))
+              .clickyInterfaceFont(size: 11)
               .foregroundColor(.red)
           }
         }
@@ -187,8 +187,8 @@ private struct AgentEditorView: View {
         }
         Spacer()
         if agent.isProtectedSystemAgent {
-          Label("Required by OpenClicky", systemImage: "lock.fill")
-            .font(.system(size: 11, weight: .semibold))
+          Label("Required by Klick", systemImage: "lock.fill")
+            .clickyInterfaceFont(size: 11, weight: .semibold)
             .foregroundColor(.secondary)
         } else if agent.isUserDefined {
           Button(role: .destructive) { delete() } label: { Text("Delete user copy") }
@@ -212,9 +212,9 @@ private struct AgentEditorView: View {
       Image(systemName: agent.isProtectedSystemAgent ? "lock.shield.fill" : (agent.isUserDefined ? "person.crop.circle.fill" : "person.crop.circle"))
       VStack(alignment: .leading, spacing: 0) {
         Text(agent.metadata.displayName)
-          .font(.system(size: 14, weight: .semibold))
+          .clickyInterfaceFont(size: 14, weight: .semibold)
         Text("slug: \(agent.slug)" + agentTitleSuffix)
-          .font(.system(size: 10))
+          .clickyInterfaceFont(size: 10)
           .foregroundColor(.secondary)
       }
       Spacer()
@@ -228,21 +228,21 @@ private struct AgentEditorView: View {
 
   private func field(_ label: String, text: Binding<String>) -> some View {
     VStack(alignment: .leading, spacing: 4) {
-      Text(label).font(.system(size: 11, weight: .medium))
+      Text(label).clickyInterfaceFont(size: 11, weight: .medium)
       TextField("", text: text)
         .textFieldStyle(.roundedBorder)
-        .font(.system(size: 12))
+        .clickyInterfaceFont(size: 12)
     }
   }
 
   private func textArea(_ label: String, text: Binding<String>, hint: String) -> some View {
     VStack(alignment: .leading, spacing: 4) {
       HStack {
-        Text(label).font(.system(size: 11, weight: .medium))
-        Text("· \(hint)").font(.system(size: 10)).foregroundColor(.secondary)
+        Text(label).clickyInterfaceFont(size: 11, weight: .medium)
+        Text("· \(hint)").clickyInterfaceFont(size: 10).foregroundColor(.secondary)
       }
       TextEditor(text: text)
-        .font(.system(size: 11, design: .monospaced))
+        .clickyInterfaceFont(size: 11, design: .monospaced)
         .frame(minHeight: 80, maxHeight: 200)
         .overlay(
           RoundedRectangle(cornerRadius: 6, style: .continuous)
@@ -316,26 +316,26 @@ private struct CreateAgentSheet: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
       Text("New specialist agent")
-        .font(.system(size: 14, weight: .semibold))
+        .clickyInterfaceFont(size: 14, weight: .semibold)
 
       VStack(alignment: .leading, spacing: 8) {
         labeled("Slug", placeholder: "e.g. triage", text: $slugInput)
         labeled("Display name", placeholder: "Triage", text: $displayName)
         labeled("Description", placeholder: "Optional one-liner", text: $description)
         VStack(alignment: .leading, spacing: 4) {
-          Text("soul.md (optional)").font(.system(size: 11, weight: .medium))
-          TextEditor(text: $soul).frame(minHeight: 80).font(.system(size: 11, design: .monospaced))
+          Text("soul.md (optional)").clickyInterfaceFont(size: 11, weight: .medium)
+          TextEditor(text: $soul).frame(minHeight: 80).clickyInterfaceFont(size: 11, design: .monospaced)
             .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.gray.opacity(0.3), lineWidth: 1))
         }
         VStack(alignment: .leading, spacing: 4) {
-          Text("instructions.md (optional)").font(.system(size: 11, weight: .medium))
-          TextEditor(text: $instructions).frame(minHeight: 80).font(.system(size: 11, design: .monospaced))
+          Text("instructions.md (optional)").clickyInterfaceFont(size: 11, weight: .medium)
+          TextEditor(text: $instructions).frame(minHeight: 80).clickyInterfaceFont(size: 11, design: .monospaced)
             .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.gray.opacity(0.3), lineWidth: 1))
         }
       }
 
       if let error {
-        Text(error).font(.system(size: 11)).foregroundColor(.red)
+        Text(error).clickyInterfaceFont(size: 11).foregroundColor(.red)
       }
 
       HStack {
@@ -352,8 +352,8 @@ private struct CreateAgentSheet: View {
 
   private func labeled(_ label: String, placeholder: String, text: Binding<String>) -> some View {
     VStack(alignment: .leading, spacing: 3) {
-      Text(label).font(.system(size: 11, weight: .medium))
-      TextField(placeholder, text: text).textFieldStyle(.roundedBorder).font(.system(size: 12))
+      Text(label).clickyInterfaceFont(size: 11, weight: .medium)
+      TextField(placeholder, text: text).textFieldStyle(.roundedBorder).clickyInterfaceFont(size: 12)
     }
   }
 

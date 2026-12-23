@@ -172,7 +172,7 @@ class ElementLocationDetector {
         let userPrompt = """
         The user asked this question while looking at their screen: "\(userQuestion)"
 
-        Look at the screenshot. Select a UI element only when it is visibly present and directly relevant to the user's current question or task: the exact button, link, menu item, text field, icon, or visible object they should interact with or are asking about.
+        Look at the screenshot. Select a single visible UI element ONLY when (a) the user asks to show, point, highlight, find, or locate something, (b) the user asks about a visible element (where it is, what it does, or which one it is) and that exact button, link, menu item, text field, icon, or visible object answers the question, or (c) the answer refers to a visible element the user needs to see to follow it.
 
         Do not choose generic, nearby, decorative, or merely available UI. Do not point at unrelated items just because the screen contains clickable controls. If the question is conceptual, the requested target is not visible, the relationship is ambiguous, or you are not confident the element is the right next target, respond with text saying "no specific element".
         """

@@ -1790,6 +1790,9 @@ final class DeepgramVoiceAgentClient {
 
 nonisolated enum OpenClickyTTSProvider: String, CaseIterable, Identifiable {
     case localMLXAudio = "local_mlx_audio"
+    case localEndpoint = "local_endpoint"
+    case mainModel = "main_model"
+    case cloud = "cloud"
     case openAIRealtime = "openai_realtime"
     case elevenLabs = "elevenlabs"
     case cartesia = "cartesia"
@@ -1798,7 +1801,10 @@ nonisolated enum OpenClickyTTSProvider: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var displayName: String {
         switch self {
-        case .localMLXAudio: return "Lokal (mlx-audio)"
+        case .localMLXAudio: return "Local"
+        case .localEndpoint: return "Local"
+        case .mainModel: return "Main model"
+        case .cloud: return "Cloud"
         case .openAIRealtime: return "GPT Realtime"
         case .elevenLabs: return "ElevenLabs"
         case .cartesia: return "Cartesia"
@@ -1807,8 +1813,16 @@ nonisolated enum OpenClickyTTSProvider: String, CaseIterable, Identifiable {
         }
     }
     static func resolve(_ raw: String?) -> OpenClickyTTSProvider {
-        // Built-in / cloud TTS providers are disabled; local mlx-audio is the sole active TTS provider.
-        _ = raw
+        if raw == OpenClickyTTSProvider.localEndpoint.rawValue {
+            return .localEndpoint
+        }
+        if raw == OpenClickyTTSProvider.mainModel.rawValue {
+            return .mainModel
+        }
+        if raw == OpenClickyTTSProvider.cloud.rawValue {
+            return .cloud
+        }
+        // Built-in / cloud TTS providers are disabled; local mlx-audio is the default active TTS provider.
         return .localMLXAudio
     }
 }

@@ -22,7 +22,7 @@
             </BuildableReference>
          </BuildActionEntry>
          <BuildActionEntry
-            buildForTesting = "YES"
+            buildForTesting = "NO"
             buildForRunning = "NO"
             buildForProfiling = "NO"
             buildForArchiving = "NO"
@@ -53,9 +53,9 @@
             skipped = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "28F22CCB2F56440300A0FC59"
-               BuildableName = "cursor-buddyTests.xctest"
-               BlueprintName = "cursor-buddyTests"
+               BlueprintIdentifier = "28F22CD52F56440300A0FC59"
+               BuildableName = "cursor-buddyUITests.xctest"
+               BlueprintName = "cursor-buddyUITests"
                ReferencedContainer = "container:cursor-buddy.xcodeproj">
             </BuildableReference>
          </TestableReference>
@@ -81,6 +81,18 @@
             ReferencedContainer = "container:cursor-buddy.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
+      <EnvironmentVariables>
+         <EnvironmentVariable
+            key = "OPENCLICKY_ALLOW_UNTRUSTED_CODEX_RUNTIME"
+            value = "1"
+            isEnabled = "YES">
+         </EnvironmentVariable>
+         <EnvironmentVariable
+            key = "PATH"
+            value = "/Users/mykolazhmurko/.nvm/versions/node/v24.22.3/bin:/Users/mykolazhmurko/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+            isEnabled = "YES">
+         </EnvironmentVariable>
+      </EnvironmentVariables>
    </LaunchAction>
    <ProfileAction
       buildConfiguration = "Release"

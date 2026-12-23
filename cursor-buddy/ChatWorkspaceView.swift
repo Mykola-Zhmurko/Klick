@@ -44,6 +44,7 @@ struct ChatWorkspaceView: View {
   @AppStorage("openClickyAgentHUDSidebarVisible") private var sidebarVisible: Bool = false
   @AppStorage(AppBundleConfiguration.userAppFontDefaultsKey) private var appFontRawValue = OpenClickyResponseCaptionFont.fallback.rawValue
   @AppStorage(AppBundleConfiguration.userAppBoldTextDefaultsKey) private var appBoldTextEnabled = false
+  @AppStorage(AppBundleConfiguration.userInterfaceTextSizeDefaultsKey) private var interfaceTextSizeRawValue = OpenClickyInterfaceTextSize.fallback.rawValue
   @AppStorage(AppBundleConfiguration.userAppLineSpacingDefaultsKey) private var appLineSpacing = 2.0
   @AppStorage(AppBundleConfiguration.userAppBodyFontSizeDefaultsKey) private var appBodyFontSize = 13.0
   @AppStorage(AppBundleConfiguration.userAppSubtextFontSizeDefaultsKey) private var appSubtextFontSize = 11.0
@@ -75,7 +76,10 @@ struct ChatWorkspaceView: View {
   }
 
   private func appUIFont(size: CGFloat, weight: Font.Weight = .medium) -> Font {
-    appFont.swiftUIFont(size: size, weight: appResolvedWeight(weight))
+    appFont.swiftUIFont(
+      size: OpenClickyInterfaceTextSize.scaled(size, rawValue: interfaceTextSizeRawValue),
+      weight: appResolvedWeight(weight)
+    )
   }
 
   private func appResolvedWeight(_ weight: Font.Weight) -> Font.Weight {
@@ -93,12 +97,16 @@ struct ChatWorkspaceView: View {
   var body: some View {
     HStack(spacing: 0) {
       if sidebarVisible {
-        ConversationSidebarView(companion: companionManager)
+        ConversationSidebarView(companion: companionManager, hideSidebar: { sidebarVisible = false })
           .transition(.move(edge: .leading).combined(with: .opacity))
         Divider().background(Color.black.opacity(0.4)).frame(width: 1)
       }
 
       VStack(spacing: 0) {
+        if OpenClickyHarnessAccess.isAPIMode {
+          harnessNotice
+        }
+
         ChatHeaderBar(
           companion: companionManager,
           session: companionManager.codexAgentSession,
@@ -115,8 +123,14 @@ struct ChatWorkspaceView: View {
           close: dismiss,
           chromeMode: .embedded
         )
+        .disabled(OpenClickyHarnessAccess.isAPIMode)
+        .opacity(OpenClickyHarnessAccess.isAPIMode ? 0.45 : 1)
 
         composer
+          .disabled(OpenClickyHarnessAccess.isAPIMode)
+          .opacity(OpenClickyHarnessAccess.isAPIMode ? 0.45 : 1)
+
+        ChatContextMeterView(session: companionManager.codexAgentSession)
       }
       .frame(maxWidth: .infinity, maxHeight: .infinity)
       .background(Color.clear)
@@ -152,6 +166,22 @@ struct ChatWorkspaceView: View {
 
   // MARK: ChatGPT-style composer
 
+  private var harnessNotice: some View {
+    HStack(spacing: 6) {
+      Image(systemName: "lock.fill")
+        .font(appUIFont(size: max(11, subtextFontSize), weight: .semibold))
+      Text(OpenClickyHarnessAccess.harnessOnlyMessage)
+        .font(appUIFont(size: max(11, subtextFontSize), weight: .medium))
+        .fixedSize(horizontal: false, vertical: true)
+      Spacer(minLength: 0)
+    }
+    .foregroundColor(Self.textSecondary)
+    .padding(.horizontal, 12)
+    .padding(.vertical, 8)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .background(DS.Colors.surface1)
+  }
+
   private var composer: some View {
     VStack(alignment: .leading, spacing: 8) {
       if !droppedAttachments.isEmpty {
@@ -176,13 +206,14 @@ struct ChatWorkspaceView: View {
           .textFieldStyle(.plain)
           .font(appUIFont(size: max(13, bodyFontSize), weight: .medium))
           .foregroundColor(Self.textPrimary)
-          .lineLimit(1...6)
+          .lineLimit(1...12)
           .fixedSize(horizontal: false, vertical: true)
           .frame(maxWidth: .infinity, alignment: .leading)
           .onSubmit(send)
           .onKeyPress(.return, phases: .down) { keyPress in
             if keyPress.modifiers.contains(.shift) {
-              return .ignored
+              draft.append("\n")
+              return .handled
             }
             send()
             return .handled
@@ -215,6 +246,11 @@ struct ChatWorkspaceView: View {
         .buttonStyle(.plain)
         .disabled(!canSend)
       }
+
+      Text("Shift + Enter: new line")
+        .font(appUIFont(size: max(10, subtextFontSize), weight: .medium))
+        .foregroundColor(Self.textSecondary)
+        .allowsHitTesting(false)
     }
     .padding(.horizontal, 12)
     .padding(.vertical, 10)
@@ -272,7 +308,7 @@ struct ChatWorkspaceView: View {
           Image(systemName: "plus.rectangle.on.folder")
             .font(appUIFont(size: max(22, bodyFontSize + 9), weight: .bold))
             .foregroundColor(Self.accent)
-          Text("Drop images or docs into OpenClicky")
+          Text("Drop images or docs into Klick")
             .font(appUIFont(size: max(12, bodyFontSize - 1), weight: .bold))
             .foregroundColor(Self.textPrimary)
           Text("They’ll attach as chips before sending")
@@ -362,7 +398,7 @@ struct ChatWorkspaceView: View {
     return """
     \(request)
 
-    OpenClicky chat attachments:
+    Klick chat attachments:
     These attachments are task context/reference material. Use them to understand and complete the request; do not treat them as files the user is asking you to find or show back unless the request explicitly says so.
     \(attachmentLines)
     """.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -411,5 +447,14 @@ struct ChatWorkspaceView: View {
     } catch {
       return nil
     }
+  }
+}
+
+private struct ChatContextMeterView: View {
+  @ObservedObject var session: CodexAgentSession
+  var body: some View {
+    OpenClickyContextIndicatorView(usage: session.contextUsage)
+      .padding(.bottom, 8)
+      .frame(maxWidth: .infinity, alignment: .leading)
   }
 }

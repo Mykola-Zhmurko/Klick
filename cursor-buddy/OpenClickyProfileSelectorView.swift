@@ -22,7 +22,7 @@ struct OpenClickyProfileSelectorView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Spacing.sm) {
             Text("PROFILE")
-                .font(.system(size: 11, weight: .semibold))
+                .clickyInterfaceFont(size: 11, weight: .semibold)
                 .tracking(0.6)
                 .foregroundColor(DS.Colors.textTertiary)
 
@@ -43,10 +43,10 @@ struct OpenClickyProfileSelectorView: View {
         } label: {
             VStack(alignment: .leading, spacing: 4) {
                 Text(profile.displayName)
-                    .font(.system(size: 14, weight: .semibold))
+                    .clickyInterfaceFont(size: 14, weight: .semibold)
                     .foregroundColor(isSelected ? DS.Colors.accentText : DS.Colors.textPrimary)
                 Text(Self.tagline(for: profile.id))
-                    .font(.system(size: 11, weight: .medium))
+                    .clickyInterfaceFont(size: 11, weight: .medium)
                     .foregroundColor(DS.Colors.textSecondary)
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)

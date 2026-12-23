@@ -62,12 +62,93 @@ struct OpenClickyNotchContextSuggestion: Equatable {
 @MainActor
 enum OpenClickyInputActivation {
     static func restore() {
+        OpenClickyInputFocusReturn.rememberForeignFrontmostApp()
         let wasHidden = NSApp.isHidden
         if wasHidden {
             NSApp.unhide(nil)
         }
         NSApp.activate(ignoringOtherApps: true)
         print("[OpenClicky][Input] restored activation (hidden: \(wasHidden))")
+    }
+}
+
+enum OpenClickyInputFocusReturn {
+    struct PendingApp {
+        let bundleIdentifier: String
+        let name: String
+        let pid: pid_t
+    }
+
+    struct ContextApp {
+        let bundleIdentifier: String?
+        let name: String?
+        let pid: pid_t?
+    }
+
+    private(set) static var pendingApp: PendingApp?
+
+    /// Called right before Klick activates itself only to take input. Only a
+    /// foreign frontmost app is remembered; when Klick is already front (the
+    /// submit path calls restore() again) the remembered app stays.
+    static func rememberForeignFrontmostApp() {
+        guard let front = NSWorkspace.shared.frontmostApplication,
+              let bundleIdentifier = front.bundleIdentifier,
+              bundleIdentifier != Bundle.main.bundleIdentifier else { return }
+        pendingApp = PendingApp(
+            bundleIdentifier: bundleIdentifier,
+            name: front.localizedName ?? bundleIdentifier,
+            pid: front.processIdentifier
+        )
+    }
+
+    /// The user opened Klick's own window; commands now target Klick itself.
+    static func clear() {
+        pendingApp = nil
+    }
+
+    /// App the current turn belongs to: a foreign frontmost app wins; while
+    /// Klick is front only because its input UI took focus, the remembered
+    /// foreign app is used.
+    static var contextApp: ContextApp {
+        let front = NSWorkspace.shared.frontmostApplication
+        let ownBundleIdentifier = Bundle.main.bundleIdentifier
+        if let front, let frontBundleIdentifier = front.bundleIdentifier,
+           frontBundleIdentifier != ownBundleIdentifier {
+            return ContextApp(
+                bundleIdentifier: frontBundleIdentifier,
+                name: front.localizedName,
+                pid: front.processIdentifier
+            )
+        }
+        if let pending = pendingApp,
+           let app = NSRunningApplication(processIdentifier: pending.pid) {
+            return ContextApp(
+                bundleIdentifier: pending.bundleIdentifier,
+                name: app.localizedName ?? pending.name,
+                pid: pending.pid
+            )
+        }
+        return ContextApp(
+            bundleIdentifier: front?.bundleIdentifier,
+            name: front?.localizedName,
+            pid: front?.processIdentifier
+        )
+    }
+
+    /// Gives focus back to the remembered app when Klick is front only for input.
+    static func restorePreviousAppIfNeeded() {
+        guard let pending = pendingApp else { return }
+        let front = NSWorkspace.shared.frontmostApplication
+        if let front, front.bundleIdentifier != Bundle.main.bundleIdentifier {
+            pendingApp = nil
+            return
+        }
+        guard let app = NSRunningApplication(processIdentifier: pending.pid) else {
+            pendingApp = nil
+            return
+        }
+        app.activate(options: [.activateIgnoringOtherApps])
+        print("[OpenClicky][Input] returned focus to previous app (\(pending.name))")
     }
 }
 
@@ -83,7 +164,7 @@ private enum OpenClickyNotchInputMethod: String {
     var placeholder: String {
         switch self {
         case .agent: return "Describe the agent task…"
-        case .screen: return "What should OpenClicky check on screen?"
+        case .screen: return "What should Klick check on screen?"
         case .skills: return "What workflow needs a skill?"
         }
     }
@@ -152,6 +233,8 @@ private final class OpenClickyDynamicNotchKitModel: ObservableObject {
     @Published var isInputFocused = false
     @Published var isNotchHovered = false
     @Published var isExpanded = false
+    /// Holds the expanded notch open while the guided tour points at its controls.
+    var keepsInputOpenForTour = false
     @Published var contextSuggestion: OpenClickyNotchContextSuggestion?
     @Published var selectedInputMethod: OpenClickyNotchInputMethod?
     var hidesWhenClosed = false
@@ -173,7 +256,7 @@ private final class OpenClickyDynamicNotchKitModel: ObservableObject {
     }
 
     var inputPlaceholder: String {
-        selectedInputMethod?.placeholder ?? "Ask OpenClicky…"
+        selectedInputMethod?.placeholder ?? "Ask Klick…"
     }
 
     func showInlineMessage(_ message: String) {
@@ -197,13 +280,13 @@ private final class OpenClickyDynamicNotchKitModel: ObservableObject {
         switch selectedInputMethod {
         case .agent:
             return """
-            Start an OpenClicky background agent for the following instruction. Use the current screen as context when relevant.
+            Start a Klick background agent for the following instruction. Use the current screen as context when relevant.
 
             User instruction: \(instruction)
             """
         case .screen:
             return """
-            Use OpenClicky's current screen context to answer the following instruction. Inspect what is visibly present and do not infer unseen UI.
+            Use Klick's current screen context to answer the following instruction. Inspect what is visibly present and do not infer unseen UI.
 
             User instruction: \(instruction)
             """
@@ -221,7 +304,7 @@ private final class OpenClickyDynamicNotchKitModel: ObservableObject {
     /// Collapse the notch only when the pointer has left it and the input is
     /// not being typed into — keeps the notch open while the user types.
     func closeNotchIfIdle() {
-        guard !isNotchHovered, !isInputFocused, !isDropTargeted else { return }
+        guard !isNotchHovered, !isInputFocused, !isDropTargeted, !keepsInputOpenForTour else { return }
         closeNotch()
     }
 
@@ -261,7 +344,7 @@ private final class OpenClickyDynamicNotchKitModel: ObservableObject {
         return """
         \(OpenClickyQuickActionPrompts.skills)
 
-        OpenClicky recent app context: \(appNames.joined(separator: ", ")).
+        Klick recent app context: \(appNames.joined(separator: ", ")).
         Use the current screen first, then these last few apps as workflow context. Do not overfit to only the immediately previous app.
         """
     }
@@ -508,12 +591,17 @@ final class OpenClickyDynamicNotchKitBridge {
     }
 
     private let model = OpenClickyDynamicNotchKitModel()
+
+    var notchDraftTextSnapshot: String { model.draftText }
     private var targetScreen: NSScreen?
     private var presentationState: PresentationState = .hidden
     private var presentationScreenID: CGDirectDisplayID?
     private lazy var notch: DynamicNotch<OpenClickyDynamicNotchKitExpandedView, OpenClickyDynamicNotchKitCompactLeadingView, OpenClickyDynamicNotchKitCompactTrailingView> = {
         let notch = DynamicNotch(
-            hoverBehavior: [.hapticFeedback, .increaseShadow, .keepVisible],
+            // Visual highlight only on hover: omit `.hapticFeedback` (which
+            // triggers an NSHapticFeedbackManager trackpad click on hover) and
+            // `.keepVisible` (which blocks hide() while the pointer is over it).
+            hoverBehavior: [.increaseShadow],
             style: .notch(topCornerRadius: 13, bottomCornerRadius: 20)
         ) {
             OpenClickyDynamicNotchKitExpandedView(model: self.model)
@@ -522,6 +610,7 @@ final class OpenClickyDynamicNotchKitBridge {
         } compactTrailing: {
             OpenClickyDynamicNotchKitCompactTrailingView(model: self.model)
         }
+        print("[OpenClicky][Hover] DynamicNotch hoverBehavior set to visual highlight only (no haptic feedback)")
         notch.transitionConfiguration.skipIntermediateHides = true
         model.focusInput = { [weak self] in
             self?.focusNotchInput(source: "click")
@@ -539,6 +628,7 @@ final class OpenClickyDynamicNotchKitBridge {
             guard let self else { return }
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
+                self.model.keepsInputOpenForTour = false
                 self.model.isExpanded = false
                 if self.model.hidesWhenClosed, !self.model.isDoingSomething {
                     Task {
@@ -671,7 +761,7 @@ final class OpenClickyDynamicNotchKitBridge {
         model.openMainPanel = openMainPanel
         model.submitText = submitText
         Task {
-            let shouldShowExpanded = opensExpanded || model.isInputFocused || model.hasDraftContent || model.inlineMessage != nil
+            let shouldShowExpanded = opensExpanded || model.keepsInputOpenForTour || model.isInputFocused || model.hasDraftContent || model.inlineMessage != nil
             if shouldShowExpanded {
                 model.isExpanded = true
                 await expandNotch(on: screen)
@@ -708,7 +798,7 @@ final class OpenClickyDynamicNotchKitBridge {
             // Voice state can update many times while OpenClicky is thinking or
             // speaking. Preserve a user-expanded notch across those refreshes
             // instead of immediately compacting it again on the next status tick.
-            let shouldShowExpanded = opensExpanded || model.isExpanded || model.isInputFocused || model.hasDraftContent
+            let shouldShowExpanded = opensExpanded || model.isExpanded || model.keepsInputOpenForTour || model.isInputFocused || model.hasDraftContent
             model.isExpanded = shouldShowExpanded
             if shouldShowExpanded {
                 await expandNotch(on: screen)
@@ -730,6 +820,7 @@ final class OpenClickyDynamicNotchKitBridge {
         hidesWhenClosed: Bool = false,
         focusesInput: Bool = true,
         focusSource: String = "shortcut",
+        keepsInputOpenForTour: Bool = false,
         onHiddenWhenClosed: (() -> Void)? = nil
     ) {
         if focusesInput {
@@ -738,6 +829,7 @@ final class OpenClickyDynamicNotchKitBridge {
         }
         model.hidesWhenClosed = hidesWhenClosed
         model.onHiddenWhenClosed = hidesWhenClosed ? onHiddenWhenClosed : nil
+        model.keepsInputOpenForTour = keepsInputOpenForTour
         model.contextSuggestion = nil
         model.accentColor = accentColor
         model.theme = .current
@@ -752,6 +844,14 @@ final class OpenClickyDynamicNotchKitBridge {
             // Let SwiftUI lay out the expanded view before requesting focus.
             try? await Task.sleep(nanoseconds: 120_000_000)
             keyNotchWindowAndFocusField()
+        }
+    }
+
+    /// Holds or releases the tour lock keeping the expanded notch open.
+    func setTourKeepsInputOpen(_ keepsOpen: Bool) {
+        model.keepsInputOpenForTour = keepsOpen
+        if !keepsOpen {
+            model.closeNotchIfIdle()
         }
     }
 
@@ -813,6 +913,7 @@ final class OpenClickyDynamicNotchKitBridge {
 
     func hide() {
         model.contextSuggestion = nil
+        model.keepsInputOpenForTour = false
         model.isExpanded = false
         Task { await hideNotchIfNeeded() }
     }
@@ -826,7 +927,7 @@ private struct OpenClickyDynamicNotchKitCompactLeadingView: View {
             compactAppIcon
             if let appName = compactAppName {
                 Text(appName)
-                    .font(.system(size: 13, weight: .heavy, design: .rounded))
+                    .clickyInterfaceFont(size: 13, weight: .heavy, design: .rounded)
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .foregroundStyle(.white.opacity(0.94))
@@ -861,7 +962,7 @@ private struct OpenClickyDynamicNotchKitCompactLeadingView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
             } else {
                 Image(systemName: "app.fill")
-                    .font(.system(size: 16, weight: .bold))
+                    .clickyInterfaceFont(size: 16, weight: .bold)
                     .foregroundStyle(Color(nsColor: model.activityAccentColor))
                     .frame(width: 22, height: 22)
             }
@@ -940,7 +1041,7 @@ private struct OpenClickyDynamicNotchKitCompactTrailingView: View {
     private var indicatorLabel: String {
         switch model.mode {
         case .collapsed:
-            return model.hasRunningAgentWork ? "Agent work running" : "OpenClicky ready"
+            return model.hasRunningAgentWork ? "Agent work running" : "Klick ready"
         case .voice(let phase):
             switch phase {
             case .idle: return "Ready"
@@ -999,72 +1100,23 @@ private struct OpenClickyDynamicNotchKitExpandedView: View {
             HStack(spacing: 8) {
                 expandedAppIcon
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Ask OpenClicky")
-                        .font(.system(size: 13, weight: .heavy))
+                    Text("Ask Klick")
+                        .clickyInterfaceFont(size: 13, weight: .heavy)
                         .foregroundStyle(primaryTextColor.opacity(0.96))
                         .lineLimit(1)
                     Text(model.inlineMessage ?? expandedSubtitle)
-                        .font(.system(size: 10, weight: .semibold))
+                        .clickyInterfaceFont(size: 10, weight: .semibold)
                         .foregroundStyle(model.inlineMessage == nil ? primaryTextColor.opacity(0.56) : Color.orange)
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
-                Spacer(minLength: 0)
             }
             .frame(height: 34, alignment: .center)
 
-            quickActionChips
-
             OpenClickyDynamicNotchKitInputRow(model: model)
-        }
-    }
 
-    private var quickActionChips: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                OpenClickyDynamicNotchKitChip(
-                    title: "Open",
-                    systemImage: "rectangle.inset.filled",
-                    accentColor: Color(nsColor: model.activityAccentColor)
-                ) {
-                    // showMainPanel owns closing the notch/status surface. Calling
-                    // closeNotch() here can race the hide and compact the notch
-                    // back over the main panel.
-                    model.openMainPanel()
-                }
-
-                Divider()
-                    .frame(height: 18)
-                    .overlay(.white.opacity(0.14))
-
-                OpenClickyDynamicNotchKitChip(
-                    title: "Agent",
-                    systemImage: "terminal.fill",
-                    accentColor: Color(nsColor: model.activityAccentColor),
-                    isSelected: model.selectedInputMethod == .agent
-                ) {
-                    model.toggleInputMethod(.agent)
-                }
-
-                OpenClickyDynamicNotchKitChip(
-                    title: "Screen",
-                    systemImage: "rectangle.and.text.magnifyingglass",
-                    accentColor: Color(nsColor: model.activityAccentColor),
-                    isSelected: model.selectedInputMethod == .screen
-                ) {
-                    model.toggleInputMethod(.screen)
-                }
-
-                OpenClickyDynamicNotchKitChip(
-                    title: "Skills",
-                    systemImage: "hammer.fill",
-                    accentColor: Color(nsColor: model.activityAccentColor),
-                    isSelected: model.selectedInputMethod == .skills
-                ) {
-                    model.toggleInputMethod(.skills)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            OpenClickyAskContextIndicatorView(textColor: primaryTextColor.opacity(0.62))
+                .padding(.horizontal, -16)
         }
     }
 
@@ -1075,12 +1127,12 @@ private struct OpenClickyDynamicNotchKitExpandedView: View {
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text(suggestion.title)
-                        .font(.system(size: 15, weight: .heavy))
+                        .clickyInterfaceFont(size: 15, weight: .heavy)
                         .foregroundStyle(primaryTextColor.opacity(0.98))
                         .lineLimit(1)
                         .truncationMode(.tail)
                     Text(suggestion.subtitle)
-                        .font(.system(size: 11, weight: .bold))
+                        .clickyInterfaceFont(size: 11, weight: .bold)
                         .foregroundStyle(primaryTextColor.opacity(0.62))
                         .lineLimit(1)
                         .truncationMode(.tail)
@@ -1128,7 +1180,7 @@ private struct OpenClickyDynamicNotchKitExpandedView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         } else {
             Image(systemName: suggestion.source == .selection ? "text.cursor" : "app.fill")
-                .font(.system(size: 21, weight: .heavy))
+                .clickyInterfaceFont(size: 21, weight: .heavy)
                 .foregroundStyle(Color(nsColor: model.activityAccentColor))
                 .frame(width: 34, height: 34)
                 .background(.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -1153,7 +1205,7 @@ private struct OpenClickyDynamicNotchKitExpandedView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         } else {
             Image(systemName: "app.fill")
-                .font(.system(size: 20, weight: .bold))
+                .clickyInterfaceFont(size: 20, weight: .bold)
                 .foregroundStyle(Color(nsColor: model.activityAccentColor))
                 .frame(width: 30, height: 30)
                 .background(.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -1168,7 +1220,7 @@ private struct OpenClickyDynamicNotchKitExpandedView: View {
             return name.isEmpty || name == "Current app" ? "Current app" : name
         case .voice(let phase):
             switch phase {
-            case .idle: return "OpenClicky ready"
+            case .idle: return "Klick ready"
             case .listening: return "Listening"
             case .processing: return "Thinking"
             case .responding: return "Speaking"
@@ -1208,14 +1260,14 @@ private struct OpenClickyDynamicNotchKitInputRow: View {
 
             HStack(spacing: 8) {
                 Image(systemName: "text.bubble.fill")
-                    .font(.system(size: 11, weight: .heavy))
+                    .clickyInterfaceFont(size: 11, weight: .heavy)
                     .foregroundStyle(Color(nsColor: model.activityAccentColor))
 
                 TextField(model.inputPlaceholder, text: $model.draftText, axis: .vertical)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 13, weight: .semibold))
+                    .clickyInterfaceFont(size: 13, weight: .semibold)
                     .foregroundStyle(primaryTextColor.opacity(0.95))
-                    .lineLimit(1...5)
+                    .lineLimit(1...8)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .focused($fieldFocused)
@@ -1238,22 +1290,32 @@ private struct OpenClickyDynamicNotchKitInputRow: View {
                         isTargeted: $model.isDropTargeted,
                         perform: model.acceptDroppedAttachmentProviders
                     )
+                    .klickTourAnchor(.notchInput)
 
                 Button(action: pickAttachments) {
                     Image(systemName: "paperclip")
-                        .font(.system(size: 13, weight: .bold))
+                        .clickyInterfaceFont(size: 13, weight: .bold)
                         .foregroundStyle(primaryTextColor.opacity(0.66))
                 }
                 .buttonStyle(.plain)
                 .help("Attach files")
 
+                Button(action: { model.openMainPanel() }) {
+                    Image(systemName: "macwindow")
+                        .clickyInterfaceFont(size: 13, weight: .bold)
+                        .foregroundStyle(primaryTextColor.opacity(0.66))
+                }
+                .buttonStyle(.plain)
+                .help("Open Klick window")
+                .klickTourAnchor(.notchOpenWindowButton)
+
                 Button(action: submit) {
                     Image(systemName: "arrow.up.circle.fill")
-                        .font(.system(size: 17, weight: .bold))
+                        .clickyInterfaceFont(size: 17, weight: .bold)
                         .foregroundStyle(Color(nsColor: model.activityAccentColor))
                 }
                 .buttonStyle(.plain)
-                .help("Send to OpenClicky")
+                .help("Send to Klick")
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
@@ -1267,6 +1329,11 @@ private struct OpenClickyDynamicNotchKitInputRow: View {
                 isTargeted: $model.isDropTargeted,
                 perform: model.acceptDroppedAttachmentProviders
             )
+
+            Text("Shift + Enter: new line")
+                .clickyInterfaceFont(size: 10, weight: .medium)
+                .foregroundStyle(primaryTextColor.opacity(0.55))
+                .allowsHitTesting(false)
         }
         .onChange(of: model.inputFocusRequest) { _, _ in
             fieldFocused = true
@@ -1339,7 +1406,7 @@ private struct OpenClickyDynamicNotchKitInputRow: View {
                             .truncationMode(.middle)
                         Image(systemName: "xmark")
                     }
-                    .font(.system(size: 10, weight: .heavy))
+                    .clickyInterfaceFont(size: 10, weight: .heavy)
                     .foregroundStyle(.white.opacity(0.86))
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
@@ -1406,32 +1473,7 @@ private struct OpenClickyDynamicNotchKitInputRow: View {
         let lines = attachments.enumerated().map { index, url in
             "\(index + 1). \(isImage(url) ? "Image" : "Document"): \(url.path)"
         }.joined(separator: "\n")
-        return "\(request)\n\nOpenClicky notch input attachments:\n\(lines)"
-    }
-}
-
-private struct OpenClickyDynamicNotchKitChip: View {
-    let title: String
-    let systemImage: String
-    let accentColor: Color
-    var isSelected = false
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Label(title, systemImage: systemImage)
-                .font(.system(size: 10, weight: .bold))
-                .labelStyle(.titleAndIcon)
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-                .foregroundStyle(.white.opacity(isSelected ? 1 : 0.82))
-                .padding(.horizontal, 9)
-                .padding(.vertical, 6)
-                .background(isSelected ? accentColor.opacity(0.48) : .white.opacity(0.08), in: Capsule())
-                .overlay(Capsule().strokeBorder(isSelected ? accentColor.opacity(0.9) : .white.opacity(0.10), lineWidth: 1))
-        }
-        .buttonStyle(.plain)
-        .accessibilityValue(isSelected ? "Selected" : "Not selected")
+        return "\(request)\n\nKlick notch input attachments:\n\(lines)"
     }
 }
 
@@ -1444,7 +1486,7 @@ private struct OpenClickyDynamicNotchKitWideChip: View {
     var body: some View {
         Button(action: action) {
             Label(title, systemImage: systemImage)
-                .font(.system(size: 13, weight: .heavy))
+                .clickyInterfaceFont(size: 13, weight: .heavy)
                 .labelStyle(.titleAndIcon)
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
@@ -1467,7 +1509,7 @@ private struct OpenClickyDynamicNotchKitDecisionButton: View {
     var body: some View {
         Button(action: action) {
             Label(title, systemImage: systemImage)
-                .font(.system(size: 13, weight: .heavy))
+                .clickyInterfaceFont(size: 13, weight: .heavy)
                 .labelStyle(.titleAndIcon)
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
@@ -1558,12 +1600,23 @@ private struct OpenClickyDynamicNotchKitMiniMeter: View {
         }
     }
 }
+
+private struct OpenClickyAskContextIndicatorView: View {
+    let textColor: Color
+    @ObservedObject private var store = OpenClickyContextUsageStore.shared
+
+    var body: some View {
+        OpenClickyContextIndicatorView(usage: store.ask, textColor: textColor)
+    }
+}
 #else
 @MainActor
 final class OpenClickyDynamicNotchKitBridge {
+    var notchDraftTextSnapshot: String { "" }
     func showCollapsed(on screen: NSScreen, accentColor: NSColor, foregroundAppIcon: NSImage?, foregroundAppName: String, hasRunningAgentWork: Bool, agentLiveActivity: OpenClickyAgentLiveActivity = OpenClickyAgentLiveActivity(), openMainPanel: @escaping () -> Void, submitText: ((String) -> Void)? = nil, opensExpanded: Bool = false) {}
     func showVoice(_ phase: OpenClickyNotchVoicePhase, audioPowerLevel: CGFloat, on screen: NSScreen, accentColor: NSColor, foregroundAppIcon: NSImage?, foregroundAppName: String, openMainPanel: @escaping () -> Void, submitText: ((String) -> Void)? = nil, opensExpanded: Bool = false) {}
-    func showTextInput(on screen: NSScreen, accentColor: NSColor, foregroundAppIcon: NSImage?, foregroundAppName: String, submitText: ((String) -> Void)?, openMainPanel: @escaping () -> Void = {}, hidesWhenClosed: Bool = false, focusesInput: Bool = true, focusSource: String = "shortcut", onHiddenWhenClosed: (() -> Void)? = nil) {}
+    func showTextInput(on screen: NSScreen, accentColor: NSColor, foregroundAppIcon: NSImage?, foregroundAppName: String, submitText: ((String) -> Void)?, openMainPanel: @escaping () -> Void = {}, hidesWhenClosed: Bool = false, focusesInput: Bool = true, focusSource: String = "shortcut", keepsInputOpenForTour: Bool = false, onHiddenWhenClosed: (() -> Void)? = nil) {}
+    func setTourKeepsInputOpen(_ keepsOpen: Bool) {}
     func showContextSuggestion(_ suggestion: OpenClickyNotchContextSuggestion, on screen: NSScreen, accentColor: NSColor, foregroundAppIcon: NSImage?, foregroundAppName: String, submitText: @escaping (String) -> Void) {}
     func open(on screen: NSScreen) {}
     func close(on screen: NSScreen) {}

@@ -166,13 +166,13 @@ struct ClickyAgentDockHoverCard: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .center, spacing: 8) {
                 Text(displayTitle)
-                    .font(.system(size: 10, weight: .heavy, design: .rounded))
+                    .clickyInterfaceFont(size: 10, weight: .heavy, design: .rounded)
                     .foregroundColor(titleAccentColor)
                     .kerning(1.4)
                     .fixedSize(horizontal: false, vertical: true)
 
                 Text(statusText)
-                    .font(.system(size: 9, weight: .heavy, design: .rounded))
+                    .clickyInterfaceFont(size: 9, weight: .heavy, design: .rounded)
                     .foregroundColor(titleAccentColor)
                     .padding(.horizontal, 9)
                     .padding(.vertical, 4)
@@ -188,18 +188,18 @@ struct ClickyAgentDockHoverCard: View {
 
             VStack(alignment: .leading, spacing: 3) {
                 Text("Stage: \(item.progressStageLabel)")
-                    .font(.system(size: 11, weight: .semibold))
+                    .clickyInterfaceFont(size: 11, weight: .semibold)
                     .foregroundColor(DS.Colors.textSecondary)
                     .lineLimit(1)
 
                 if let statusLine = currentStatusLine {
                     Text("\(statusLineLabel): \(statusLine)")
-                        .font(.system(size: 11, weight: .regular))
+                        .clickyInterfaceFont(size: 11, weight: .regular)
                         .foregroundColor(DS.Colors.textTertiary)
                         .lineLimit(2)
                 } else {
                     Text(" ")
-                        .font(.system(size: 11, weight: .regular))
+                        .clickyInterfaceFont(size: 11, weight: .regular)
                         .lineLimit(2)
                         .accessibilityHidden(true)
                 }
@@ -245,7 +245,7 @@ struct ClickyAgentDockHoverCard: View {
         .overlay(alignment: .topTrailing) {
             Button(action: close) {
                 Image(systemName: "xmark")
-                    .font(.system(size: 11, weight: .heavy))
+                    .clickyInterfaceFont(size: 11, weight: .heavy)
             }
             .buttonStyle(ClickyAgentGlassCloseButtonStyle())
             .help("Close")
@@ -299,7 +299,7 @@ struct ClickyAgentDockHoverCard: View {
                     if let trimmedCaption,
                        !trimmedCaption.isEmpty {
                         Text(trimmedCaption)
-                            .font(.system(size: 14, weight: .medium))
+                            .clickyInterfaceFont(size: 14, weight: .medium)
                             .foregroundColor(DS.Colors.textPrimary)
                             .lineLimit(nil)
                             .fixedSize(horizontal: false, vertical: true)
@@ -313,11 +313,11 @@ struct ClickyAgentDockHoverCard: View {
                             ClickyThinkingDots(tint: item.accentTheme.cursorColor)
                         case .done:
                             Text("Done.")
-                                .font(.system(size: 14, weight: .semibold))
+                                .clickyInterfaceFont(size: 14, weight: .semibold)
                                 .foregroundColor(item.accentTheme.cursorColor)
                         case .failed:
                             Text("Stopped.")
-                                .font(.system(size: 14, weight: .medium))
+                                .clickyInterfaceFont(size: 14, weight: .medium)
                                 .foregroundColor(DS.Colors.textPrimary)
                         }
                     }
@@ -457,7 +457,7 @@ struct ClickyAgentDockHoverCard: View {
                     }
                     .buttonStyle(ClickyAgentDockStopButtonStyle(isConfirming: true))
                     .accessibilityLabel("Confirm stop")
-                    .help("Stop this OpenClicky task")
+                    .help("Stop this Klick task")
 
                     Button {
                         isConfirmingStop = false
@@ -466,14 +466,14 @@ struct ClickyAgentDockHoverCard: View {
                     }
                     .buttonStyle(ClickyAgentDockPillButtonStyle())
                     .accessibilityLabel("Keep running")
-                    .help("Keep this OpenClicky task running")
+                    .help("Keep this Klick task running")
                 }
             } else {
                 Button {
                     isConfirmingStop = true
                 } label: {
                     Image(systemName: "stop.circle")
-                        .font(.system(size: 12, weight: .semibold))
+                        .clickyInterfaceFont(size: 12, weight: .semibold)
                         .frame(width: 14, height: 14)
                 }
                 .accessibilityLabel("Stop")
@@ -483,7 +483,7 @@ struct ClickyAgentDockHoverCard: View {
         } else if item.status == .done || item.status == .failed {
             Button(action: dismiss) {
                 Image(systemName: "archivebox")
-                    .font(.system(size: 12, weight: .semibold))
+                    .clickyInterfaceFont(size: 12, weight: .semibold)
                     .frame(width: 14, height: 14)
             }
             .accessibilityLabel("Archive")
@@ -609,7 +609,7 @@ struct ClickyAgentDockStopButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 11, weight: .semibold))
+            .clickyInterfaceFont(size: 11, weight: .semibold)
             .foregroundColor(isConfirming ? Color.white : Color(hex: "#FFB4BA"))
             .labelStyle(.titleAndIcon)
             .padding(.horizontal, 10)
@@ -637,7 +637,7 @@ struct ClickyAgentDockPillButtonStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(size: 11, weight: .semibold))
+            .clickyInterfaceFont(size: 11, weight: .semibold)
             .foregroundColor(DS.Colors.textPrimary)
             .labelStyle(.titleAndIcon)
             .padding(.horizontal, 10)

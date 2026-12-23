@@ -130,7 +130,7 @@ struct ThreeDChatBubbleView: View {
     @ViewBuilder
     private func placeholder(_ message: String, systemImage: String = "cube.transparent") -> some View {
         VStack(spacing: 8) {
-            Image(systemName: systemImage).font(.system(size: 24))
+            Image(systemName: systemImage).clickyInterfaceFont(size: 24)
             Text(message).font(.caption).multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

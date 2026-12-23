@@ -162,10 +162,6 @@ nonisolated enum OpenClickyModelCatalog {
         OpenClickyModelOption(id: "gpt-5.6-terra", label: "GPT-5.6 Terra", provider: .openAI, maxOutputTokens: 128_000),
         OpenClickyModelOption(id: "gpt-5.6-luna", label: "GPT-5.6 Luna", provider: .openAI, maxOutputTokens: 128_000)
     ]
-    // Local MLX models are intentionally NOT offered for Agent Mode: the local
-    // endpoint (mlx_lm at 127.0.0.1:32124) only speaks /v1/chat/completions,
-    // but Codex requires the Responses API, so routing agents there 404s on
-    // /v1/responses. Keep agents on real cloud providers.
 
     /// Maps retired / alias model IDs onto the currently offered catalog IDs.
     /// Keep legacy `gpt-realtime-2` pointed at the new mini default so existing
@@ -261,5 +257,27 @@ nonisolated enum OpenClickyModelCatalog {
         return codexActionsModels.first { $0.id == resolved }
             ?? codexActionsModels.first { $0.id == defaultCodexActionsModelID }
             ?? codexActionsModels[0]
+    }
+
+    /// Real context window in tokens of a catalog model. The meter uses this
+    /// before a backend reports its own limit; Codex reports
+    /// `modelContextWindow` per thread and overrides this value.
+    /// Values: Apple on-device 4,096; GPT-Realtime and Deepgram 128,000;
+    /// GPT-5.6 family 1,050,000; Claude Fable/Sonnet/Opus 5 and Mythos 5
+    /// 1,000,000; Claude 4.5 and Haiku 200,000; unknown/custom models 128,000.
+    static func contextWindowTokens(forModelID modelID: String) -> Int {
+        let resolved = normalizedModelID(modelID).lowercased()
+        if resolved == appleFoundationModelID { return 4_096 }
+        if resolved.contains("realtime") || resolved.contains("deepgram") { return 128_000 }
+        if resolved.contains("gpt-5.6") { return 1_050_000 }
+        if resolved.contains("claude") || resolved.contains("sonnet") || resolved.contains("opus")
+            || resolved.contains("fable") || resolved.contains("haiku") || resolved.contains("mythos") {
+            if resolved.contains("haiku") || resolved.contains("-4-5") || resolved.contains("4.5") {
+                return 200_000
+            }
+            return 1_000_000
+        }
+        if resolved.hasPrefix("gpt-5") { return 400_000 }
+        return 128_000
     }
 }

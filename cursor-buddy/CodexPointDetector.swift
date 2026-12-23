@@ -96,8 +96,10 @@ final class CodexPointDetector {
         """
 
         let text = try await runCodex(prompt: prompt, imageURLs: imageURLs, workingDirectory: temporaryDirectory)
-        await MainActor.run {
-            onTextChunk(text)
+        if !text.isEmpty {
+            await MainActor.run {
+                onTextChunk(text)
+            }
         }
         return text
     }
@@ -112,7 +114,7 @@ final class CodexPointDetector {
         displayHeightInPoints: Int
     ) async -> CGPoint? {
         let systemPrompt = """
-        You are OpenClicky's screen pointing detector. Look at the screenshot and identify the single visible UI element only when it directly answers the user's current request. Do not select unrelated, nearby, generic, decorative, stale, or merely available UI. If the request is conceptual, the target is not visible, or relevance is uncertain, return [POINT:none].
+        You are OpenClicky's screen pointing detector. Look at the screenshot and identify the single visible UI element ONLY when (a) the user asks to show, point, highlight, find, or locate something, (b) the user asks about a visible element (where it is, what it does, or which one it is) and that exact element answers the question, or (c) the answer refers to a visible element the user needs to see to follow it. Do not select unrelated, nearby, generic, decorative, stale, or merely available UI. If the request is conceptual, the target is not visible, or relevance is uncertain, return [POINT:none].
 
         Coordinates must use screenshot pixel space. Origin is top-left, x increases rightward, y increases downward. Return only this exact format:
         [POINT:x,y:label]
@@ -149,6 +151,15 @@ final class CodexPointDetector {
     }
 
     private func runCodex(prompt: String, imageURLs: [URL], workingDirectory: URL) async throws -> String {
+        guard CodexRuntimeLocator.isRuntimeAvailable() else {
+            OpenClickyMessageLogStore.shared.append(
+                lane: "computer-use",
+                direction: "internal",
+                event: "codex_runtime_missing.skipped",
+                fields: ["caller": "CodexPointDetector.runCodex"]
+            )
+            return ""
+        }
         let resolvedModel = ClickyCodexBackend.resolvedModelID(
             for: model,
             workerBaseURL: homeManager.workerBaseURL

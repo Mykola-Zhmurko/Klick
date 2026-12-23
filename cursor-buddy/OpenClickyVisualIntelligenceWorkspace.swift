@@ -30,7 +30,7 @@ final class OpenClickyVisualIntelligenceWindowManager {
             backing: .buffered,
             defer: false
         )
-        panel.title = "OpenClicky Visual Intelligence"
+        panel.title = "Klick Visual Intelligence"
         panel.titleVisibility = .hidden
         panel.titlebarAppearsTransparent = true
         panel.isReleasedWhenClosed = false
@@ -116,17 +116,17 @@ struct OpenClickyVisualIntelligenceWorkspaceView: View {
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .fill(DS.Colors.accent.opacity(0.18))
                 Image(systemName: "eye.circle.fill")
-                    .font(.system(size: 20, weight: .semibold))
+                    .clickyInterfaceFont(size: 20, weight: .semibold)
                     .foregroundColor(DS.Colors.accentText)
             }
             .frame(width: 42, height: 42)
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(selectedTab.title)
-                    .font(.system(size: 20, weight: .semibold, design: .rounded))
+                    .clickyInterfaceFont(size: 20, weight: .semibold, design: .rounded)
                     .foregroundColor(DS.Colors.textPrimary)
                 Text("Camera understanding, OCR, object identification, and meeting notes with mic/camera/screen/computer-audio inputs.")
-                    .font(.system(size: 12, weight: .medium))
+                    .clickyInterfaceFont(size: 12, weight: .medium)
                     .foregroundColor(DS.Colors.textSecondary)
                     .lineLimit(2)
             }
@@ -152,10 +152,10 @@ struct OpenClickyVisualIntelligenceWorkspaceView: View {
                 } label: {
                     HStack(spacing: 9) {
                         Image(systemName: tab.systemImageName)
-                            .font(.system(size: 13, weight: .semibold))
+                            .clickyInterfaceFont(size: 13, weight: .semibold)
                             .frame(width: 18)
                         Text(tab.title)
-                            .font(.system(size: 13, weight: .semibold))
+                            .clickyInterfaceFont(size: 13, weight: .semibold)
                         Spacer()
                     }
                     .foregroundColor(selectedTab == tab ? DS.Colors.textPrimary : DS.Colors.textSecondary)
@@ -173,10 +173,10 @@ struct OpenClickyVisualIntelligenceWorkspaceView: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 Label("Experimental screens", systemImage: "sparkles")
-                    .font(.system(size: 11, weight: .semibold))
+                    .clickyInterfaceFont(size: 11, weight: .semibold)
                     .foregroundColor(DS.Colors.textSecondary)
                 Text("These are experimental screens testing features.")
-                    .font(.system(size: 10, weight: .medium))
+                    .clickyInterfaceFont(size: 10, weight: .medium)
                     .foregroundColor(DS.Colors.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -200,11 +200,11 @@ struct OpenClickyVisualIntelligenceWorkspaceView: View {
 
             VStack(alignment: .leading, spacing: 14) {
                 Text("Ask about the camera")
-                    .font(.system(size: 15, weight: .semibold))
+                    .clickyInterfaceFont(size: 15, weight: .semibold)
                     .foregroundColor(DS.Colors.textPrimary)
 
                 TextEditor(text: $cameraPrompt)
-                    .font(.system(size: 13, weight: .regular))
+                    .clickyInterfaceFont(size: 13, weight: .regular)
                     .foregroundColor(DS.Colors.textPrimary)
                     .scrollContentBackground(.hidden)
                     .padding(10)
@@ -228,7 +228,7 @@ struct OpenClickyVisualIntelligenceWorkspaceView: View {
                             Image(systemName: "sparkles")
                         }
                         Text(isAnalyzingCamera ? "Analyzing…" : "Analyze camera")
-                            .font(.system(size: 13, weight: .semibold))
+                            .clickyInterfaceFont(size: 13, weight: .semibold)
                     }
                     .frame(maxWidth: .infinity)
                     .frame(height: 38)
@@ -242,7 +242,7 @@ struct OpenClickyVisualIntelligenceWorkspaceView: View {
 
                 ScrollView {
                     Text(cameraAnalysisText.isEmpty ? "Camera analysis will stream here." : cameraAnalysisText)
-                        .font(.system(size: 13, weight: .regular))
+                        .clickyInterfaceFont(size: 13, weight: .regular)
                         .foregroundColor(cameraAnalysisText.isEmpty ? DS.Colors.textTertiary : DS.Colors.textPrimary)
                         .frame(maxWidth: .infinity, alignment: .topLeading)
                         .textSelection(.enabled)
@@ -258,7 +258,7 @@ struct OpenClickyVisualIntelligenceWorkspaceView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Label("Camera", systemImage: "camera.viewfinder")
-                    .font(.system(size: 13, weight: .semibold))
+                    .clickyInterfaceFont(size: 13, weight: .semibold)
                     .foregroundColor(DS.Colors.textPrimary)
                 Spacer()
                 statusPill(cameraController.isRunning ? "live" : "idle", systemImageName: cameraController.isRunning ? "dot.radiowaves.left.and.right" : "pause.circle", color: cameraController.isRunning ? DS.Colors.success : DS.Colors.textTertiary)
@@ -279,10 +279,10 @@ struct OpenClickyVisualIntelligenceWorkspaceView: View {
                         let isBlocked = cameraController.authorizationStatus == .denied
                             || cameraController.authorizationStatus == .restricted
                         Image(systemName: isBlocked ? "camera.badge.ellipsis" : "camera")
-                            .font(.system(size: 34, weight: .semibold))
+                            .clickyInterfaceFont(size: 34, weight: .semibold)
                             .foregroundColor(DS.Colors.textTertiary)
                         Text(isBlocked ? "Camera permission needed" : "Start camera preview")
-                            .font(.system(size: 13, weight: .semibold))
+                            .clickyInterfaceFont(size: 13, weight: .semibold)
                             .foregroundColor(DS.Colors.textSecondary)
                     }
                 }
@@ -310,11 +310,11 @@ struct OpenClickyVisualIntelligenceWorkspaceView: View {
             .pickerStyle(.menu)
 
             Toggle("Include camera in voice visual context", isOn: $includeCameraInVoiceContext)
-                .font(.system(size: 12, weight: .medium))
+                .clickyInterfaceFont(size: 12, weight: .medium)
                 .toggleStyle(.switch)
 
             Text("When enabled, visual voice questions can include a webcam frame alongside screenshots. Camera is still opt-in and controlled here.")
-                .font(.system(size: 11, weight: .medium))
+                .clickyInterfaceFont(size: 11, weight: .medium)
                 .foregroundColor(DS.Colors.textTertiary)
                 .fixedSize(horizontal: false, vertical: true)
 
@@ -358,7 +358,7 @@ struct OpenClickyVisualIntelligenceWorkspaceView: View {
             VStack(alignment: .leading, spacing: 14) {
                 HStack {
                     Text("Live meeting intelligence")
-                        .font(.system(size: 15, weight: .semibold))
+                        .clickyInterfaceFont(size: 15, weight: .semibold)
                     Spacer()
                     Button("Refresh now") {
                         meetingController.refreshIntelligence(reason: "manual")
@@ -368,7 +368,7 @@ struct OpenClickyVisualIntelligenceWorkspaceView: View {
 
                 HStack(spacing: 12) {
                     meetingTextPanel(title: "Transcript", text: meetingController.combinedTranscriptText, placeholder: "Meeting transcript will appear here.")
-                    meetingTextPanel(title: "Notes / relevant info", text: meetingController.liveInsightsText, placeholder: "OpenClicky will summarize, extract action items, scan visible text, and suggest useful lookups here.")
+                    meetingTextPanel(title: "Notes / relevant info", text: meetingController.liveInsightsText, placeholder: "Klick will summarize, extract action items, scan visible text, and suggest useful lookups here.")
                 }
 
                 if let error = meetingController.lastErrorMessage {
@@ -383,7 +383,7 @@ struct OpenClickyVisualIntelligenceWorkspaceView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Label("Capture sources", systemImage: "slider.horizontal.3")
-                    .font(.system(size: 13, weight: .semibold))
+                    .clickyInterfaceFont(size: 13, weight: .semibold)
                 Spacer()
                 statusPill(meetingController.isRecording ? "recording" : "ready", systemImageName: meetingController.isRecording ? "record.circle" : "checkmark.circle", color: meetingController.isRecording ? .red : DS.Colors.success)
             }
@@ -400,7 +400,7 @@ struct OpenClickyVisualIntelligenceWorkspaceView: View {
                     Text("\(Int(meetingController.analysisIntervalSeconds))s")
                         .foregroundColor(DS.Colors.textTertiary)
                 }
-                .font(.system(size: 12, weight: .medium))
+                .clickyInterfaceFont(size: 12, weight: .medium)
                 Slider(value: $meetingController.analysisIntervalSeconds, in: 15...90, step: 5)
             }
 
@@ -414,7 +414,7 @@ struct OpenClickyVisualIntelligenceWorkspaceView: View {
                 HStack(spacing: 8) {
                     Image(systemName: meetingController.isRecording ? "stop.fill" : "record.circle")
                     Text(meetingController.isRecording ? "Stop meeting notes" : "Start meeting notes")
-                        .font(.system(size: 13, weight: .semibold))
+                        .clickyInterfaceFont(size: 13, weight: .semibold)
                 }
                 .frame(maxWidth: .infinity)
                 .frame(height: 38)
@@ -425,12 +425,12 @@ struct OpenClickyVisualIntelligenceWorkspaceView: View {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
                     Text("Analyzing latest context…")
-                        .font(.system(size: 11, weight: .medium))
+                        .clickyInterfaceFont(size: 11, weight: .medium)
                         .foregroundColor(DS.Colors.textSecondary)
                 }
             }
         }
-        .font(.system(size: 12, weight: .medium))
+        .clickyInterfaceFont(size: 12, weight: .medium)
         .padding(14)
         .background(cardBackground(cornerRadius: 18))
     }
@@ -438,7 +438,7 @@ struct OpenClickyVisualIntelligenceWorkspaceView: View {
     private var meetingArtifactsCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             Label("Session artifacts", systemImage: "folder")
-                .font(.system(size: 13, weight: .semibold))
+                .clickyInterfaceFont(size: 13, weight: .semibold)
 
             valueLine("Status", meetingController.statusText)
             valueLine("Mic audio", meetingController.microphoneAudioURL?.lastPathComponent ?? "not recording")
@@ -462,7 +462,7 @@ struct OpenClickyVisualIntelligenceWorkspaceView: View {
             analyzeCamera()
         } label: {
             Text(title)
-                .font(.system(size: 12, weight: .semibold))
+                .clickyInterfaceFont(size: 12, weight: .semibold)
                 .frame(maxWidth: .infinity)
                 .frame(height: 32)
         }
@@ -508,11 +508,11 @@ struct OpenClickyVisualIntelligenceWorkspaceView: View {
     private func meetingTextPanel(title: String, text: String, placeholder: String) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title)
-                .font(.system(size: 13, weight: .semibold))
+                .clickyInterfaceFont(size: 13, weight: .semibold)
                 .foregroundColor(DS.Colors.textPrimary)
             ScrollView {
                 Text(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? placeholder : text)
-                    .font(.system(size: 12, weight: .regular))
+                    .clickyInterfaceFont(size: 12, weight: .regular)
                     .foregroundColor(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? DS.Colors.textTertiary : DS.Colors.textPrimary)
                     .frame(maxWidth: .infinity, alignment: .topLeading)
                     .textSelection(.enabled)
@@ -532,15 +532,15 @@ struct OpenClickyVisualIntelligenceWorkspaceView: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
         }
-        .font(.system(size: 11, weight: .medium))
+        .clickyInterfaceFont(size: 11, weight: .medium)
     }
 
     private func statusPill(_ title: String, systemImageName: String, color: Color) -> some View {
         HStack(spacing: 5) {
             Image(systemName: systemImageName)
-                .font(.system(size: 10, weight: .semibold))
+                .clickyInterfaceFont(size: 10, weight: .semibold)
             Text(title)
-                .font(.system(size: 11, weight: .semibold))
+                .clickyInterfaceFont(size: 11, weight: .semibold)
         }
         .foregroundColor(color)
         .padding(.horizontal, 9)
@@ -553,7 +553,7 @@ struct OpenClickyVisualIntelligenceWorkspaceView: View {
 
     private func warningText(_ message: String) -> some View {
         Text(message)
-            .font(.system(size: 11, weight: .medium))
+            .clickyInterfaceFont(size: 11, weight: .medium)
             .foregroundColor(.orange)
             .fixedSize(horizontal: false, vertical: true)
             .padding(10)
@@ -969,7 +969,7 @@ final class OpenClickyMeetingNotesController: ObservableObject {
         guard let sessionFolderURL else { return }
         let notesURL = sessionFolderURL.appendingPathComponent("notes.md")
         let content = """
-        # OpenClicky Meeting Notes
+        # Klick Meeting Notes
 
         Started: \(startedAt?.formatted(date: .abbreviated, time: .standard) ?? "unknown")
         Updated: \(Date().formatted(date: .abbreviated, time: .standard))

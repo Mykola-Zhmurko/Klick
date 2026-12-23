@@ -3,176 +3,42 @@ import OCComputerUseCore
 import SwiftUI
 
 @MainActor
-final class OpenClickySettingsWindowManager: NSObject {
-    private var window: NSWindow?
-    private var hostingView: NSHostingView<OpenClickySettingsView>?
-    private var glassBackdrop: OpenClickyLiquidGlassBackdropView?
-    private let windowSize = NSSize(width: 1120, height: 760)
-    private let minimumWindowSize = NSSize(width: 1040, height: 660)
+final class OpenClickySettingsWindowManager {
+    private weak var activeCompanionManager: CompanionManager?
 
-    /// The Settings window only floats at the in-app dialog level while OpenClicky
-    /// is the active app. Once another app is active, `.normal` lets that app's
-    /// windows cover Settings instead of Settings hovering above every application.
-    private func updateWindowLevelForAppActivity() {
-        guard let window else { return }
-        if NSApp.isActive {
-            OpenClickyWindowLevels.applyPanelDialogLevel(to: window)
-        } else {
-            window.level = .normal
-        }
-    }
-
-    private func startObservingAppActivity() {
-        let center = NotificationCenter.default
-        center.addObserver(
-            self,
-            selector: #selector(handleAppActivityChange),
-            name: NSApplication.didBecomeActiveNotification,
-            object: nil
-        )
-        center.addObserver(
-            self,
-            selector: #selector(handleAppActivityChange),
-            name: NSApplication.didResignActiveNotification,
-            object: nil
-        )
-    }
-
-    @objc private func handleAppActivityChange() {
-        updateWindowLevelForAppActivity()
+    var isSettingsFullScreenNow: Bool {
+        activeCompanionManager?.notchCaptureWindowManager.isMainPanelInFullScreen ?? false
     }
 
     func show(companionManager: CompanionManager) {
-        let targetScreen = NSScreen.openClickyActiveInteractionScreen()
-        if window == nil {
-            createWindow(companionManager: companionManager, targetScreen: targetScreen)
-        } else if let hostingView {
-            hostingView.rootView = OpenClickySettingsView(companionManager: companionManager)
-        }
+        present(companionManager: companionManager, initialSection: .basic)
+    }
 
-        guard let settingsWindow = window else { return }
+    func showModelsSection(companionManager: CompanionManager) {
+        present(companionManager: companionManager, initialSection: .models)
+    }
 
-        NSApp.activate(ignoringOtherApps: true)
-        bringSettingsWindowToFront(settingsWindow, shouldCenter: true, targetScreen: targetScreen)
+    func showSection(sectionRawValue: String, groupID: String?, companionManager: CompanionManager) {
+        let section = OpenClickySettingsSection(rawValue: sectionRawValue) ?? .basic
+        present(companionManager: companionManager, initialSection: section, initialGroupID: groupID)
+    }
 
-        DispatchQueue.main.async { [weak self, weak settingsWindow] in
-            guard let self, let settingsWindow else { return }
-            self.bringSettingsWindowToFront(settingsWindow, shouldCenter: false, targetScreen: targetScreen)
-        }
+    private func present(companionManager: CompanionManager, initialSection: OpenClickySettingsSection, initialGroupID: String? = nil) {
+        activeCompanionManager = companionManager
+        companionManager.presentSettingsInMainPanel(section: initialSection, groupID: initialGroupID)
     }
 
     func close() {
-        window?.close()
-    }
-
-    private func bringSettingsWindowToFront(_ settingsWindow: NSWindow, shouldCenter: Bool, targetScreen: NSScreen?) {
-        // Keep Settings above OpenClicky's own panels while the app is active, and
-        // drop it to `.normal` while another app is in front.
-        updateWindowLevelForAppActivity()
-        settingsWindow.collectionBehavior.insert(.moveToActiveSpace)
-        settingsWindow.collectionBehavior.insert(.fullScreenAuxiliary)
-        ensureSettingsWindowFitsContent(settingsWindow, shouldCenter: shouldCenter, targetScreen: targetScreen)
-        if shouldCenter {
-            center(settingsWindow, on: targetScreen)
-        }
-        settingsWindow.deminiaturize(nil)
-        settingsWindow.orderFrontRegardless()
-        settingsWindow.makeKeyAndOrderFront(nil)
-        settingsWindow.makeMain()
-    }
-
-    private func ensureSettingsWindowFitsContent(_ settingsWindow: NSWindow, shouldCenter: Bool, targetScreen: NSScreen?) {
-        let visibleFrame = (targetScreen ?? settingsWindow.screen ?? NSScreen.openClickyActiveInteractionScreen())?.visibleFrame
-        let currentFrame = settingsWindow.frame
-        let targetWidth = max(currentFrame.width, windowSize.width)
-        let targetHeight = max(currentFrame.height, windowSize.height)
-        let fittedWidth = visibleFrame.map { min(targetWidth, $0.width - 32) } ?? targetWidth
-        let fittedHeight = visibleFrame.map { min(targetHeight, $0.height - 32) } ?? targetHeight
-        guard fittedWidth > currentFrame.width || fittedHeight > currentFrame.height else { return }
-
-        let targetSize = NSSize(width: fittedWidth, height: fittedHeight)
-        if shouldCenter {
-            settingsWindow.setContentSize(targetSize)
-        } else {
-            var targetFrame = currentFrame
-            targetFrame.size = targetSize
-            if let visibleFrame {
-                targetFrame.origin.x = min(max(targetFrame.origin.x, visibleFrame.minX + 16), visibleFrame.maxX - targetSize.width - 16)
-                targetFrame.origin.y = min(max(targetFrame.origin.y, visibleFrame.minY + 16), visibleFrame.maxY - targetSize.height - 16)
-            }
-            settingsWindow.setFrame(targetFrame, display: true, animate: false)
-        }
-    }
-
-    private func center(_ settingsWindow: NSWindow, on targetScreen: NSScreen?) {
-        guard let targetScreen else {
-            settingsWindow.center()
-            return
-        }
-        settingsWindow.setFrame(
-            NSScreen.centerFrame(size: settingsWindow.frame.size, on: targetScreen),
-            display: true,
-            animate: false
-        )
-    }
-
-    private func createWindow(companionManager: CompanionManager, targetScreen: NSScreen?) {
-        let settingsWindow = NSWindow(
-            contentRect: NSRect(origin: .zero, size: windowSize),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
-            backing: .buffered,
-            defer: false
-        )
-        settingsWindow.title = ""
-        settingsWindow.titleVisibility = .hidden
-        settingsWindow.minSize = minimumWindowSize
-        settingsWindow.isReleasedWhenClosed = false
-        settingsWindow.titlebarAppearsTransparent = true
-        settingsWindow.toolbarStyle = .unified
-        settingsWindow.isOpaque = false
-        settingsWindow.backgroundColor = .clear
-        settingsWindow.hasShadow = true
-        settingsWindow.collectionBehavior.insert(.moveToActiveSpace)
-        settingsWindow.collectionBehavior.insert(.fullScreenAuxiliary)
-        center(settingsWindow, on: targetScreen)
-
-        let containerView = OpenClickyGlassContainerView(frame: NSRect(origin: .zero, size: windowSize))
-        containerView.autoresizingMask = [.width, .height]
-        containerView.wantsLayer = true
-        containerView.layer?.backgroundColor = NSColor.clear.cgColor
-
-        let backdrop = OpenClickyLiquidGlassBackdropView(cornerRadius: 22)
-        backdrop.frame = containerView.bounds
-        backdrop.autoresizingMask = [.width, .height]
-        backdrop.configure(
-            cornerRadius: 22,
-            roundsTopCorners: true,
-            accentColor: OpenClickyNotchCaptureWindowManager.nsAccentColor(for: nil),
-            strength: .expanded
-        )
-        containerView.addSubview(backdrop)
-
-        let hostingView = NSHostingView(rootView: OpenClickySettingsView(companionManager: companionManager))
-        hostingView.frame = containerView.bounds
-        hostingView.autoresizingMask = [.width, .height]
-        hostingView.wantsLayer = true
-        hostingView.layer?.backgroundColor = NSColor.clear.cgColor
-        containerView.addSubview(hostingView)
-
-        settingsWindow.contentView = containerView
-        self.hostingView = hostingView
-        glassBackdrop = backdrop
-
-        window = settingsWindow
-        startObservingAppActivity()
-        updateWindowLevelForAppActivity()
+        activeCompanionManager?.dismissSettingsInMainPanel()
     }
 }
 
-private enum OpenClickySettingsSection: String, CaseIterable, Identifiable {
+enum OpenClickySettingsSection: String, CaseIterable, Identifiable {
     case basic
+    case appearance
     case models
     case agents
+    case integrations
     case system
 
     var id: String { rawValue }
@@ -180,8 +46,10 @@ private enum OpenClickySettingsSection: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .basic: return "Basic"
+        case .appearance: return "Appearance"
         case .models: return "Models"
         case .agents: return "Agents"
+        case .integrations: return "Integrations"
         case .system: return "System"
         }
     }
@@ -189,15 +57,49 @@ private enum OpenClickySettingsSection: String, CaseIterable, Identifiable {
     var systemImageName: String {
         switch self {
         case .basic: return "gearshape"
+        case .appearance: return "paintpalette"
         case .models: return "cpu"
         case .agents: return "person.2"
+        case .integrations: return "point.3.connected.trianglepath.dotted"
         case .system: return "server.rack"
+        }
+    }
+}
+
+fileprivate extension OpenClickySettingsSection {
+    var tourSidebarAnchor: KlickTourAnchor {
+        switch self {
+        case .basic: return .settingsSidebarBasic
+        case .appearance: return .settingsSidebarAppearance
+        case .models: return .settingsSidebarModels
+        case .agents: return .settingsSidebarAgents
+        case .integrations: return .settingsSidebarIntegrations
+        case .system: return .settingsSidebarSystem
         }
     }
 }
 
 private enum OpenClickySettingsValidationError: Error {
     case invalidAgentBaseURL
+}
+
+private struct OpenClickySettingsSearchEntry: Identifiable {
+    let id: String
+    let title: String
+    let section: OpenClickySettingsSection
+    let keywords: [String]
+
+    init(
+        title: String,
+        section: OpenClickySettingsSection,
+        id: String? = nil,
+        keywords: [String] = []
+    ) {
+        self.id = id ?? "settings-group-\(title)"
+        self.title = title
+        self.section = section
+        self.keywords = keywords
+    }
 }
 
 struct OpenClickySettingsView: View {
@@ -208,8 +110,6 @@ struct OpenClickySettingsView: View {
     @ObservedObject private var localMLXAudioServerController = LocalMLXAudioServerController.shared
     @ObservedObject private var petLibrary = ClickyBuddyPetLibrary.shared
     @StateObject private var openPetsCatalog = OpenPetsCatalogStore()
-    @StateObject private var localModelDownloadService = OpenClickyLocalModelDownloadService.shared
-    @StateObject private var localInferenceRuntime = OpenClickyLocalInferenceRuntimeManager.shared
     @AppStorage(ClickyAccentTheme.userDefaultsKey) private var selectedAccentThemeID = ClickyAccentTheme.blue.rawValue
     @AppStorage(ClickyCursorAvatarStyle.userDefaultsKey) private var avatarStyleRawValue = ClickyCursorAvatarStyle.default.storageValue
     @State private var userAnthropicAPIKey = ""
@@ -221,9 +121,49 @@ struct OpenClickySettingsView: View {
     @AppStorage(AppBundleConfiguration.userLocalAudioTTSModelIDDefaultsKey) private var localAudioTTSModelID = AppBundleConfiguration.defaultLocalAudioTTSModelID
     @AppStorage(AppBundleConfiguration.userLocalAudioTTSVoiceDefaultsKey) private var localAudioTTSVoice = ""
     @AppStorage(AppBundleConfiguration.userLocalAudioSTTModelIDDefaultsKey) private var localAudioSTTModelID = AppBundleConfiguration.defaultLocalAudioSTTModelID
+    @State private var customEndpointAPIKey = ""
+    @State private var cloudTTSBaseURL = ""
+    @State private var cloudTTSModelID = ""
+    @State private var cloudTTSAPIKey = ""
+    @State private var cloudSTTBaseURL = ""
+    @State private var cloudSTTModelID = ""
+    @State private var cloudSTTAPIKey = ""
+    @State private var localEndpointTTSBaseURL = ""
+    @State private var localEndpointTTSModelID = ""
+    @State private var localEndpointSTTBaseURL = ""
+    @State private var localEndpointSTTModelID = ""
+    private enum SettingsEditGroup: Hashable {
+        case mainEndpoint
+        case tts
+        case stt
+    }
+
+    @FocusState private var focusedEditGroup: SettingsEditGroup?
+    @State private var isEndpointLocked = true
+    @State private var appliedEndpointBaseURL = ""
+    @State private var appliedEndpointModelID = ""
+    @State private var appliedEndpointAPIKey = ""
+    @State private var draftTTSProvider: OpenClickyTTSProvider = .localMLXAudio
+    @State private var isTTSMethodLocked = true
+    @State private var appliedTTSProvider: OpenClickyTTSProvider = .localMLXAudio
+    @State private var appliedTTSLocalBaseURL = ""
+    @State private var appliedTTSLocalModelID = ""
+    @State private var appliedTTSCloudBaseURL = ""
+    @State private var appliedTTSCloudModelID = ""
+    @State private var appliedTTSCloudAPIKey = ""
+    @State private var draftTranscriptionProviderID: BuddyTranscriptionProviderID = .localMLXAudio
+    @State private var isSTTMethodLocked = true
+    @State private var appliedSTTProvider: BuddyTranscriptionProviderID = .localMLXAudio
+    @State private var appliedSTTLocalBaseURL = ""
+    @State private var appliedSTTLocalModelID = ""
+    @State private var appliedSTTCloudBaseURL = ""
+    @State private var appliedSTTCloudModelID = ""
+    @State private var appliedSTTCloudAPIKey = ""
+    @State private var editEscapeMonitor: Any?
     @State private var isTestingLocalTTS = false
     @State private var localTTSTestMessage: String?
     @State private var localTTSTestSucceeded: Bool?
+    @State private var localTTSVoiceSampleInfo: String?
     @State private var isTestingLocalSTT = false
     @State private var localSTTTestMessage: String?
     @State private var localSTTTestSucceeded: Bool?
@@ -236,6 +176,7 @@ struct OpenClickySettingsView: View {
     @State private var isUsingCustomLocalSTTModel = false
     @State private var localAudioCatalogRefreshTask: Task<Void, Never>?
     @State private var localAudioVoicesRefreshTask: Task<Void, Never>?
+    @State private var reasoningEffortRefreshTask: Task<Void, Never>?
     @State private var userElevenLabsAPIKey = ""
     @AppStorage(AppBundleConfiguration.userElevenLabsVoiceIDDefaultsKey) private var userElevenLabsVoiceID = ""
     @State private var userCartesiaAPIKey = ""
@@ -253,6 +194,7 @@ struct OpenClickySettingsView: View {
     @AppStorage(AppBundleConfiguration.userAppSubtextFontSizeDefaultsKey) private var appSubtextFontSize = 11.0
     @AppStorage(AppBundleConfiguration.userAppLineSpacingDefaultsKey) private var appLineSpacing = 2.0
     @AppStorage(AppBundleConfiguration.userAppBoldTextDefaultsKey) private var appBoldTextEnabled = false
+    @AppStorage(AppBundleConfiguration.userInterfaceTextSizeDefaultsKey) private var interfaceTextSizeRawValue = OpenClickyInterfaceTextSize.fallback.rawValue
     @AppStorage(AppBundleConfiguration.openClickyVoicePlaybackVolumeDefaultsKey) private var openClickyVoicePlaybackVolume = AppBundleConfiguration.voicePlaybackVolume()
     @AppStorage(AppBundleConfiguration.userAnswerModeDefaultsKey) private var answerModeRawValue = AppBundleConfiguration.defaultAnswerMode.rawValue
     @State private var userCodexAgentAPIKey = ""
@@ -270,29 +212,233 @@ struct OpenClickySettingsView: View {
     @AppStorage(AppBundleConfiguration.userWidgetsIncludeFocusedAppContextDefaultsKey) private var widgetsIncludeFocusedAppContext = true
     @AppStorage(AppBundleConfiguration.userGlassOpacityDefaultsKey) private var glassOpacity = 0.75
     @AppStorage(AppBundleConfiguration.userGlassFrostingDefaultsKey) private var glassFrosting = 0.20
-    @AppStorage(AppBundleConfiguration.userThemeDefaultsKey) private var clickyTheme = ClickyTheme.system.rawValue
     @AppStorage(AppBundleConfiguration.userCircleWhileTalkingEnabledDefaultsKey) private var circleWhileTalkingEnabled = true
-    @AppStorage(AppBundleConfiguration.userCircleWhileTalkingRequireClickDefaultsKey) private var circleWhileTalkingRequireClick = true
+    @AppStorage(AppBundleConfiguration.userCircleWhileTalkingRequireClickDefaultsKey) private var circleWhileTalkingRequireClick = false
     @State private var selectedSection: OpenClickySettingsSection = .basic
+    @State private var jumpGroupID: String?
+    @State private var settingsSearchText = ""
+    @State private var settingsSearchAutoJumpTask: Task<Void, Never>?
     @State private var gogCLIStatus = OpenClickyGogCLIStatus.unknown
     @State private var isRefreshingGogCLIStatus = false
-    @State private var codexConfigSyncMessage = "MCP servers are written into Codex config.toml for new Agent Mode sessions."
+    @State private var codexConfigSyncMessage = "Agent tool settings are saved to the agent settings file for new Agent Mode sessions."
     @State private var notificationAuthorizationSummary = "Checking..."
     @State private var notificationAuthorizationGranted = false
-    @State private var pendingLocalModelDeletion: OpenClickyLocalModel?
-    @State private var localModelDeletionError: String?
+    @State private var pendingPetDeletion: OpenPetsCatalogPet?
+    @State private var tutorialAnchorFrames: [KlickTutorialAnchor: CGRect] = [:]
+    @State private var isTransitioningTutorialSection = false
+    @State private var tutorialTransitionTask: Task<Void, Never>?
+    private static let klickTutorialSteps: [KlickTutorialStep] = [
+        KlickTutorialStep(
+            section: .models,
+            anchor: .voiceModel,
+            title: "Pick how Klick answers",
+            body: "Apple On-Device runs offline and free. Cloud models need a key."
+        ),
+        KlickTutorialStep(
+            section: .system,
+            anchor: .microphone,
+            title: "Allow the microphone",
+            body: "Without it Klick cannot hear you — click Grant, then try again."
+        ),
+        KlickTutorialStep(
+            section: .system,
+            anchor: .screenRecording,
+            title: "Allow screen recording",
+            body: "Klick looks at your screen to point at the right thing."
+        ),
+        KlickTutorialStep(
+            section: .basic,
+            anchor: .voiceControls,
+            title: "Hold, speak, done",
+            body: "Choose how you talk to Klick. Push to talk is the safest start."
+        ),
+        KlickTutorialStep(
+            section: .basic,
+            anchor: .voiceControls,
+            title: "Using it from now on",
+            body: "Hold Control and Option, speak, and move the pointer over the area you mean."
+        ),
+        KlickTutorialStep(
+            section: .basic,
+            anchor: nil,
+            title: "That is it",
+            body: "Ask, Agent and Chat live in the notch. You can restart this tour in Basic."
+        )
+    ]
     private static let openAIRealtimeVoiceIDs = [
         "marin", "cedar", "alloy", "ash", "ballad",
         "coral", "echo", "sage", "shimmer", "verse"
     ]
     private static let notificationSettingsURL = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension")!
     private static let localAudioCustomEntrySentinel = "__openclicky_custom_local_audio_entry__"
+    private static let settingsSearchIndex: [OpenClickySettingsSearchEntry] = [
+        OpenClickySettingsSearchEntry(
+            title: "Voice route",
+            section: .basic,
+            keywords: ["voice", "speech", "talk", "stt", "tts", "audio", "route", "microphone", "provider"]
+        ),
+        OpenClickySettingsSearchEntry(
+            title: "Voice controls",
+            section: .basic,
+            keywords: ["voice", "speech", "talk", "push to talk", "wake word", "hotkey", "shortcut", "captions", "volume", "tutorial"]
+        ),
+        OpenClickySettingsSearchEntry(
+            title: "Companion",
+            section: .basic,
+            keywords: ["companion", "cursor", "buddy", "show klick"]
+        ),
+        OpenClickySettingsSearchEntry(
+            title: "Computer use backend",
+            section: .basic,
+            keywords: ["computer use", "cua", "backend", "automation", "control"]
+        ),
+        OpenClickySettingsSearchEntry(
+            title: "Native CUA Swift",
+            section: .basic,
+            keywords: ["computer use", "cua", "native", "swift", "window", "keyboard", "focused target"]
+        ),
+        OpenClickySettingsSearchEntry(
+            title: "Actions",
+            section: .basic,
+            id: "settings-group-actions-computer-use",
+            keywords: ["computer use", "cua", "actions", "refresh", "focused target", "accessibility", "screen recording"]
+        ),
+        OpenClickySettingsSearchEntry(
+            title: "Automation access",
+            section: .basic,
+            keywords: ["automation", "access", "permission", "system events", "scripting", "computer use"]
+        ),
+        OpenClickySettingsSearchEntry(
+            title: "Theme & glass",
+            section: .appearance,
+            keywords: ["glass", "transparency", "opacity", "frosting"]
+        ),
+        OpenClickySettingsSearchEntry(
+            title: "Typography",
+            section: .appearance,
+            keywords: ["typography", "font", "size", "text", "bold", "interface"]
+        ),
+        OpenClickySettingsSearchEntry(
+            title: "Cursor appearance",
+            section: .appearance,
+            keywords: ["cursor", "buddy", "pet", "openpets", "avatar", "accent", "color", "colour"]
+        ),
+        OpenClickySettingsSearchEntry(
+            title: "Main model",
+            section: .models,
+            keywords: ["main", "model", "cloud", "endpoint", "local", "mlx", "mlx_lm", "openai", "deepseek", "llm", "answer", "response"]
+        ),
+        OpenClickySettingsSearchEntry(
+            title: "Cloud endpoint",
+            section: .models,
+            keywords: ["cloud", "endpoint", "api key", "key", "custom model", "base url", "openai", "deepseek", "provider", "model"]
+        ),
+        OpenClickySettingsSearchEntry(
+            title: "Local endpoint",
+            section: .models,
+            keywords: ["local", "endpoint", "ollama", "mlx", "base url", "model", "no api key"]
+        ),
+        OpenClickySettingsSearchEntry(
+            title: "Reasoning effort",
+            section: .models,
+            keywords: ["reasoning", "effort", "thinking", "minimal", "low", "medium", "high", "xhigh", "model"]
+        ),
+        OpenClickySettingsSearchEntry(
+            title: "Voice — speak (TTS)",
+            section: .models,
+            keywords: ["voice", "tts", "speak", "speech", "audio", "playback", "local", "lokal", "ollama", "service", "mlx", "sample", "model"]
+        ),
+        OpenClickySettingsSearchEntry(
+            title: "Voice — listen (STT)",
+            section: .models,
+            keywords: ["voice", "stt", "listen", "listening", "transcription", "dictation", "microphone", "speech", "local", "lokal", "ollama", "service", "mlx", "model"]
+        ),
+        OpenClickySettingsSearchEntry(
+            title: "Harness required",
+            section: .agents,
+            keywords: ["harness", "claude code", "codex", "agents", "api"]
+        ),
+        OpenClickySettingsSearchEntry(
+            title: "Agent Mode",
+            section: .agents,
+            keywords: ["agent", "codex", "working directory", "folder", "model", "endpoint"]
+        ),
+        OpenClickySettingsSearchEntry(
+            title: "Agent dock position",
+            section: .agents,
+            keywords: ["agent", "dock", "position", "parking", "calibration", "screen"]
+        ),
+        OpenClickySettingsSearchEntry(
+            title: "Core permissions",
+            section: .system,
+            keywords: ["permission", "access", "accessibility", "screen recording", "microphone", "camera", "full disk", "privacy", "tcc"]
+        ),
+        OpenClickySettingsSearchEntry(
+            title: "Desktop notifications",
+            section: .system,
+            keywords: ["notification", "notifications", "banner", "bell", "alert", "task-complete"]
+        ),
+        OpenClickySettingsSearchEntry(
+            title: "Permission actions",
+            section: .system,
+            id: "settings-group-actions-permissions",
+            keywords: ["permission", "actions", "refresh", "check", "system events", "automation", "access"]
+        ),
+        OpenClickySettingsSearchEntry(
+            title: "Allowed in macOS, but Klick says missing",
+            section: .system,
+            keywords: ["permission", "access", "tcc", "stale", "privacy", "troubleshoot", "fix", "re-prompt", "old entries", "duplicate", "missing"]
+        ),
+        OpenClickySettingsSearchEntry(
+            title: "Google Workspace",
+            section: .integrations,
+            keywords: ["google", "workspace", "gmail", "drive", "calendar", "gog", "gogcli", "oauth", "actions", "refresh", "setup"]
+        ),
+        OpenClickySettingsSearchEntry(
+            title: "MCP servers",
+            section: .integrations,
+            keywords: ["mcp", "server", "composio", "github", "cuadriver", "docs", "config.toml", "actions", "sync", "refresh", "setup"]
+        ),
+        OpenClickySettingsSearchEntry(
+            title: "Persona (SOUL.md)",
+            section: .system,
+            keywords: ["soul", "persona", "personality", "soul.md", "rules", "prompt"]
+        ),
+        OpenClickySettingsSearchEntry(
+            title: "Persistent memory",
+            section: .system,
+            keywords: ["memory", "remember", "skills", "knowledge", "index", "persistent"]
+        ),
+        OpenClickySettingsSearchEntry(
+            title: "Memory tools",
+            section: .system,
+            keywords: ["memory", "remember", "browser", "archive", "skills", "tools"]
+        ),
+        OpenClickySettingsSearchEntry(
+            title: "Logs",
+            section: .system,
+            keywords: ["logs", "log file", "message log", "viewer", "debug", "diagnostics", "widget"]
+        ),
+        OpenClickySettingsSearchEntry(
+            title: "Support",
+            section: .system,
+            keywords: ["support", "update", "feedback", "github", "issues", "help", "bug"]
+        ),
+        OpenClickySettingsSearchEntry(
+            title: "App",
+            section: .system,
+            keywords: ["app", "about", "quit", "exit", "klick"]
+        )
+    ]
 
-    init(companionManager: CompanionManager) {
+    init(companionManager: CompanionManager, initialSection: OpenClickySettingsSection = .basic, initialGroupID: String? = nil) {
+        self._selectedSection = State(initialValue: (initialSection == .agents && !OpenClickyHarnessAccess.showsHarnessSettings) ? .basic : initialSection)
+        self._jumpGroupID = State(initialValue: initialGroupID)
         self.companionManager = companionManager
         self.wakeWordManager = companionManager.wakeWordManager
         self.session = companionManager.codexAgentSession
         self.nativeComputerUseController = companionManager.nativeComputerUseController
+        self._codexAgentBaseURL = State(initialValue: UserDefaults.standard.string(forKey: "clickyAgentBaseURL") ?? "")
         self._localAudioPythonPath = State(initialValue: AppBundleConfiguration.localAudioPythonPath())
         self._localAudioHost = State(initialValue: AppBundleConfiguration.localAudioHost())
         self._localAudioPort = State(
@@ -311,7 +457,10 @@ struct OpenClickySettingsView: View {
     private var appTextLineSpacing: CGFloat { CGFloat(appLineSpacing) }
 
     private func appUIFont(size: CGFloat, weight: Font.Weight = .medium) -> Font {
-        appFont.swiftUIFont(size: size, weight: appResolvedWeight(weight))
+        appFont.swiftUIFont(
+            size: OpenClickyInterfaceTextSize.scaled(size, rawValue: interfaceTextSizeRawValue),
+            weight: appResolvedWeight(weight)
+        )
     }
 
     private func appResolvedWeight(_ weight: Font.Weight) -> Font.Weight {
@@ -348,79 +497,166 @@ struct OpenClickySettingsView: View {
 
     var body: some View {
         GlassEffectContainer(spacing: 14) {
-            HStack(spacing: 0) {
-                sidebar
+            ScrollViewReader { scrollProxy in
+                HStack(spacing: 0) {
+                    sidebar(scrollProxy: scrollProxy)
 
-                Divider()
+                    Divider()
 
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 18) {
-                        sectionHeader
-                        selectedPanel
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 18) {
+                            sectionHeader
+                            selectedPanel
+                        }
+                        .frame(maxWidth: 760, alignment: .leading)
+                        .padding(.horizontal, 28)
+                        .padding(.vertical, 24)
                     }
-                    .frame(maxWidth: 760, alignment: .leading)
-                    .padding(.horizontal, 28)
-                    .padding(.vertical, 24)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color(nsColor: .windowBackgroundColor).opacity(0.03))
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        cancelActiveEdits()
+                    }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color(nsColor: .windowBackgroundColor).opacity(0.03))
+                .onChange(of: settingsSearchText) { _, _ in
+                    scheduleAutoJumpIfUniqueMatch(scrollProxy: scrollProxy)
+                }
+                .onChange(of: companionManager.klickTourSettingsTarget) { _, _ in
+                    applyTourSettingsTarget(scrollProxy: scrollProxy)
+                }
+                .onAppear {
+                    applyTourSettingsTarget(scrollProxy: scrollProxy)
+                    applyJumpTarget(scrollProxy: scrollProxy)
+                }
+                .onDisappear {
+                    settingsSearchAutoJumpTask?.cancel()
+                    settingsSearchAutoJumpTask = nil
+                }
             }
         }
         .frame(minWidth: 1040, minHeight: 660)
         .font(appUIFont(size: bodyFontSize, weight: .regular))
         .lineSpacing(appTextLineSpacing)
         .background(Color.clear)
-        .confirmationDialog(
-            "Remove downloaded model?",
-            isPresented: Binding(
-                get: { pendingLocalModelDeletion != nil },
-                set: { isPresented in
-                    if !isPresented {
-                        pendingLocalModelDeletion = nil
-                    }
-                }
-            ),
-            titleVisibility: .visible
-        ) {
-            if let model = pendingLocalModelDeletion {
-                Button("Delete \(model.name)", role: .destructive) {
-                    deleteLocalModel(model)
-                }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            if let model = pendingLocalModelDeletion {
-                Text("OpenClicky will remove the local files for \(model.name) from disk.")
-            }
+        .coordinateSpace(name: "klickTutorialSpace")
+        .onPreferenceChange(KlickTutorialAnchorPreferenceKey.self) { frames in
+            tutorialAnchorFrames = frames
         }
-        .alert("Could not remove model", isPresented: Binding(
-            get: { localModelDeletionError != nil },
-            set: { newValue in
-                if !newValue { localModelDeletionError = nil }
+        .overlay {
+            if companionManager.isKlickTutorialActive {
+                KlickTutorialOverlay(
+                    steps: Self.klickTutorialSteps,
+                    stepIndex: companionManager.klickTutorialStepIndex,
+                    anchorFrames: tutorialAnchorFrames,
+                    isTransitioningSection: isTransitioningTutorialSection,
+                    onBack: { moveTutorialStep(by: -1) },
+                    onNext: { advanceTutorialStep() },
+                    onSkip: { companionManager.finishKlickTutorial() }
+                )
             }
-        )) {
-            Button("OK", role: .cancel) {
-                localModelDeletionError = nil
-            }
-        } message: {
-            Text(localModelDeletionError ?? "")
         }
         .onChange(of: selectedSection) { _, newSection in
-            if newSection == .system {
+            if newSection == .integrations {
                 if !gogCLIStatus.isInstalled, !isRefreshingGogCLIStatus {
                     refreshGogCLIStatus()
                 }
+            }
+            if newSection == .system {
                 refreshNotificationAuthorizationStatus()
             }
         }
         .onAppear {
             refreshNotificationAuthorizationStatus()
             loadConfiguredSecretsForEditing()
+            installEditEscapeMonitor()
+            if companionManager.isKlickTutorialActive {
+                syncTutorialSection(for: companionManager.klickTutorialStepIndex)
+            }
+        }
+        .onDisappear {
+            removeEditEscapeMonitor()
+        }
+        .onChange(of: companionManager.isKlickTutorialActive) { _, isActive in
+            if isActive {
+                syncTutorialSection(for: companionManager.klickTutorialStepIndex)
+            } else {
+                tutorialTransitionTask?.cancel()
+                tutorialTransitionTask = nil
+                isTransitioningTutorialSection = false
+            }
+        }
+        .onChange(of: companionManager.klickTutorialStepIndex) { _, newIndex in
+            if companionManager.isKlickTutorialActive {
+                syncTutorialSection(for: newIndex)
+            }
+        }
+    }
+
+    private func applyTourSettingsTarget(scrollProxy: ScrollViewProxy) {
+        guard let target = companionManager.klickTourSettingsTarget,
+              companionManager.isKlickTourActive else { return }
+        Task { @MainActor in
+            if let section = OpenClickySettingsSection(rawValue: target.sectionRawValue),
+               selectedSection != section {
+                withAnimation(.easeInOut(duration: 0.18)) {
+                    selectedSection = section
+                }
+                try? await Task.sleep(nanoseconds: 250_000_000)
+            }
+            withAnimation(.easeInOut(duration: 0.3)) {
+                scrollProxy.scrollTo(target.groupID, anchor: .top)
+            }
+        }
+    }
+
+    private func applyJumpTarget(scrollProxy: ScrollViewProxy) {
+        guard let groupID = jumpGroupID else { return }
+        jumpGroupID = nil
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            withAnimation(.easeInOut(duration: 0.2)) {
+                scrollProxy.scrollTo(groupID, anchor: .top)
+            }
+        }
+    }
+
+    private func syncTutorialSection(for index: Int) {
+        tutorialTransitionTask?.cancel()
+        let clampedIndex = min(max(index, 0), Self.klickTutorialSteps.count - 1)
+        let targetStep = Self.klickTutorialSteps[clampedIndex]
+        if selectedSection != targetStep.section {
+            isTransitioningTutorialSection = true
+            withAnimation(.easeInOut(duration: 0.18)) {
+                selectedSection = targetStep.section
+            }
+            tutorialTransitionTask = Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 120_000_000)
+                guard !Task.isCancelled else { return }
+                isTransitioningTutorialSection = false
+            }
+        } else {
+            isTransitioningTutorialSection = false
+        }
+    }
+
+    private func moveTutorialStep(by delta: Int) {
+        let nextIndex = min(max(companionManager.klickTutorialStepIndex + delta, 0), Self.klickTutorialSteps.count - 1)
+        companionManager.klickTutorialStepIndex = nextIndex
+    }
+
+    private func advanceTutorialStep() {
+        let nextIndex = companionManager.klickTutorialStepIndex + 1
+        if nextIndex >= Self.klickTutorialSteps.count {
+            companionManager.finishKlickTutorial()
+        } else {
+            companionManager.klickTutorialStepIndex = nextIndex
         }
     }
 
     private func loadConfiguredSecretsForEditing() {
         userCodexAgentAPIKey = AppBundleConfiguration.openAIAPIKey() ?? ""
+        customEndpointAPIKey = AppBundleConfiguration.openAIAPIKey() ?? ""
         userAnthropicAPIKey = AppBundleConfiguration.anthropicAPIKey() ?? ""
         userAssemblyAIAPIKey = AppBundleConfiguration.assemblyAIAPIKey() ?? ""
         userDeepgramAPIKey = AppBundleConfiguration.deepgramAPIKey() ?? ""
@@ -428,38 +664,204 @@ struct OpenClickySettingsView: View {
         userCartesiaAPIKey = AppBundleConfiguration.cartesiaAPIKey() ?? ""
         codexAgentBaseURL = UserDefaults.standard.string(forKey: "clickyAgentBaseURL") ?? ""
         customProviderModelID = ClickyCodexBackend.configuredCustomProviderModelID()
+        cloudTTSBaseURL = AppBundleConfiguration.cloudTTSBaseURL() ?? ""
+        cloudTTSModelID = AppBundleConfiguration.cloudTTSModelID() ?? ""
+        cloudTTSAPIKey = AppBundleConfiguration.cloudTTSAPIKey() ?? ""
+        cloudSTTBaseURL = AppBundleConfiguration.cloudSTTBaseURL() ?? ""
+        cloudSTTModelID = AppBundleConfiguration.cloudSTTModelID() ?? ""
+        cloudSTTAPIKey = AppBundleConfiguration.cloudSTTAPIKey() ?? ""
+        localEndpointTTSBaseURL = AppBundleConfiguration.localEndpointTTSBaseURL() ?? ""
+        localEndpointTTSModelID = AppBundleConfiguration.localEndpointTTSModelID() ?? ""
+        localEndpointSTTBaseURL = AppBundleConfiguration.localEndpointSTTBaseURL() ?? ""
+        localEndpointSTTModelID = AppBundleConfiguration.localEndpointSTTModelID() ?? ""
+        isEndpointLocked = true
+        isTTSMethodLocked = true
+        isSTTMethodLocked = true
+        appliedEndpointBaseURL = codexAgentBaseURL
+        appliedEndpointModelID = customProviderModelID
+        appliedEndpointAPIKey = customEndpointAPIKey
+        draftTTSProvider = visibleTTSSource(companionManager.selectedTTSProvider)
+        appliedTTSProvider = draftTTSProvider
+        appliedTTSLocalBaseURL = localEndpointTTSBaseURL
+        appliedTTSLocalModelID = localEndpointTTSModelID
+        appliedTTSCloudBaseURL = cloudTTSBaseURL
+        appliedTTSCloudModelID = cloudTTSModelID
+        appliedTTSCloudAPIKey = cloudTTSAPIKey
+        draftTranscriptionProviderID = visibleSTTSource(selectedTranscriptionProviderID)
+        appliedSTTProvider = draftTranscriptionProviderID
+        appliedSTTLocalBaseURL = localEndpointSTTBaseURL
+        appliedSTTLocalModelID = localEndpointSTTModelID
+        appliedSTTCloudBaseURL = cloudSTTBaseURL
+        appliedSTTCloudModelID = cloudSTTModelID
+        appliedSTTCloudAPIKey = cloudSTTAPIKey
     }
 
-    private var sidebar: some View {
+    private var settingsSearchResults: [OpenClickySettingsSearchEntry] {
+        let query = settingsSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return [] }
+        return Array(
+            Self.settingsSearchIndex.filter { entry in
+                if !OpenClickyHarnessAccess.showsHarnessSettings,
+                   entry.section == .agents || entry.title == "MCP servers" {
+                    return false
+                }
+                return entry.title.localizedCaseInsensitiveContains(query)
+                    || entry.keywords.contains { $0.localizedCaseInsensitiveContains(query) }
+            }
+            .prefix(8)
+        )
+    }
+
+    private func scheduleAutoJumpIfUniqueMatch(scrollProxy: ScrollViewProxy) {
+        settingsSearchAutoJumpTask?.cancel()
+        settingsSearchAutoJumpTask = nil
+
+        let matches = settingsSearchResults
+        guard matches.count == 1, let onlyMatch = matches.first else { return }
+
+        settingsSearchAutoJumpTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            guard !Task.isCancelled else { return }
+            let latestMatches = settingsSearchResults
+            guard latestMatches.count == 1, latestMatches.first?.id == onlyMatch.id else { return }
+            jumpToSettingsSearchEntry(onlyMatch, scrollProxy: scrollProxy)
+        }
+    }
+
+    private func jumpToSettingsSearchEntry(_ entry: OpenClickySettingsSearchEntry, scrollProxy: ScrollViewProxy) {
+        settingsSearchAutoJumpTask?.cancel()
+        settingsSearchAutoJumpTask = nil
+
+        let targetID = entry.id
+        selectedSection = entry.section
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+            withAnimation(.easeInOut(duration: 0.35)) {
+                scrollProxy.scrollTo(targetID, anchor: .top)
+            }
+        }
+    }
+
+    private func sidebar(scrollProxy: ScrollViewProxy) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("OpenClicky")
-                .font(appUIFont(size: bodyFontSize + 5, weight: .semibold))
-                .padding(.horizontal, 14)
-                .padding(.top, 18)
-                .padding(.bottom, 12)
+            VStack(alignment: .leading, spacing: 10) {
+                Button(action: {
+                    companionManager.returnToChatFromSettings()
+                }) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "chevron.left")
+                            .font(appUIFont(size: subtextFontSize, weight: .semibold))
+                        Text("Back to chat")
+                            .font(appUIFont(size: bodyFontSize - 1, weight: .medium))
+                        Spacer(minLength: 0)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.regular)
+                .help("Close Settings and show the chat")
+                .accessibilityLabel("Back to chat")
+
+                Text("Klick")
+                    .font(appUIFont(size: bodyFontSize + 5, weight: .semibold))
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 14)
+            .padding(.bottom, 8)
+
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(appUIFont(size: subtextFontSize, weight: .medium))
+                    .foregroundColor(.secondary)
+                TextField("Search settings", text: $settingsSearchText)
+                    .textFieldStyle(.plain)
+                    .font(appUIFont(size: bodyFontSize - 1, weight: .regular))
+                    .onSubmit {
+                        if let first = settingsSearchResults.first {
+                            jumpToSettingsSearchEntry(first, scrollProxy: scrollProxy)
+                        }
+                    }
+                if !settingsSearchText.isEmpty {
+                    Button {
+                        settingsSearchText = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(appUIFont(size: subtextFontSize, weight: .regular))
+                            .foregroundColor(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color.primary.opacity(0.06))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .stroke(Color.primary.opacity(0.10), lineWidth: 1)
+            )
+            .padding(.horizontal, 8)
+            .padding(.bottom, 6)
+
+            if !settingsSearchResults.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(settingsSearchResults) { entry in
+                        Button {
+                            jumpToSettingsSearchEntry(entry, scrollProxy: scrollProxy)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(entry.title)
+                                    .font(appUIFont(size: bodyFontSize - 1, weight: .medium))
+                                    .foregroundColor(.primary)
+                                    .lineLimit(1)
+                                Text(entry.section.title)
+                                    .font(appUIFont(size: subtextFontSize, weight: .regular))
+                                    .foregroundColor(.secondary)
+                                    .lineLimit(1)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 5)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(Color.primary.opacity(0.04))
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.bottom, 6)
+            }
 
             ForEach(OpenClickySettingsSection.allCases) { section in
-                Button {
-                    selectedSection = section
-                } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: section.systemImageName)
-                            .font(appUIFont(size: bodyFontSize + 1, weight: .medium))
-                            .frame(width: 20)
-                        Text(section.title)
-                            .font(appUIFont(size: bodyFontSize, weight: .medium))
-                        Spacer()
+                if section != .agents || OpenClickyHarnessAccess.showsHarnessSettings {
+                    Button {
+                        selectedSection = section
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: section.systemImageName)
+                                .font(appUIFont(size: bodyFontSize + 1, weight: .medium))
+                                .frame(width: 20)
+                            Text(section.title)
+                                .font(appUIFont(size: bodyFontSize, weight: .medium))
+                            Spacer()
+                        }
+                        .foregroundColor(selectedSection == section ? .primary : .secondary)
+                        .padding(.horizontal, 12)
+                        .frame(height: 32)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(selectedSection == section ? Color.accentColor.opacity(0.18) : Color.clear)
+                        )
                     }
-                    .foregroundColor(selectedSection == section ? .primary : .secondary)
-                    .padding(.horizontal, 12)
-                    .frame(height: 32)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(selectedSection == section ? Color.accentColor.opacity(0.18) : Color.clear)
-                    )
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(section.title)
+                    .klickTourAnchor(section.tourSidebarAnchor)
+                    .padding(.horizontal, 8)
+                    .klickTutorialAnchor(.sidebar, isActive: selectedSection == section)
                 }
-                .buttonStyle(.plain)
-                .padding(.horizontal, 8)
             }
 
             Spacer()
@@ -486,13 +888,17 @@ struct OpenClickySettingsView: View {
     private var sectionSubtitle: String {
         switch selectedSection {
         case .basic:
-            return "Everyday voice controls, appearance, and in-app computer use."
+            return "Everyday voice controls and in-app computer use."
+        case .appearance:
+            return "Theme, glass, typography, and the cursor buddy."
         case .models:
-            return "Offline models: what is installed, what the runtime starts, and which model answers."
+            return "Choose your main, speaking (TTS), and listening (STT) models."
         case .agents:
             return "Specialist agents, scheduled prompts, and Agent Mode defaults."
+        case .integrations:
+            return "Google Workspace, MCP servers, and connected external services."
         case .system:
-            return "macOS access permissions, Google Workspace, logs, and utilities."
+            return "macOS access permissions, logs, and utilities."
         }
     }
 
@@ -521,7 +927,7 @@ struct OpenClickySettingsView: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Live glass preview")
                         .font(appUIFont(size: bodyFontSize, weight: .semibold))
-                    Text("Opacity and frosting update immediately here and on OpenClicky panels.")
+                    Text("Opacity and frosting update immediately here and on Klick panels.")
                         .font(appUIFont(size: subtextFontSize, weight: .regular))
                         .foregroundColor(.secondary)
                 }
@@ -547,10 +953,14 @@ struct OpenClickySettingsView: View {
         switch selectedSection {
         case .basic:
             basicPanel
+        case .appearance:
+            appearancePanel
         case .models:
             modelsPanel
         case .agents:
             agentsPanel
+        case .integrations:
+            integrationsPanel
         case .system:
             systemPanel
         }
@@ -561,7 +971,7 @@ struct OpenClickySettingsView: View {
             voiceRouteOverview
 
             settingsGroup("Voice controls") {
-                LazyVGrid(columns: settingsOptionColumns(3), spacing: 8) {
+                LazyVGrid(columns: settingsOptionColumns(2), spacing: 8) {
                     ForEach(OpenClickyVoiceActivationMode.allCases) { mode in
                         optionButton(
                             title: mode.label,
@@ -572,12 +982,7 @@ struct OpenClickySettingsView: View {
                     }
                 }
                 .padding(14)
-
-                valueRow(
-                    title: "Wake word",
-                    subtitle: "Disabled while Lokal (mlx-audio) is active. Use Push to talk.",
-                    systemImageName: "ear"
-                )
+                .klickTutorialAnchor(.voiceControls)
 
                 if let wakeWordError = wakeWordManager.lastErrorMessage,
                    !wakeWordError.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -624,7 +1029,7 @@ struct OpenClickySettingsView: View {
                 .padding(.vertical, 11)
 
                 editableFieldRow(
-                    title: "OpenClicky volume",
+                    title: "Klick volume",
                     subtitle: "Controls spoken reply playback without changing macOS system volume.",
                     systemImageName: "speaker.wave.2"
                 ) {
@@ -637,7 +1042,7 @@ struct OpenClickySettingsView: View {
                             in: 0...1
                         )
                         Text("\(Int((openClickyVoicePlaybackVolume * 100).rounded()))%")
-                            .font(.system(size: 12, weight: .medium, design: .monospaced))
+                            .clickyInterfaceFont(size: 12, weight: .medium, design: .monospaced)
                             .foregroundColor(.secondary)
                             .frame(width: 42, alignment: .trailing)
                     }
@@ -645,14 +1050,14 @@ struct OpenClickySettingsView: View {
 
                 toggleRow(
                     title: "Caption every spoken response",
-                    subtitle: "Shows OpenClicky's spoken reply beside the cursor while voice playback runs.",
+                    subtitle: "Shows Klick's spoken reply beside the cursor while voice playback runs.",
                     systemImageName: "captions.bubble",
                     isOn: $voiceResponseCaptionsEnabled
                 )
 
                 toggleRow(
                     title: "Circle while talking",
-                    subtitle: "Hold push-to-talk, then click and drag a red trail around something while speaking. On release, the region goes with your instruction to voice and Agent Mode.",
+                    subtitle: "Hold push-to-talk and move the mouse around something while speaking — no click, no drag. On release, the region goes with your instruction to voice and Agent Mode.",
                     systemImageName: "pencil.tip.crop.circle",
                     isOn: $circleWhileTalkingEnabled
                 )
@@ -660,7 +1065,7 @@ struct OpenClickySettingsView: View {
                 if circleWhileTalkingEnabled {
                     toggleRow(
                         title: "Click and drag to draw",
-                        subtitle: "On (default): click and drag while holding the key. Off: any mouse movement while holding the key draws.",
+                        subtitle: "Off (default): any mouse movement while holding the key draws the selection. On: only a click-and-drag draws.",
                         systemImageName: "hand.draw",
                         isOn: $circleWhileTalkingRequireClick
                     )
@@ -669,13 +1074,16 @@ struct OpenClickySettingsView: View {
                 actionRow(title: "Test caption playback", systemImageName: "play.circle") {
                     companionManager.testVoiceResponseCaptionPlayback()
                 }
-            }
 
-            localMLXAudioSettingsGroup
+                actionRow(title: "Restart tutorial", systemImageName: "sparkles") {
+                    companionManager.startKlickTour()
+                }
+            }
+            .klickTourAnchor(.settingsVoiceSection)
 
             settingsGroup("Companion") {
                 toggleRow(
-                    title: "Show OpenClicky cursor",
+                    title: "Show Klick cursor",
                     subtitle: "Keeps the cursor companion visible and ready for push-to-talk.",
                     systemImageName: "cursorarrow",
                     isOn: Binding(
@@ -685,47 +1093,26 @@ struct OpenClickySettingsView: View {
                 )
 
                 toggleRow(
-                    title: "Tutor mode",
-                    subtitle: "Watches for short pauses and offers small next-step guidance.",
-                    systemImageName: "graduationcap",
+                    title: "Let Klick change its own settings",
+                    subtitle: "When on, Klick can change its own settings, for example the cursor colour, when you ask. When off, it only tells you where a setting is.",
+                    systemImageName: "slider.horizontal.3",
                     isOn: Binding(
-                        get: { companionManager.isTutorModeEnabled },
-                        set: { companionManager.setTutorModeEnabled($0) }
+                        get: { companionManager.isSelfSettingsChangeEnabled },
+                        set: { companionManager.setSelfSettingsChangeEnabled($0) }
                     )
                 )
+            }
 
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack {
-                        Image(systemName: "circle.lefthalf.filled")
-                            .font(.system(size: 14))
-                            .foregroundColor(DS.Colors.accentText)
-                            .frame(width: 20, alignment: .center)
-                        
-                        Text("Appearance theme")
-                            .font(appUIFont(size: bodyFontSize, weight: .medium))
-                            .foregroundColor(DS.Colors.textPrimary)
-                        
-                        Spacer()
-                        
-                        Picker("", selection: $clickyTheme) {
-                            ForEach(ClickyTheme.allCases) { theme in
-                                Text(theme.title).tag(theme.rawValue)
-                            }
-                        }
-                        .pickerStyle(.menu)
-                        .labelsHidden()
-                    }
-                    Text("Choose between light glass, dark glass, or match system appearance.")
-                        .font(appUIFont(size: subtextFontSize, weight: .regular))
-                        .foregroundColor(DS.Colors.textSecondary)
-                        .padding(.leading, 28)
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 11)
+            computerUsePanel
+        }
+    }
 
+    private var appearancePanel: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            settingsGroup("Theme & glass") {
                 editableFieldRow(
                     title: "Glass tint strength",
-                    subtitle: "Adjusts the native Liquid Glass tint without fading the system refraction layer.",
+                    subtitle: "How strongly the glass is tinted. The blur stays the same.",
                     systemImageName: "eyedropper"
                 ) {
                     HStack(spacing: 10) {
@@ -739,7 +1126,7 @@ struct OpenClickySettingsView: View {
 
                 editableFieldRow(
                     title: "Glass frosting",
-                    subtitle: "Adjusts the native Liquid Glass tint intensity used by OpenClicky glass surfaces.",
+                    subtitle: "How frosted Klick's glass surfaces look.",
                     systemImageName: "sparkles"
                 ) {
                     HStack(spacing: 10) {
@@ -753,6 +1140,7 @@ struct OpenClickySettingsView: View {
 
                 liquidGlassPreview
             }
+            .klickTourAnchor(.settingsAppearanceSection)
 
             settingsGroup("Typography") {
                 Picker("App font", selection: $appFontRawValue) {
@@ -764,9 +1152,23 @@ struct OpenClickySettingsView: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 11)
 
+                editableFieldRow(
+                    title: "Interface text size",
+                    subtitle: "Scales Klick labels and messages in four steps.",
+                    systemImageName: "textformat.size"
+                ) {
+                    Picker("Interface text size", selection: $interfaceTextSizeRawValue) {
+                        ForEach(OpenClickyInterfaceTextSize.allCases) { size in
+                            Text(size.label).tag(size.rawValue)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                }
+
                 toggleRow(
                     title: "Bold interface text",
-                    subtitle: "Makes normal OpenClicky labels and messages use a stronger weight.",
+                    subtitle: "Makes normal Klick labels and messages use a stronger weight.",
                     systemImageName: "bold",
                     isOn: $appBoldTextEnabled
                 )
@@ -774,7 +1176,7 @@ struct OpenClickySettingsView: View {
 
             settingsGroup("Cursor appearance") {
                 VStack(alignment: .leading, spacing: 14) {
-                    Text("Pick OpenClicky’s cursor buddy and accent color. Pets ignore the color tint, but the accent still drives glows, buttons, and task badges.")
+                    Text("Pick Klick’s cursor buddy and accent color. Pets ignore the color tint, but the accent still drives glows, buttons, and task badges.")
                         .font(appUIFont(size: subtextFontSize, weight: .regular))
                         .foregroundColor(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -806,8 +1208,6 @@ struct OpenClickySettingsView: View {
                 }
                 .padding(14)
             }
-
-            computerUsePanel
         }
     }
 
@@ -824,8 +1224,8 @@ struct OpenClickySettingsView: View {
         }
     }
 
-    private var localMLXAudioSettingsGroup: some View {
-        settingsGroup("Lokal (mlx-audio)") {
+    private var localVoiceServerGroup: some View {
+        settingsGroup("Local voice server") {
             HStack(alignment: .center, spacing: 12) {
                 Circle()
                     .fill(localMLXAudioServerStateColor)
@@ -841,7 +1241,7 @@ struct OpenClickySettingsView: View {
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
                     Text(localMLXAudioServerController.processIdentitySummary)
-                        .font(.system(size: max(10, subtextFontSize), design: .monospaced))
+                        .clickyInterfaceFont(size: max(10, subtextFontSize), design: .monospaced)
                         .foregroundColor(.secondary)
                         .textSelection(.enabled)
                 }
@@ -884,7 +1284,7 @@ struct OpenClickySettingsView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 8) {
                         Image(systemName: "exclamationmark.triangle")
-                            .font(.system(size: 13, weight: .semibold))
+                            .clickyInterfaceFont(size: 13, weight: .semibold)
                             .foregroundColor(.orange)
                         Text("Server error")
                             .font(appUIFont(size: bodyFontSize, weight: .medium))
@@ -893,7 +1293,7 @@ struct OpenClickySettingsView: View {
                     if failureMessage.contains("\n") {
                         ScrollView {
                             Text(failureMessage)
-                                .font(.system(size: max(10, subtextFontSize), design: .monospaced))
+                                .clickyInterfaceFont(size: max(10, subtextFontSize), design: .monospaced)
                                 .foregroundColor(.secondary)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .textSelection(.enabled)
@@ -924,8 +1324,8 @@ struct OpenClickySettingsView: View {
             )
 
             textFieldRow(
-                title: "Python path",
-                subtitle: "Virtualenv Python with mlx-audio (default: ~/clicky-audio/.venv/bin/python, fallback: ~/clicky-audio/venv/bin/python).",
+                title: "Python path (built-in server)",
+                subtitle: "Only for Klick's built-in voice server. Default: ~/clicky-audio/.venv/bin/python, fallback: ~/clicky-audio/venv/bin/python. Not needed when another local voice service runs at the address below.",
                 systemImageName: "terminal",
                 placeholder: AppBundleConfiguration.defaultLocalAudioPythonPrimaryDisplayPath,
                 text: Binding(
@@ -939,7 +1339,7 @@ struct OpenClickySettingsView: View {
 
             editableFieldRow(
                 title: "Host and port",
-                subtitle: "Bind address for mlx_audio.server (default: 127.0.0.1:8010). Endpoint: \(AppBundleConfiguration.localAudioBaseURL())",
+                subtitle: "Where the local voice service listens (default: 127.0.0.1:8010). Current: \(AppBundleConfiguration.localAudioBaseURL())",
                 systemImageName: "server.rack"
             ) {
                 HStack(spacing: 8) {
@@ -971,106 +1371,15 @@ struct OpenClickySettingsView: View {
                         )
                     )
                     .textFieldStyle(.roundedBorder)
-                    .font(.system(size: max(11, bodyFontSize - 1), design: .monospaced))
+                    .clickyInterfaceFont(size: max(11, bodyFontSize - 1), design: .monospaced)
                     .frame(width: 86)
-                }
-            }
-
-            dropdownRow(
-                title: "TTS model ID",
-                subtitle: "Used for POST /v1/audio/speech.",
-                systemImageName: "speaker.wave.2",
-                selection: localAudioTTSModelID,
-                options: localAudioTTSModelOptions,
-                customPrompt: "Custom model ID…",
-                customPlaceholder: AppBundleConfiguration.defaultLocalAudioTTSModelID,
-                isCustomEntry: $isUsingCustomLocalTTSModel,
-                isLoading: isLoadingLocalAudioCatalog,
-                footerNote: localAudioModelFooterNote(hasDiscoveredOptions: !localAudioTTSModelOptions.isEmpty)
-            ) { newValue in
-                localAudioTTSModelID = newValue
-                companionManager.setLocalAudioTTSModelID(newValue)
-            }
-
-            dropdownRow(
-                title: "TTS voice (optional)",
-                subtitle: "Pick a preset voice of the local model. \"Model default\" uses the voice built into the model.",
-                systemImageName: "person.wave.2",
-                selection: localAudioTTSVoice,
-                options: localAudioVoiceIDs,
-                emptyOptionTitle: "Model default (no voice)",
-                customPrompt: "Custom voice…",
-                customPlaceholder: "Optional voice name",
-                isCustomEntry: $isUsingCustomLocalTTSVoice
-            ) { newValue in
-                localAudioTTSVoice = newValue
-                companionManager.setLocalAudioTTSVoice(newValue)
-            }
-
-            actionRow(
-                title: isTestingLocalTTS ? "Testing TTS..." : "Test TTS",
-                systemImageName: "play.circle"
-            ) {
-                runLocalAudioTTSTest()
-            }
-            .disabled(isTestingLocalTTS)
-
-            if let localTTSTestMessage {
-                if localTTSTestSucceeded == true {
-                    valueRow(
-                        title: "TTS test succeeded",
-                        subtitle: localTTSTestMessage,
-                        systemImageName: "checkmark.circle"
-                    )
-                } else {
-                    warningRow(
-                        title: "TTS test failed",
-                        subtitle: localTTSTestMessage
-                    )
-                }
-            }
-
-            dropdownRow(
-                title: "STT model ID",
-                subtitle: "Used for POST /v1/audio/transcriptions.",
-                systemImageName: "waveform.badge.mic",
-                selection: localAudioSTTModelID,
-                options: localAudioSTTModelOptions,
-                customPrompt: "Custom model ID…",
-                customPlaceholder: AppBundleConfiguration.defaultLocalAudioSTTModelID,
-                isCustomEntry: $isUsingCustomLocalSTTModel,
-                isLoading: isLoadingLocalAudioCatalog,
-                footerNote: localAudioModelFooterNote(hasDiscoveredOptions: !localAudioSTTModelOptions.isEmpty)
-            ) { newValue in
-                localAudioSTTModelID = newValue
-                companionManager.setLocalAudioSTTModelID(newValue)
-            }
-
-            actionRow(
-                title: isTestingLocalSTT ? "Testing STT..." : "Test STT",
-                systemImageName: "waveform"
-            ) {
-                runLocalAudioSTTTest()
-            }
-            .disabled(isTestingLocalSTT)
-
-            if let localSTTTestMessage {
-                if localSTTTestSucceeded == true {
-                    valueRow(
-                        title: "STT test succeeded",
-                        subtitle: localSTTTestMessage,
-                        systemImageName: "checkmark.circle"
-                    )
-                } else {
-                    warningRow(
-                        title: "STT test failed",
-                        subtitle: localSTTTestMessage
-                    )
                 }
             }
         }
         .onAppear {
+            companionManager.localMLXAudioServerController.recheckIfServerIsRunning()
             scheduleLocalAudioCatalogRefresh(debounced: false)
+            refreshLocalTTSVoiceSampleInfo()
         }
         .onDisappear {
             localAudioCatalogRefreshTask?.cancel()
@@ -1092,9 +1401,132 @@ struct OpenClickySettingsView: View {
         }
         .onChange(of: localAudioTTSModelID) { _, newModelID in
             scheduleLocalAudioVoicesRefresh(for: newModelID, debounced: isUsingCustomLocalTTSModel)
+            refreshLocalTTSVoiceSampleInfo()
+        }
+        .onChange(of: localAudioTTSVoice) { _, _ in
+            refreshLocalTTSVoiceSampleInfo()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            companionManager.localMLXAudioServerController.recheckIfServerIsRunning()
             scheduleLocalAudioCatalogRefresh(debounced: false)
+        }
+    }
+
+    @ViewBuilder
+    private var localVoiceTTSSettingsRows: some View {
+        dropdownRow(
+            title: "TTS model ID",
+            subtitle: "The model that reads text aloud.",
+            systemImageName: "speaker.wave.2",
+            selection: localAudioTTSModelID,
+            options: localAudioTTSModelOptions,
+            customPrompt: "Custom model ID…",
+            customPlaceholder: AppBundleConfiguration.defaultLocalAudioTTSModelID,
+            isCustomEntry: $isUsingCustomLocalTTSModel,
+            isLoading: isLoadingLocalAudioCatalog,
+            footerNote: localAudioModelFooterNote(hasDiscoveredOptions: !localAudioTTSModelOptions.isEmpty)
+        ) { newValue in
+            localAudioTTSModelID = newValue
+            companionManager.setLocalAudioTTSModelID(newValue)
+        }
+
+        dropdownRow(
+            title: "TTS voice (optional)",
+            subtitle: "Pick a preset voice of the model. \"Model default\" uses the voice built into the model.",
+            systemImageName: "person.wave.2",
+            selection: localAudioTTSVoice,
+            options: localAudioVoiceIDs,
+            emptyOptionTitle: "Model default (no voice)",
+            customPrompt: "Custom voice…",
+            customPlaceholder: "Optional voice name",
+            isCustomEntry: $isUsingCustomLocalTTSVoice
+        ) { newValue in
+            localAudioTTSVoice = newValue
+            companionManager.setLocalAudioTTSVoice(newValue)
+        }
+
+        actionRow(
+            title: isTestingLocalTTS
+                ? (localTTSVoiceSampleInfo == nil ? "Building voice sample..." : "Playing voice sample...")
+                : (localTTSVoiceSampleInfo == nil ? "Create voice sample" : "Play voice sample"),
+            systemImageName: localTTSVoiceSampleInfo == nil ? "waveform.circle" : "play.circle"
+        ) {
+            runLocalAudioVoiceSample(regenerate: false)
+        }
+        .disabled(isTestingLocalTTS)
+
+        actionRow(
+            title: "New sample",
+            systemImageName: "arrow.clockwise.circle"
+        ) {
+            runLocalAudioVoiceSample(regenerate: true)
+        }
+        .disabled(isTestingLocalTTS)
+
+        if let localTTSVoiceSampleInfo {
+            valueRow(
+                title: "Voice sample saved",
+                subtitle: localTTSVoiceSampleInfo,
+                systemImageName: "checkmark.circle",
+                openPath: companionManager.localAudioVoiceSampleFolderPath()
+            )
+        }
+
+        if let localTTSTestMessage {
+            if localTTSTestSucceeded == true {
+                valueRow(
+                    title: "Voice sample",
+                    subtitle: localTTSTestMessage,
+                    systemImageName: "speaker.wave.2.circle"
+                )
+            } else {
+                warningRow(
+                    title: "Voice sample failed",
+                    subtitle: localTTSTestMessage
+                )
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var localVoiceSTTSettingsRows: some View {
+        dropdownRow(
+            title: "STT model ID",
+            subtitle: "The model that turns speech into text.",
+            systemImageName: "waveform.badge.mic",
+            selection: localAudioSTTModelID,
+            options: localAudioSTTModelOptions,
+            customPrompt: "Custom model ID…",
+            customPlaceholder: AppBundleConfiguration.defaultLocalAudioSTTModelID,
+            isCustomEntry: $isUsingCustomLocalSTTModel,
+            isLoading: isLoadingLocalAudioCatalog,
+            footerNote: localAudioModelFooterNote(hasDiscoveredOptions: !localAudioSTTModelOptions.isEmpty)
+        ) { newValue in
+            localAudioSTTModelID = newValue
+            companionManager.setLocalAudioSTTModelID(newValue)
+        }
+
+        actionRow(
+            title: isTestingLocalSTT ? "Testing STT..." : "Test STT",
+            systemImageName: "waveform"
+        ) {
+            runLocalAudioSTTTest()
+        }
+        .disabled(isTestingLocalSTT)
+
+        if let localSTTTestMessage {
+            if localSTTTestSucceeded == true {
+                valueRow(
+                    title: "STT test succeeded",
+                    subtitle: localSTTTestMessage,
+                    systemImageName: "checkmark.circle"
+                )
+            } else {
+                warningRow(
+                    title: "STT test failed",
+                    subtitle: localSTTTestMessage
+                )
+            }
         }
     }
 
@@ -1111,9 +1543,9 @@ struct OpenClickySettingsView: View {
             return nil
         }
         if hasDiscoveredOptions {
-            return "Server not reachable — showing downloaded models only."
+            return "Server not reachable — showing models found on this Mac only."
         }
-        return "Server not reachable — no downloaded models found."
+        return "Server not reachable — no local models found."
     }
 
     private func scheduleLocalAudioCatalogRefresh(debounced: Bool) {
@@ -1161,13 +1593,13 @@ struct OpenClickySettingsView: View {
         }
     }
 
-    private func runLocalAudioTTSTest() {
+    private func runLocalAudioVoiceSample(regenerate: Bool) {
         guard !isTestingLocalTTS else { return }
         isTestingLocalTTS = true
         localTTSTestMessage = nil
         localTTSTestSucceeded = nil
         Task {
-            let result = await companionManager.testLocalAudioTTS()
+            let result = await companionManager.playOrCreateLocalAudioVoiceSample(regenerate: regenerate)
             await MainActor.run {
                 isTestingLocalTTS = false
                 switch result {
@@ -1178,8 +1610,13 @@ struct OpenClickySettingsView: View {
                     localTTSTestSucceeded = false
                     localTTSTestMessage = error.localizedDescription
                 }
+                refreshLocalTTSVoiceSampleInfo()
             }
         }
+    }
+
+    private func refreshLocalTTSVoiceSampleInfo() {
+        localTTSVoiceSampleInfo = companionManager.localAudioVoiceSampleInfo()
     }
 
     private func runLocalAudioSTTTest() {
@@ -1240,7 +1677,17 @@ struct OpenClickySettingsView: View {
     }
 
     private var visiblePlaybackProviders: [OpenClickyTTSProvider] {
-        [.localMLXAudio]
+        [.mainModel, .cloud, .localEndpoint]
+    }
+
+    private func visibleTTSSource(_ provider: OpenClickyTTSProvider) -> OpenClickyTTSProvider {
+        if visiblePlaybackProviders.contains(provider) { return provider }
+        return .localEndpoint
+    }
+
+    private func visibleSTTSource(_ provider: BuddyTranscriptionProviderID) -> BuddyTranscriptionProviderID {
+        if visibleTranscriptionProviders.contains(provider) { return provider }
+        return .localEndpoint
     }
 
     private var selectedTranscriptionProviderID: BuddyTranscriptionProviderID {
@@ -1290,17 +1737,17 @@ struct OpenClickySettingsView: View {
             LazyVGrid(columns: settingsOptionColumns(3), spacing: 8) {
                 voiceRouteStep(
                     title: "Listen",
-                    value: companionManager.buddyDictationManager.transcriptionProviderDisplayName,
+                    value: voiceRouteListenLabel,
                     systemImageName: "mic"
                 )
                 voiceRouteStep(
                     title: "Think",
-                    value: selectedResponseVoiceModelLabel,
+                    value: voiceRouteThinkLabel,
                     systemImageName: "brain.head.profile"
                 )
                 voiceRouteStep(
                     title: "Speak",
-                    value: companionManager.selectedTTSProvider.displayName,
+                    value: voiceRouteSpeakLabel,
                     systemImageName: "speaker.wave.2"
                 )
             }
@@ -1315,6 +1762,35 @@ struct OpenClickySettingsView: View {
         }
         return OpenClickyModelCatalog.responseVoiceModels.first { $0.id == resolvedID }?.label
             ?? resolvedID
+    }
+
+    private var voiceRouteThinkLabel: String {
+        return mainModelSource == .cloud ? selectedResponseVoiceModelLabel : "Local"
+    }
+
+    private var voiceRouteListenLabel: String {
+        if companionManager.isEffectiveLocalMLXAudioSTT { return "Local" }
+        if selectedTranscriptionProviderID == .localEndpoint {
+            return companionManager.effectiveSTTModelID ?? "Local"
+        }
+        let displayName = companionManager.buddyDictationManager.transcriptionProviderDisplayName
+        if displayName == "Apple Speech" || displayName == "Parakeet" { return "Local" }
+        if selectedTranscriptionProviderID == .cloud || selectedTranscriptionProviderID == .mainModel {
+            return companionManager.effectiveSTTModelID ?? (companionManager.isMainModelLocal ? "Local" : "Cloud")
+        }
+        if !displayName.isEmpty { return displayName }
+        return selectedTranscriptionProviderID == .mainModel ? voiceRouteThinkLabel : selectedTranscriptionProviderID.label
+    }
+
+    private var voiceRouteSpeakLabel: String {
+        switch companionManager.effectiveTTSProvider {
+        case .localMLXAudio: return "Local"
+        case .localEndpoint: return companionManager.effectiveTTSModelID ?? "Local"
+        case .cloud: return companionManager.effectiveTTSModelID ?? "Cloud"
+        case .mainModel: return voiceRouteThinkLabel
+        case .openAIRealtime: return OpenClickyModelCatalog.speechModel(withID: companionManager.selectedSpeechModel).label
+        case .elevenLabs, .cartesia, .deepgram, .microsoftEdge: return companionManager.selectedTTSProvider.displayName
+        }
     }
 
     private var openAIRealtimeVoiceSelection: Binding<String> {
@@ -1348,54 +1824,831 @@ struct OpenClickySettingsView: View {
         .padding(.vertical, 11)
     }
 
-    private var isAppleVoiceModelActive: Bool {
-        OpenClickyModelCatalog.voiceResponseModel(withID: companionManager.selectedModel).id
-            == OpenClickyModelCatalog.appleFoundationModelID
+    private enum MainModelSource {
+        case cloud
+        case localEndpoint
+    }
+
+    private var isCloudVoiceModelActive: Bool {
+        let selected = OpenClickyModelCatalog.voiceResponseModel(withID: companionManager.selectedModel)
+        return selected.provider == .openAI && !OpenClickyModelCatalog.isSpeechModelID(selected.id)
+    }
+
+    private func isLoopbackMainModelURL(_ rawValue: String) -> Bool {
+        guard let url = ClickyCodexBackend.validatedWorkerBaseURL(rawValue) else {
+            return false
+        }
+        return ClickyCodexBackend.isLoopbackBaseURL(url)
+    }
+
+    private var mainModelSource: MainModelSource {
+        let trimmedDraft = codexAgentBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if isLoopbackMainModelURL(trimmedDraft) {
+            return .localEndpoint
+        }
+        if trimmedDraft.isEmpty && companionManager.isMainModelLocal {
+            return .localEndpoint
+        }
+        return .cloud
+    }
+
+    private var isLocalTTSActive: Bool {
+        companionManager.shouldUseLocalMLXAudioTTS
+    }
+
+    private var isLocalSTTActive: Bool {
+        companionManager.isEffectiveLocalMLXAudioSTT
+    }
+
+    private var isLocalVoiceServerNeeded: Bool {
+        companionManager.isLocalMLXAudioProviderSelected
+    }
+
+    private var defaultCloudVoiceModelID: String {
+        OpenClickyModelCatalog.voiceResponseModels
+            .first { $0.provider == .openAI }?.id
+            ?? OpenClickyModelCatalog.voiceResponseModels[0].id
+    }
+
+    private func applyTTSMethodSelection() {
+        switch draftTTSProvider {
+        case .localEndpoint:
+            localEndpointTTSBaseURL = localEndpointTTSBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            localEndpointTTSModelID = localEndpointTTSModelID.trimmingCharacters(in: .whitespacesAndNewlines)
+        case .cloud:
+            cloudTTSBaseURL = cloudTTSBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            cloudTTSModelID = cloudTTSModelID.trimmingCharacters(in: .whitespacesAndNewlines)
+        default:
+            break
+        }
+        companionManager.setTTSProvider(draftTTSProvider)
+        switch draftTTSProvider {
+        case .localEndpoint:
+            companionManager.setLocalEndpointTTSBaseURL(localEndpointTTSBaseURL)
+            companionManager.setLocalEndpointTTSModelID(localEndpointTTSModelID)
+        case .cloud:
+            companionManager.setCloudTTSBaseURL(cloudTTSBaseURL)
+            companionManager.setCloudTTSModelID(cloudTTSModelID)
+            companionManager.setCloudTTSAPIKey(cloudTTSAPIKey)
+        default:
+            break
+        }
+        appliedTTSProvider = draftTTSProvider
+        appliedTTSLocalBaseURL = localEndpointTTSBaseURL
+        appliedTTSLocalModelID = localEndpointTTSModelID
+        appliedTTSCloudBaseURL = cloudTTSBaseURL
+        appliedTTSCloudModelID = cloudTTSModelID
+        appliedTTSCloudAPIKey = cloudTTSAPIKey
+        isTTSMethodLocked = true
+        focusedEditGroup = nil
+        let manager = companionManager
+        DispatchQueue.main.async {
+            manager.syncLocalMLXAudioServerLifecycle(stopReason: "voice_method_applied")
+        }
+    }
+
+    private func applySTTMethodSelection() {
+        switch draftTranscriptionProviderID {
+        case .localEndpoint:
+            localEndpointSTTBaseURL = localEndpointSTTBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            localEndpointSTTModelID = localEndpointSTTModelID.trimmingCharacters(in: .whitespacesAndNewlines)
+        case .cloud:
+            cloudSTTBaseURL = cloudSTTBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            cloudSTTModelID = cloudSTTModelID.trimmingCharacters(in: .whitespacesAndNewlines)
+        default:
+            break
+        }
+        companionManager.setVoiceTranscriptionProvider(draftTranscriptionProviderID.rawValue)
+        switch draftTranscriptionProviderID {
+        case .localEndpoint:
+            companionManager.setLocalEndpointSTTBaseURL(localEndpointSTTBaseURL)
+            companionManager.setLocalEndpointSTTModelID(localEndpointSTTModelID)
+        case .cloud:
+            companionManager.setCloudSTTBaseURL(cloudSTTBaseURL)
+            companionManager.setCloudSTTModelID(cloudSTTModelID)
+            companionManager.setCloudSTTAPIKey(cloudSTTAPIKey)
+        default:
+            break
+        }
+        appliedSTTProvider = draftTranscriptionProviderID
+        appliedSTTLocalBaseURL = localEndpointSTTBaseURL
+        appliedSTTLocalModelID = localEndpointSTTModelID
+        appliedSTTCloudBaseURL = cloudSTTBaseURL
+        appliedSTTCloudModelID = cloudSTTModelID
+        appliedSTTCloudAPIKey = cloudSTTAPIKey
+        isSTTMethodLocked = true
+        focusedEditGroup = nil
+        let manager = companionManager
+        DispatchQueue.main.async {
+            manager.syncLocalMLXAudioServerLifecycle(stopReason: "voice_method_applied")
+        }
+    }
+
+    private var endpointDraftHasChanges: Bool {
+        codexAgentBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            != appliedEndpointBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            || customProviderModelID.trimmingCharacters(in: .whitespacesAndNewlines)
+            != appliedEndpointModelID.trimmingCharacters(in: .whitespacesAndNewlines)
+            || customEndpointAPIKey != appliedEndpointAPIKey
+    }
+
+    private var ttsMethodDraftHasChanges: Bool {
+        draftTTSProvider != appliedTTSProvider
+            || localEndpointTTSBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            != appliedTTSLocalBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            || localEndpointTTSModelID.trimmingCharacters(in: .whitespacesAndNewlines)
+            != appliedTTSLocalModelID.trimmingCharacters(in: .whitespacesAndNewlines)
+            || cloudTTSBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            != appliedTTSCloudBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            || cloudTTSModelID.trimmingCharacters(in: .whitespacesAndNewlines)
+            != appliedTTSCloudModelID.trimmingCharacters(in: .whitespacesAndNewlines)
+            || cloudTTSAPIKey != appliedTTSCloudAPIKey
+    }
+
+    private var sttMethodDraftHasChanges: Bool {
+        draftTranscriptionProviderID != appliedSTTProvider
+            || localEndpointSTTBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            != appliedSTTLocalBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            || localEndpointSTTModelID.trimmingCharacters(in: .whitespacesAndNewlines)
+            != appliedSTTLocalModelID.trimmingCharacters(in: .whitespacesAndNewlines)
+            || cloudSTTBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            != appliedSTTCloudBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            || cloudSTTModelID.trimmingCharacters(in: .whitespacesAndNewlines)
+            != appliedSTTCloudModelID.trimmingCharacters(in: .whitespacesAndNewlines)
+            || cloudSTTAPIKey != appliedSTTCloudAPIKey
+    }
+
+    private func handleEditGroupFocusChange(from oldValue: SettingsEditGroup?, to newValue: SettingsEditGroup?) {
+        if oldValue == .mainEndpoint && newValue != .mainEndpoint && !endpointDraftHasChanges {
+            isEndpointLocked = true
+        }
+        if oldValue == .tts && newValue != .tts && !ttsMethodDraftHasChanges {
+            isTTSMethodLocked = true
+        }
+        if oldValue == .stt && newValue != .stt && !sttMethodDraftHasChanges {
+            isSTTMethodLocked = true
+        }
+    }
+
+    private func cancelActiveEdits() {
+        guard !isEndpointLocked || !isTTSMethodLocked || !isSTTMethodLocked else {
+            return
+        }
+        if !isEndpointLocked {
+            codexAgentBaseURL = appliedEndpointBaseURL
+            customProviderModelID = appliedEndpointModelID
+            customEndpointAPIKey = appliedEndpointAPIKey
+            isEndpointLocked = true
+        }
+        if !isTTSMethodLocked {
+            draftTTSProvider = appliedTTSProvider
+            localEndpointTTSBaseURL = appliedTTSLocalBaseURL
+            localEndpointTTSModelID = appliedTTSLocalModelID
+            cloudTTSBaseURL = appliedTTSCloudBaseURL
+            cloudTTSModelID = appliedTTSCloudModelID
+            cloudTTSAPIKey = appliedTTSCloudAPIKey
+            isTTSMethodLocked = true
+        }
+        if !isSTTMethodLocked {
+            draftTranscriptionProviderID = appliedSTTProvider
+            localEndpointSTTBaseURL = appliedSTTLocalBaseURL
+            localEndpointSTTModelID = appliedSTTLocalModelID
+            cloudSTTBaseURL = appliedSTTCloudBaseURL
+            cloudSTTModelID = appliedSTTCloudModelID
+            cloudSTTAPIKey = appliedSTTCloudAPIKey
+            isSTTMethodLocked = true
+        }
+        focusedEditGroup = nil
+    }
+
+    private func installEditEscapeMonitor() {
+        guard editEscapeMonitor == nil else { return }
+        editEscapeMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { event in
+            guard event.keyCode == 53,
+                  event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
+                  (!isEndpointLocked || !isTTSMethodLocked || !isSTTMethodLocked) else {
+                return event
+            }
+            cancelActiveEdits()
+            return nil
+        }
+    }
+
+    private func removeEditEscapeMonitor() {
+        if let monitor = editEscapeMonitor {
+            NSEvent.removeMonitor(monitor)
+            editEscapeMonitor = nil
+        }
+    }
+
+    private func selectCloudMainModel() {
+        let hadLocalURL = isLoopbackMainModelURL(UserDefaults.standard.string(forKey: "clickyAgentBaseURL") ?? "")
+        if isLoopbackMainModelURL(codexAgentBaseURL) {
+            codexAgentBaseURL = ""
+        }
+        if hadLocalURL {
+            UserDefaults.standard.removeObject(forKey: "clickyAgentBaseURL")
+            isEndpointLocked = false
+        }
+        let previousProvider = OpenClickyModelCatalog.voiceResponseModel(withID: companionManager.selectedModel).provider
+        let needsVoiceModelSwitch = !isCloudVoiceModelActive
+        if needsVoiceModelSwitch {
+            companionManager.setSelectedModel(defaultCloudVoiceModelID)
+        }
+        if hadLocalURL {
+            companionManager.refreshCustomProviderConfiguration(workerBaseURL: ClickyCodexBackend.defaultOpenAIBaseURL)
+        } else if !needsVoiceModelSwitch
+            || previousProvider == OpenClickyModelCatalog.voiceResponseModel(withID: defaultCloudVoiceModelID).provider {
+            companionManager.syncLocalMLXAudioServerLifecycle(fromMainModelSwitch: true)
+        }
+        triggerReasoningEffortRefresh()
+        appliedEndpointBaseURL = codexAgentBaseURL
+        appliedEndpointModelID = customProviderModelID
+    }
+
+    private func selectLocalEndpointMainModel() {
+        let trimmedDraft = codexAgentBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedDraft.isEmpty || !isLoopbackMainModelURL(trimmedDraft) {
+            codexAgentBaseURL = "http://127.0.0.1:11434/v1"
+        }
+        let previousProvider = OpenClickyModelCatalog.voiceResponseModel(withID: companionManager.selectedModel).provider
+        let needsVoiceModelSwitch = !isCloudVoiceModelActive
+        if needsVoiceModelSwitch {
+            companionManager.setSelectedModel(defaultCloudVoiceModelID)
+        }
+        if !needsVoiceModelSwitch
+            || previousProvider == OpenClickyModelCatalog.voiceResponseModel(withID: defaultCloudVoiceModelID).provider {
+            companionManager.syncLocalMLXAudioServerLifecycle(fromMainModelSwitch: true)
+        }
+        triggerReasoningEffortRefresh()
+        isEndpointLocked = false
+        appliedEndpointBaseURL = codexAgentBaseURL
+        appliedEndpointModelID = customProviderModelID
+    }
+
+    private func ttsProviderSubtitle(for provider: OpenClickyTTSProvider) -> String {
+        switch provider {
+        case .localMLXAudio:
+            return "Runs on this Mac, e.g. mlx-audio or another local service."
+        case .localEndpoint:
+            return "Ollama, OMLX or another local server. No API key."
+        case .mainModel:
+            return "Uses the main model's endpoint and model for speech."
+        case .cloud:
+            return "Uses your cloud speech model."
+        case .openAIRealtime:
+            return "Spoken via OpenAI Realtime."
+        case .elevenLabs:
+            return "Spoken via ElevenLabs."
+        case .cartesia:
+            return "Spoken via Cartesia."
+        case .deepgram:
+            return "Spoken via Deepgram Aura."
+        case .microsoftEdge:
+            return "Spoken via Microsoft Edge."
+        }
+    }
+
+    private func sttProviderSubtitle(for provider: BuddyTranscriptionProviderID) -> String {
+        switch provider {
+        case .localMLXAudio:
+            return "Runs on this Mac, e.g. mlx-audio or another local service."
+        case .localEndpoint:
+            return "Ollama, OMLX or another local server. No API key."
+        case .mainModel:
+            return "Uses the main model's endpoint and model for listening."
+        case .cloud:
+            return "Uses your cloud speech model."
+        default:
+            return provider.subtitle
+        }
+    }
+
+    private var mainModelVoiceEndpointStatusText: String {
+        let resolved = OpenAIEndpointResolver.resolve(modelID: companionManager.selectedModel)
+        let host = resolved.baseURL.host ?? resolved.baseURL.absoluteString
+        let model = resolved.modelID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let modelLabel = model.isEmpty ? "the built-in model" : model
+        return "Uses \(host) with model \(modelLabel)."
+    }
+
+    private var mainModelEndpointGroupTitle: String {
+        switch mainModelSource {
+        case .cloud:
+            return "Cloud endpoint"
+        case .localEndpoint:
+            return "Local endpoint"
+        }
+    }
+
+    private var mainModelBaseURLSubtitle: String {
+        switch mainModelSource {
+        case .cloud:
+            return "Address of the custom server. Leave empty to use OpenAI."
+        case .localEndpoint:
+            return "Address of the local server on this Mac, e.g. Ollama or OMLX. No API key needed."
+        }
+    }
+
+    private var mainModelBaseURLPlaceholder: String {
+        switch mainModelSource {
+        case .cloud:
+            return "https://api.deepseek.com/v1"
+        case .localEndpoint:
+            return "http://127.0.0.1:11434/v1"
+        }
+    }
+
+    private var mainModelIDSubtitle: String {
+        switch mainModelSource {
+        case .cloud:
+            return "Model name the server expects, for example deepseek-flash."
+        case .localEndpoint:
+            return "Model name the local server expects, e.g. llama3.2. No API key needed."
+        }
     }
 
     private var modelsPanel: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            settingsGroup("Voice response model") {
-                valueRow(
-                    title: "Apple On-Device",
-                    subtitle: isAppleVoiceModelActive
-                        ? "Active. Listening, thinking, and speech run on this Mac."
-                        : "Cloud voice models are removed from this build. Choose Apple On-Device to keep replies on-device.",
-                    systemImageName: isAppleVoiceModelActive ? "checkmark.circle" : "exclamationmark.triangle"
-                )
+        VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 14) {
+                settingsGroup("Main model") {
+                    actionRow(
+                        title: "Cloud",
+                        systemImageName: mainModelSource == .cloud ? "checkmark.circle" : "circle",
+                        subtitle: "OpenAI, DeepSeek or any compatible server."
+                    ) {
+                        selectCloudMainModel()
+                    }
+                    .disabled(isEndpointLocked)
 
-                if !isAppleVoiceModelActive {
-                    actionRow(title: "Use Apple On-Device", systemImageName: "cpu") {
-                        companionManager.setSelectedModel(OpenClickyModelCatalog.appleFoundationModelID)
+                    actionRow(
+                        title: "Local",
+                        systemImageName: mainModelSource == .localEndpoint ? "checkmark.circle" : "circle",
+                        subtitle: "Ollama, OMLX or another local server. No API key."
+                    ) {
+                        selectLocalEndpointMainModel()
+                    }
+                    .disabled(isEndpointLocked)
+                }
+                .klickTutorialAnchor(.voiceModel)
+                .klickTourAnchor(.settingsModelGroup)
+
+                settingsGroup(mainModelEndpointGroupTitle) {
+                    textFieldRow(
+                        title: "Base URL",
+                        subtitle: mainModelBaseURLSubtitle,
+                        systemImageName: "network",
+                        placeholder: mainModelBaseURLPlaceholder,
+                        text: Binding(get: { codexAgentBaseURL }, set: { codexAgentBaseURL = $0 }),
+                        focusGroup: .mainEndpoint
+                    )
+                    .disabled(isEndpointLocked)
+                    textFieldRow(
+                        title: "Model ID",
+                        subtitle: mainModelIDSubtitle,
+                        systemImageName: "cpu",
+                        placeholder: mainModelSource == .cloud ? "deepseek-flash" : "llama3.2",
+                        text: Binding(get: { customProviderModelID }, set: { customProviderModelID = $0 }),
+                        focusGroup: .mainEndpoint
+                    )
+                    .disabled(isEndpointLocked)
+                    valueRow(title: "Status", subtitle: customEndpointStatusText, systemImageName: "checkmark.circle")
+                    if mainModelSource == .cloud {
+                        secureFieldRow(
+                            title: "API key",
+                            subtitle: "Kept on this Mac only. Sent to the address above, or to OpenAI when no address is set.",
+                            systemImageName: "key",
+                            placeholder: "sk-…",
+                            text: Binding(
+                                get: { customEndpointAPIKey },
+                                set: { newValue in
+                                    customEndpointAPIKey = newValue
+                                }
+                            ),
+                            focusGroup: .mainEndpoint
+                        )
+                        .disabled(isEndpointLocked)
                     }
                 }
+
+                reasoningEffortGroup
+
+                HStack(spacing: 8) {
+                    Spacer()
+                    Button("Edit") {
+                        isEndpointLocked = false
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(!isEndpointLocked)
+                    Button("Apply") {
+                        syncCodexProviderSettings()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(isEndpointLocked || !endpointDraftHasChanges)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 11)
             }
 
-            settingsGroup("Local inference runtime") {
-                valueRow(
-                    title: "OpenClicky local endpoint",
-                    subtitle: localInferenceRuntime.state.message,
-                    systemImageName: "server.rack"
-                )
+            Divider()
+                .opacity(0.45)
 
-                valueRow(
-                    title: "Agent Mode endpoint",
-                    subtitle: codexAgentEndpointSummary,
-                    systemImageName: "network"
-                )
+            VStack(alignment: .leading, spacing: 14) {
+                settingsGroup("Voice — speak (TTS)") {
+                    ForEach(visiblePlaybackProviders) { provider in
+                        actionRow(
+                            title: provider.displayName,
+                            systemImageName: draftTTSProvider == provider ? "checkmark.circle" : "circle",
+                            subtitle: ttsProviderSubtitle(for: provider)
+                        ) {
+                            draftTTSProvider = provider
+                        }
+                        .disabled(isTTSMethodLocked)
+                    }
+                    if draftTTSProvider == .mainModel {
+                        valueRow(
+                            title: "Status",
+                            subtitle: mainModelVoiceEndpointStatusText,
+                            systemImageName: "checkmark.circle"
+                        )
+                    }
+                }
+
+                if draftTTSProvider == .localEndpoint {
+                    settingsGroup("Local TTS endpoint") {
+                        textFieldRow(
+                            title: "Base URL",
+                            subtitle: "Address of the local speech server on this Mac. No API key needed.",
+                            systemImageName: "network",
+                            placeholder: "http://127.0.0.1:11434/v1",
+                            text: Binding(
+                                get: { localEndpointTTSBaseURL },
+                                set: { newValue in
+                                    localEndpointTTSBaseURL = newValue
+                                }
+                            ),
+                            focusGroup: .tts
+                        )
+                        .disabled(isTTSMethodLocked)
+                        textFieldRow(
+                            title: "Model ID",
+                            subtitle: "Model name the local server expects.",
+                            systemImageName: "cpu",
+                            placeholder: "tts-1",
+                            text: Binding(
+                                get: { localEndpointTTSModelID },
+                                set: { newValue in
+                                    localEndpointTTSModelID = newValue
+                                }
+                            ),
+                            focusGroup: .tts
+                        )
+                        .disabled(isTTSMethodLocked)
+                    }
+                }
+
+                if draftTTSProvider == .cloud {
+                    settingsGroup("Cloud TTS endpoint") {
+                        textFieldRow(
+                            title: "Base URL",
+                            subtitle: "Address of the cloud speech server. Leave empty to use the main model's address.",
+                            systemImageName: "network",
+                            placeholder: "https://api.openai.com/v1",
+                            text: Binding(
+                                get: { cloudTTSBaseURL },
+                                set: { newValue in
+                                    cloudTTSBaseURL = newValue
+                                }
+                            ),
+                            focusGroup: .tts
+                        )
+                        .disabled(isTTSMethodLocked)
+                        textFieldRow(
+                            title: "Model ID",
+                            subtitle: "Speech model that speaks the answers. Required.",
+                            systemImageName: "cpu",
+                            placeholder: "tts-1",
+                            text: Binding(
+                                get: { cloudTTSModelID },
+                                set: { newValue in
+                                    cloudTTSModelID = newValue
+                                }
+                            ),
+                            focusGroup: .tts
+                        )
+                        .disabled(isTTSMethodLocked)
+                        secureFieldRow(
+                            title: "API key",
+                            subtitle: "Kept on this Mac only.",
+                            systemImageName: "key",
+                            placeholder: "sk-…",
+                            text: Binding(
+                                get: { cloudTTSAPIKey },
+                                set: { newValue in
+                                    cloudTTSAPIKey = newValue
+                                }
+                            ),
+                            focusGroup: .tts
+                        )
+                        .disabled(isTTSMethodLocked)
+                    }
+                }
+
+                HStack(spacing: 8) {
+                    Spacer()
+                    Button("Edit") {
+                        isTTSMethodLocked = false
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(!isTTSMethodLocked)
+                    Button("Apply") {
+                        applyTTSMethodSelection()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(isTTSMethodLocked || !ttsMethodDraftHasChanges)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 11)
             }
 
-            localModelInstallsGroup
+            Divider()
+                .opacity(0.45)
+
+            VStack(alignment: .leading, spacing: 14) {
+                settingsGroup("Voice — listen (STT)") {
+                    ForEach(visibleTranscriptionProviders) { provider in
+                        actionRow(
+                            title: provider.label,
+                            systemImageName: draftTranscriptionProviderID == provider ? "checkmark.circle" : "circle",
+                            subtitle: sttProviderSubtitle(for: provider)
+                        ) {
+                            draftTranscriptionProviderID = provider
+                        }
+                        .disabled(isSTTMethodLocked)
+                    }
+                    if draftTranscriptionProviderID == .mainModel {
+                        valueRow(
+                            title: "Status",
+                            subtitle: mainModelVoiceEndpointStatusText,
+                            systemImageName: "checkmark.circle"
+                        )
+                    }
+                }
+
+                if draftTranscriptionProviderID == .localEndpoint {
+                    settingsGroup("Local STT endpoint") {
+                        textFieldRow(
+                            title: "Base URL",
+                            subtitle: "Address of the local speech server on this Mac. No API key needed.",
+                            systemImageName: "network",
+                            placeholder: "http://127.0.0.1:11434/v1",
+                            text: Binding(
+                                get: { localEndpointSTTBaseURL },
+                                set: { newValue in
+                                    localEndpointSTTBaseURL = newValue
+                                }
+                            ),
+                            focusGroup: .stt
+                        )
+                        .disabled(isSTTMethodLocked)
+                        textFieldRow(
+                            title: "Model ID",
+                            subtitle: "Model name the local server expects.",
+                            systemImageName: "cpu",
+                            placeholder: "whisper-1",
+                            text: Binding(
+                                get: { localEndpointSTTModelID },
+                                set: { newValue in
+                                    localEndpointSTTModelID = newValue
+                                }
+                            ),
+                            focusGroup: .stt
+                        )
+                        .disabled(isSTTMethodLocked)
+                    }
+                }
+
+                if draftTranscriptionProviderID == .cloud {
+                    settingsGroup("Cloud STT endpoint") {
+                        textFieldRow(
+                            title: "Base URL",
+                            subtitle: "Address of the cloud speech server. Leave empty to use the main model endpoint.",
+                            systemImageName: "network",
+                            placeholder: "https://api.openai.com/v1",
+                            text: Binding(
+                                get: { cloudSTTBaseURL },
+                                set: { newValue in
+                                    cloudSTTBaseURL = newValue
+                                }
+                            ),
+                            focusGroup: .stt
+                        )
+                        .disabled(isSTTMethodLocked)
+                        textFieldRow(
+                            title: "Model ID",
+                            subtitle: "Model name the server expects. Leave empty to use the main model.",
+                            systemImageName: "cpu",
+                            placeholder: "whisper-1",
+                            text: Binding(
+                                get: { cloudSTTModelID },
+                                set: { newValue in
+                                    cloudSTTModelID = newValue
+                                }
+                            ),
+                            focusGroup: .stt
+                        )
+                        .disabled(isSTTMethodLocked)
+                        secureFieldRow(
+                            title: "API key",
+                            subtitle: "Kept on this Mac only. Leave empty to use the main model API key.",
+                            systemImageName: "key",
+                            placeholder: "sk-…",
+                            text: Binding(
+                                get: { cloudSTTAPIKey },
+                                set: { newValue in
+                                    cloudSTTAPIKey = newValue
+                                }
+                            ),
+                            focusGroup: .stt
+                        )
+                        .disabled(isSTTMethodLocked)
+                    }
+                }
+
+                HStack(spacing: 8) {
+                    Spacer()
+                    Button("Edit") {
+                        isSTTMethodLocked = false
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(!isSTTMethodLocked)
+                    Button("Apply") {
+                        applySTTMethodSelection()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(isSTTMethodLocked || !sttMethodDraftHasChanges)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 11)
+            }
         }
+        .onAppear {
+            if isTTSMethodLocked {
+                draftTTSProvider = visibleTTSSource(companionManager.selectedTTSProvider)
+                appliedTTSProvider = draftTTSProvider
+            }
+            if isSTTMethodLocked {
+                draftTranscriptionProviderID = visibleSTTSource(selectedTranscriptionProviderID)
+                appliedSTTProvider = draftTranscriptionProviderID
+            }
+            triggerReasoningEffortRefresh()
+        }
+        .onChange(of: focusedEditGroup) { oldValue, newValue in
+            handleEditGroupFocusChange(from: oldValue, to: newValue)
+        }
+        .onChange(of: companionManager.selectedModel) { _, _ in
+            triggerReasoningEffortRefresh()
+        }
+        .onDisappear {
+            reasoningEffortRefreshTask?.cancel()
+            reasoningEffortRefreshTask = nil
+        }
+    }
+
+    private var reasoningEffortGroup: some View {
+        settingsGroup("Reasoning effort") {
+            if companionManager.isLoadingReasoningEfforts {
+                HStack(spacing: 12) {
+                    rowIcon("hourglass")
+                        .foregroundColor(.secondary)
+                    Text("Loading available levels…")
+                        .font(appUIFont(size: bodyFontSize, weight: .medium))
+                        .foregroundColor(.secondary)
+                    Spacer()
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 11)
+                .disabled(true)
+            } else if !companionManager.availableReasoningEfforts.isEmpty {
+                ForEach(companionManager.availableReasoningEfforts, id: \.self) { level in
+                    actionRow(
+                        title: Self.reasoningEffortLabel(for: level),
+                        systemImageName: companionManager.selectedReasoningEffort?.caseInsensitiveCompare(level) == .orderedSame
+                            ? "checkmark.circle"
+                            : "circle"
+                    ) {
+                        companionManager.setSelectedReasoningEffort(level)
+                    }
+                    .disabled(isEndpointLocked)
+                }
+            } else if companionManager.reasoningEffortDiscoveryFailed {
+                HStack(spacing: 12) {
+                    rowIcon("exclamationmark.circle")
+                        .foregroundColor(.secondary)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Could not reach endpoint")
+                            .font(appUIFont(size: bodyFontSize, weight: .medium))
+                            .foregroundColor(.secondary)
+                        Text("Server did not respond to GET /v1/models.")
+                            .font(appUIFont(size: subtextFontSize, weight: .regular))
+                            .foregroundColor(.secondary)
+                    }
+                    Spacer()
+                    Button("Retry") {
+                        triggerReasoningEffortRefresh(forceRefresh: true)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 11)
+            } else {
+                HStack(spacing: 12) {
+                    rowIcon("minus.circle")
+                        .foregroundColor(.secondary)
+                    Text("Not available for this model")
+                        .font(appUIFont(size: bodyFontSize, weight: .medium))
+                        .foregroundColor(.secondary)
+                    Spacer()
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 11)
+                .disabled(true)
+            }
+        }
+    }
+
+    private static func reasoningEffortLabel(for level: String) -> String {
+        let trimmed = level.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return level }
+        if trimmed.lowercased() == "xhigh" {
+            return "Extra high"
+        }
+        return trimmed.prefix(1).uppercased() + trimmed.dropFirst()
+    }
+
+    private func triggerReasoningEffortRefresh(
+        forceRefresh: Bool = false,
+        syncCodexConfigOnFinish: Bool = false
+    ) {
+        reasoningEffortRefreshTask?.cancel()
+        let draftBaseURL: URL?
+        let draftModelID: String?
+        if mainModelSource == .localEndpoint,
+           let validatedLocalURL = ClickyCodexBackend.validatedWorkerBaseURL(codexAgentBaseURL) {
+            draftBaseURL = validatedLocalURL
+            draftModelID = customProviderModelID
+        } else {
+            draftBaseURL = nil
+            draftModelID = nil
+        }
+        reasoningEffortRefreshTask = Task { @MainActor in
+            _ = await companionManager.resolveReasoningEfforts(
+                customBaseURL: draftBaseURL,
+                customModelID: draftModelID,
+                forceRefresh: forceRefresh
+            )
+            guard !Task.isCancelled else { return }
+            if syncCodexConfigOnFinish {
+                _ = try? session.syncProviderConfigurationFromCurrentSettings()
+            }
+        }
+    }
+
+    private var appliedCustomEndpointStatusText: String {
+        let trimmed = codexAgentBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let host = ClickyCodexBackend.validatedWorkerBaseURL(trimmed)?.host ?? trimmed
+        let modelID = customProviderModelID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let model = modelID.isEmpty ? "the built-in model" : modelID
+        return "Applied. Requests go to \(host) with model \(model)."
+    }
+
+    private var customEndpointStatusText: String {
+        if codexConfigSyncMessage.hasPrefix("Saved to ") {
+            return appliedCustomEndpointStatusText
+        }
+        if codexConfigSyncMessage.hasPrefix("Not saved:") {
+            return "Not applied. Enter a full http:// or https:// address, then press Apply."
+        }
+        if isEndpointLocked {
+            return appliedCustomEndpointStatusText
+        }
+        return "Not applied yet. Enter the address and model, then press Apply."
     }
 
     private var codexAgentEndpointSummary: String {
         let trimmed = codexAgentBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
-            return "Default OpenAI endpoint (model: \(session.resolvedModel)). Codex uses ChatGPT sign-in unless an OpenAI key is configured."
+            return "OpenAI by default (model: \(session.resolvedModel)). Uses your ChatGPT sign-in unless an OpenAI key is set."
         }
         guard let url = ClickyCodexBackend.validatedWorkerBaseURL(trimmed) else {
-            return "Enter a full http:// or https:// URL before syncing. Agent Mode keeps the previous valid provider config until then."
+            return "Enter a full http:// or https:// address before saving. Agent Mode keeps the previous working setup until then."
         }
         let endpoint = ClickyCodexConfigTemplate(workerBaseURL: url).openAICompatibleEndpoint.absoluteString
         let resolvedModel = ClickyCodexBackend.resolvedModelID(
@@ -1403,163 +2656,7 @@ struct OpenClickySettingsView: View {
             workerBaseURL: url,
             customModelID: customProviderModelID
         )
-        return "Custom OpenAI-compatible endpoint to apply on sync: \(endpoint) (model: \(resolvedModel))"
-    }
-
-    private var localModelInstallsGroup: some View {
-        settingsGroup("Local model installs") {
-            valueRow(
-                title: "Model store",
-                subtitle: OpenClickyLocalModelStore.modelsDirectory().path,
-                systemImageName: "externaldrive",
-                openPath: OpenClickyLocalModelStore.modelsDirectory().path
-            )
-
-            ForEach(OpenClickyLocalModelCatalog.models) { model in
-                localModelInstallRow(model)
-            }
-
-            valueRow(
-                title: "Inference runtime",
-                subtitle: "Installed bundles can be launched by OpenClicky at \(ClickyCodexConfigTemplate(workerBaseURL: ClickyCodexBackend.openClickyLocalModelBaseURL).openAICompatibleEndpoint.absoluteString). Downloaded rows show a green tick, and Delete removes the local bundle.",
-                systemImageName: "server.rack"
-            )
-
-            if let failure = localModelDownloadService.lastFailure {
-                warningRow(
-                    title: "Latest installer failure",
-                    subtitle: failure.diagnosticLine
-                )
-            }
-        }
-    }
-
-    private func localModelInstallRow(_ model: OpenClickyLocalModel) -> some View {
-        let status = localModelDownloadService.installStatuses[model.id]
-            ?? OpenClickyLocalModelStore.status(for: model)
-        let state = localModelDownloadService.downloadStates[model.id]
-            ?? OpenClickyLocalModelDownloadState(
-                modelID: model.id,
-                phase: .notStarted,
-                metrics: nil,
-                updatedAt: Date()
-            )
-
-        return HStack(alignment: .top, spacing: 12) {
-            localModelRowIcon(isInstalled: status.state.isInstalled)
-
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 8) {
-                    Text(model.name)
-                        .font(appUIFont(size: bodyFontSize, weight: .medium))
-                    if model.isRecommended {
-                        Text("Recommended")
-                            .font(appUIFont(size: 10, weight: .semibold))
-                            .foregroundColor(.accentColor)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(
-                                Capsule()
-                                    .fill(Color.accentColor.opacity(0.12))
-                            )
-                    }
-                }
-
-                Text(localModelInstallSubtitle(model: model, status: status, state: state))
-                    .font(appUIFont(size: subtextFontSize, weight: .regular))
-                    .foregroundColor(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            Spacer(minLength: 16)
-
-            localModelInstallButton(model: model, status: status, state: state)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 11)
-    }
-
-    private func localModelInstallSubtitle(
-        model: OpenClickyLocalModel,
-        status: OpenClickyLocalModelStatus,
-        state: OpenClickyLocalModelDownloadState
-    ) -> String {
-        var parts: [String] = [status.state.label]
-        switch state.phase {
-        case .notStarted, .completed:
-            break
-        case .downloading:
-            parts.append(state.phase.label)
-            if let metrics = state.metrics {
-                parts.append(metrics.formattedLine)
-            }
-        case .resolvingManifest, .verifying:
-            parts.append(state.phase.label)
-        case .cancelled:
-            parts.append("Cancelled")
-        case .failed(let message):
-            parts.append("Failed: \(message)")
-        }
-
-        if case .notStarted = state.phase, let size = model.formattedEstimatedDownloadSize {
-            parts.append(size)
-        }
-        if let memory = model.minimumRecommendedMemoryGB {
-            parts.append("\(memory) GB RAM recommended")
-        }
-        parts.append("OpenClicky model \(model.agentModeModelID)")
-        return parts.joined(separator: " - ")
-    }
-
-    @ViewBuilder
-    private func localModelInstallButton(
-        model: OpenClickyLocalModel,
-        status: OpenClickyLocalModelStatus,
-        state: OpenClickyLocalModelDownloadState
-    ) -> some View {
-        if status.state.isInstalled {
-            HStack(spacing: 10) {
-                Image(systemName: "checkmark.circle.fill")
-                    .foregroundStyle(.green)
-                    .font(appUIFont(size: bodyFontSize + 1, weight: .semibold))
-                    .accessibilityLabel("\(model.name) downloaded")
-
-                Button("Delete") {
-                    pendingLocalModelDeletion = model
-                }
-                .buttonStyle(.bordered)
-            }
-        } else {
-            switch state.phase {
-            case .resolvingManifest, .verifying:
-                Button(state.phase.label) {}
-                    .buttonStyle(.bordered)
-                    .disabled(true)
-            case .downloading:
-                Button("Cancel") {
-                    localModelDownloadService.cancel(modelID: model.id)
-                }
-                .buttonStyle(.bordered)
-            default:
-                Button("Download") {
-                    localModelDownloadService.download(model)
-                }
-                .buttonStyle(.borderedProminent)
-            }
-        }
-    }
-
-    private func deleteLocalModel(_ model: OpenClickyLocalModel) {
-        pendingLocalModelDeletion = nil
-        do {
-            if case let .running(modelID) = localInferenceRuntime.state.phase,
-               modelID == model.agentModeModelID {
-                localInferenceRuntime.stop()
-            }
-            try localModelDownloadService.delete(model)
-        } catch {
-            localModelDeletionError = error.localizedDescription
-        }
+        return "Custom server to apply when saving: \(endpoint) (model: \(resolvedModel))"
     }
 
     private var systemPanel: some View {
@@ -1582,6 +2679,7 @@ struct OpenClickySettingsView: View {
                     isGranted: companionManager.hasScreenRecordingPermission,
                     settingsURL: URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!
                 )
+                .klickTutorialAnchor(.screenRecording)
                 permissionRow(
                     title: "Screen Content",
                     isGranted: companionManager.hasScreenContentPermission,
@@ -1593,6 +2691,7 @@ struct OpenClickySettingsView: View {
                     isGranted: companionManager.hasMicrophonePermission,
                     settingsURL: URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!
                 )
+                .klickTutorialAnchor(.microphone)
                 permissionRow(
                     title: "Camera",
                     isGranted: companionManager.hasCameraPermission,
@@ -1611,10 +2710,11 @@ struct OpenClickySettingsView: View {
                 )
                 valueRow(
                     title: "System volume commands",
-                    subtitle: "Ready through CoreAudio; no Accessibility or System Events approval needed.",
+                    subtitle: "Works without any extra macOS permission.",
                     systemImageName: "speaker.wave.2"
                 )
             }
+            .klickTourAnchor(.settingsPermissionsSection)
 
             settingsGroup("Desktop notifications") {
                 permissionRow(
@@ -1625,7 +2725,7 @@ struct OpenClickySettingsView: View {
                 )
                 toggleRow(
                     title: "Task-complete notifications",
-                    subtitle: "Shows native macOS banners when OpenClicky background agents finish, stop, or are cancelled.",
+                    subtitle: "Shows native macOS banners when Klick background agents finish, stop, or are cancelled.",
                     systemImageName: "bell.badge",
                     isOn: Binding(
                         get: { desktopNotificationsEnabled },
@@ -1641,7 +2741,7 @@ struct OpenClickySettingsView: View {
                 )
                 toggleRow(
                     title: "Task-complete voice",
-                    subtitle: "Speaks a short finish summary after an OpenClicky background agent completes. Handoff speech stays separate.",
+                    subtitle: "Speaks a short finish summary after a Klick background agent completes. Handoff speech stays separate.",
                     systemImageName: "speaker.wave.2",
                     isOn: $agentCompletionVoiceEnabled
                 )
@@ -1658,49 +2758,52 @@ struct OpenClickySettingsView: View {
                 }
             }
 
-            settingsGroup("Actions") {
-                actionRow(title: "Refresh permission status", systemImageName: "checklist") {
+            settingsGroup("Permission actions", id: "settings-group-actions-permissions") {
+                actionRow(
+                    title: "Check permissions again",
+                    systemImageName: "checklist",
+                    subtitle: "Asks macOS for the current status of every permission above."
+                ) {
                     companionManager.refreshAllPermissions()
                 }
-                actionRow(title: "Open Accessibility settings", systemImageName: "hand.raised") {
-                    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
-                }
-                actionRow(title: "Open Screen Recording settings", systemImageName: "rectangle.on.rectangle") {
-                    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
-                }
-                actionRow(title: "Open Microphone settings", systemImageName: "mic") {
-                    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!)
-                }
-                actionRow(title: "Open Camera settings", systemImageName: "camera") {
-                    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera")!)
-                }
-                actionRow(title: "Open Full Disk Access settings", systemImageName: "externaldrive.badge.checkmark") {
-                    companionManager.openFullDiskAccessSettings()
-                }
-                actionRow(title: "Open Automation settings", systemImageName: "terminal") {
-                    companionManager.openAutomationSettings()
-                }
-                actionRow(title: "Request System Events access", systemImageName: "gearshape.2") {
+                actionRow(
+                    title: "Ask macOS to allow System Events",
+                    systemImageName: "gearshape.2",
+                    subtitle: "Shows the macOS prompt for controlling menus and windows through System Events."
+                ) {
                     companionManager.requestSystemEventsAutomationPermission()
                 }
             }
 
-            settingsGroup("If macOS shows access but OpenClicky does not") {
-                warningRow(
-                    title: "Check for stale privacy entries",
-                    subtitle: "In Privacy & Security, inspect Accessibility, Full Disk Access, and Automation for older Clicky/OpenClicky entries or separate helper paths. Keep the current OpenClicky entry enabled; remove or disable stale duplicates, then quit and reopen OpenClicky."
-                )
-                warningRow(
-                    title: "Safe re-prompt",
-                    subtitle: "If a stored grant is invalid, do not edit the TCC database directly. Remove or toggle the stale macOS entry, relaunch OpenClicky, then use Request System Events access or the relevant Open Settings button to let macOS issue a fresh prompt."
-                )
+            settingsGroup("Allowed in macOS, but Klick says missing") {
+                actionRow(
+                    title: "Open Accessibility settings",
+                    systemImageName: "hand.raised",
+                    subtitle: "Keep the current Klick entry on. Remove older duplicates, then reopen Klick."
+                ) {
+                    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
+                }
+                actionRow(
+                    title: "Open Full Disk Access settings",
+                    systemImageName: "externaldrive",
+                    subtitle: "Remove older Klick duplicates here."
+                ) {
+                    NSWorkspace.shared.open(OpenClickyMacPrivacyPermissionProbe.fullDiskAccessSettingsURL)
+                }
+                actionRow(
+                    title: "Open Automation settings",
+                    systemImageName: "gearshape.2",
+                    subtitle: "Remove older Klick duplicates here."
+                ) {
+                    NSWorkspace.shared.open(OpenClickyMacPrivacyPermissionProbe.automationSettingsURL)
+                }
             }
         }
     }
 
     private var computerUsePanel: some View {
         VStack(alignment: .leading, spacing: 14) {
-            settingsGroup("Computer use backend") {
+            settingsGroup("How Klick controls apps") {
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
                     ForEach(OpenClickyComputerUseBackendID.allCases) { backend in
                         optionButton(
@@ -1714,10 +2817,10 @@ struct OpenClickySettingsView: View {
                 .padding(14)
             }
 
-            settingsGroup("Native CUA Swift") {
+            settingsGroup("Let Klick click and type") {
                 toggleRow(
-                    title: "Enable in-app computer use",
-                    subtitle: "Uses OpenClicky's own signed app permissions for focused-window context and targeted keyboard actions.",
+                    title: "Let Klick click and type for me",
+                    subtitle: "Klick looks at the app you are using and can click, type and press keys there. Needs Accessibility and Screen Recording for Klick.",
                     systemImageName: "macwindow.and.cursorarrow",
                     isOn: Binding(
                         get: { nativeComputerUseController.isEnabled },
@@ -1726,23 +2829,23 @@ struct OpenClickySettingsView: View {
                 )
 
                 valueRow(
-                    title: "Runtime status",
+                    title: "Status",
                     subtitle: nativeComputerUseController.status.summary,
                     systemImageName: nativeComputerUseController.status.isReadyForComputerUse ? "checkmark.circle" : "exclamationmark.triangle"
                 )
 
                 valueRow(
-                    title: "Focused target",
+                    title: "Current window",
                     subtitle: nativeComputerUseController.status.focusedTargetSummary,
                     systemImageName: "scope"
                 )
             }
 
-            settingsGroup("Actions") {
-                actionRow(title: "Refresh focused target", systemImageName: "arrow.clockwise") {
+            settingsGroup("Actions", id: "settings-group-actions-computer-use") {
+                actionRow(title: "Check current window now", systemImageName: "arrow.clockwise") {
                     companionManager.refreshNativeComputerUseFocusedTarget()
                 }
-                actionRow(title: "Refresh permission status", systemImageName: "checklist") {
+                actionRow(title: "Check permissions again", systemImageName: "checklist") {
                     companionManager.refreshNativeComputerUseStatus()
                 }
                 actionRow(title: "Open Accessibility settings", systemImageName: "hand.raised") {
@@ -1772,122 +2875,149 @@ struct OpenClickySettingsView: View {
         }
     }
 
-    private var connectionsPanel: some View {
+    private var integrationsPanel: some View {
         VStack(alignment: .leading, spacing: 14) {
             settingsGroup("Google Workspace") {
                 googleConnectionHeader
 
                 valueRow(
-                    title: "gogcli",
+                    title: "Google helper (gogcli)",
                     subtitle: gogCLIStatus.isInstalled
                         ? "\(gogCLIStatus.version ?? "Installed") — \(gogCLIStatus.executablePath ?? "gog")"
-                        : "Not installed. Install with Homebrew: brew install gogcli",
+                        : "Not installed. In Terminal run: brew install gogcli",
                     systemImageName: gogCLIStatus.isInstalled ? "checkmark.circle" : "exclamationmark.triangle"
                 )
 
                 valueRow(
-                    title: "OAuth credentials",
+                    title: "Google sign-in file",
                     subtitle: gogCLIStatus.credentialsExist
-                        ? "Desktop OAuth client is stored locally in gogcli."
-                        : "Add a Google Cloud Desktop OAuth client JSON with gog auth credentials.",
+                        ? "Sign-in file saved."
+                        : "No sign-in file yet. Add one from Google Cloud: gog auth credentials <file>",
                     systemImageName: gogCLIStatus.credentialsExist ? "checkmark.seal" : "key"
                 )
 
                 valueRow(
                     title: "Account",
-                    subtitle: gogCLIStatus.accountEmail ?? "No default Google account authorized yet.",
+                    subtitle: gogCLIStatus.accountEmail ?? "No Google account connected yet.",
                     systemImageName: gogCLIStatus.isReadyForUserAccount ? "person.crop.circle.badge.checkmark" : "person.crop.circle.badge.exclamationmark"
                 )
 
                 valueRow(
                     title: "Storage",
-                    subtitle: gogCLIStatus.configPath ?? "gogcli manages its own local config and keyring.",
+                    subtitle: gogCLIStatus.configPath ?? "The Google helper keeps its settings on this Mac.",
                     systemImageName: "externaldrive.badge.person.crop",
                     openPath: gogCLIStatus.configPath
                 )
-            }
 
-            settingsGroup("MCP servers") {
-                toggleRow(
-                    title: "OpenAI developer docs",
-                    subtitle: "Optional. Adds official OpenAI docs to new agents, but can slow agent startup.",
-                    systemImageName: "book.pages",
-                    isOn: Binding(
-                        get: { mcpDeveloperDocsEnabled },
-                        set: { newValue in
-                            mcpDeveloperDocsEnabled = newValue
-                            syncCodexMCPSettings()
-                        }
-                    )
-                )
-
-                toggleRow(
-                    title: "Composio connected apps",
-                    subtitle: "Adds Composio Connect MCP for GitHub and other connected-app actions.",
-                    systemImageName: "link.badge.plus",
-                    isOn: Binding(
-                        get: { mcpComposioConnectEnabled },
-                        set: { newValue in
-                            mcpComposioConnectEnabled = newValue
-                            syncCodexMCPSettings()
-                        }
-                    )
-                )
-
-                toggleRow(
-                    title: "OpenClicky computer-use MCP",
-                    subtitle: "Optional. Exposes the local cuaDriver bridge to new agents when installed.",
-                    systemImageName: "cursorarrow.motionlines",
-                    isOn: Binding(
-                        get: { mcpComputerUseEnabled },
-                        set: { newValue in
-                            mcpComputerUseEnabled = newValue
-                            syncCodexMCPSettings()
-                        }
-                    )
-                )
-
-                textFieldRow(
-                    title: "cuaDriver command",
-                    subtitle: mcpCuaDriverStatusText,
-                    systemImageName: "terminal",
-                    placeholder: CuaDriverMCPConfiguration.resolvedCommandPath() ?? "/Applications/CuaDriver.app/Contents/MacOS/cua-driver",
-                    text: Binding(
-                        get: { mcpCuaDriverCommand },
-                        set: { newValue in
-                            mcpCuaDriverCommand = newValue
-                            syncCodexMCPSettings()
-                        }
-                    ),
-                    openPath: { mcpCuaDriverEffectiveCommand }
-                )
-
-                valueRow(
-                    title: "Codex config",
-                    subtitle: companionManager.codexHomeManager.codexHomeDirectory.appendingPathComponent("config.toml", isDirectory: false).path,
-                    systemImageName: "doc.text",
-                    openPath: companionManager.codexHomeManager.codexHomeDirectory.appendingPathComponent("config.toml", isDirectory: false).path
-                )
-
-                valueRow(
-                    title: "Sync status",
-                    subtitle: codexConfigSyncMessage,
-                    systemImageName: "checkmark.circle"
-                )
-            }
-
-            settingsGroup("Workspace Actions") {
                 actionRow(title: isRefreshingGogCLIStatus ? "Refresh Google status…" : "Refresh Google status", systemImageName: "arrow.clockwise") {
                     refreshGogCLIStatus()
                 }
-                actionRow(title: "Sync MCP config", systemImageName: "arrow.clockwise") {
-                    syncCodexMCPSettings()
-                }
+
                 if !gogCLIStatus.isInstalled || !gogCLIStatus.credentialsExist {
                     actionRow(title: "Copy Google setup commands", systemImageName: "doc.on.doc") {
                         copyGoogleWorkspaceSetupCommands()
                     }
                 }
+            }
+
+            if OpenClickyHarnessAccess.showsHarnessSettings {
+                settingsGroup("MCP servers") {
+                    toggleRow(
+                        title: "OpenAI developer docs",
+                        subtitle: "Optional. Lets agents look up OpenAI docs. Can slow startup.",
+                        systemImageName: "book.pages",
+                        isOn: Binding(
+                            get: { mcpDeveloperDocsEnabled },
+                            set: { newValue in
+                                mcpDeveloperDocsEnabled = newValue
+                                syncCodexMCPSettings()
+                            }
+                        )
+                    )
+
+                    toggleRow(
+                        title: "Composio connected apps",
+                        subtitle: "Optional. Lets agents use GitHub and other apps through Composio.",
+                        systemImageName: "link.badge.plus",
+                        isOn: Binding(
+                            get: { mcpComposioConnectEnabled },
+                            set: { newValue in
+                                mcpComposioConnectEnabled = newValue
+                                syncCodexMCPSettings()
+                            }
+                        )
+                    )
+
+                    toggleRow(
+                        title: "Klick computer-use MCP",
+                        subtitle: "Optional. Lets agents click and type on your Mac through Klick. Needs the separate cuaDriver helper.",
+                        systemImageName: "cursorarrow.motionlines",
+                        isOn: Binding(
+                            get: { mcpComputerUseEnabled },
+                            set: { newValue in
+                                mcpComputerUseEnabled = newValue
+                                syncCodexMCPSettings()
+                            }
+                        )
+                    )
+
+                    textFieldRow(
+                        title: "cuaDriver path",
+                        subtitle: mcpCuaDriverStatusText,
+                        systemImageName: "terminal",
+                        placeholder: CuaDriverMCPConfiguration.resolvedCommandPath() ?? "/Applications/CuaDriver.app/Contents/MacOS/cua-driver",
+                        text: Binding(
+                            get: { mcpCuaDriverCommand },
+                            set: { newValue in
+                                mcpCuaDriverCommand = newValue
+                                syncCodexMCPSettings()
+                            }
+                        ),
+                        openPath: { mcpCuaDriverEffectiveCommand }
+                    )
+
+                    valueRow(
+                        title: "Agent settings file",
+                        subtitle: companionManager.codexHomeManager.codexHomeDirectory.appendingPathComponent("config.toml", isDirectory: false).path,
+                        systemImageName: "doc.text",
+                        openPath: companionManager.codexHomeManager.codexHomeDirectory.appendingPathComponent("config.toml", isDirectory: false).path
+                    )
+
+                    valueRow(
+                        title: "Sync status",
+                        subtitle: codexConfigSyncMessage,
+                        systemImageName: "checkmark.circle"
+                    )
+
+                    actionRow(title: "Save MCP settings", systemImageName: "arrow.clockwise") {
+                        syncCodexMCPSettings()
+                    }
+                }
+            }
+        }
+    }
+
+    private var connectionsPanel: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            settingsGroup("Persona (SOUL.md)") {
+                valueRow(
+                    title: "SOUL file",
+                    subtitle: companionManager.codexHomeManager.soulFile.path,
+                    systemImageName: "text.book.closed",
+                    openPath: companionManager.codexHomeManager.soulFile.path
+                )
+                actionRow(title: "Open SOUL.md", systemImageName: "doc.text") {
+                    companionManager.openOpenClickyDocument(companionManager.codexHomeManager.soulFile)
+                }
+                toggleRow(
+                    title: "Allow the assistant to edit SOUL.md",
+                    subtitle: "Off: only you can edit it. On: Klick may edit it when you ask.",
+                    systemImageName: "lock.open",
+                    isOn: Binding(
+                        get: { UserDefaults.standard.bool(forKey: CodexHomeManager.soulEditingAllowedDefaultsKey) },
+                        set: { UserDefaults.standard.set($0, forKey: CodexHomeManager.soulEditingAllowedDefaultsKey) }
+                    )
+                )
             }
 
             settingsGroup("Persistent memory") {
@@ -1904,23 +3034,23 @@ struct OpenClickySettingsView: View {
                     openPath: companionManager.codexHomeManager.learnedSkillsDirectory.path
                 )
                 valueRow(
-                    title: "Knowledge index",
-                    subtitle: "\(companionManager.bundledKnowledgeIndex.articles.count) articles, \(companionManager.bundledKnowledgeIndex.skills.count) skills",
+                    title: "Built-in knowledge",
+                    subtitle: "\(companionManager.bundledKnowledgeIndex.articles.count) articles · \(companionManager.bundledKnowledgeIndex.skills.count) skills",
                     systemImageName: "books.vertical"
                 )
             }
 
             settingsGroup("Memory tools") {
-                actionRow(title: "Open memory browser", systemImageName: "books.vertical") {
+                actionRow(title: "Memory browser", systemImageName: "books.vertical") {
                     companionManager.showMemoryWindow()
                 }
-                actionRow(title: "Open memory file", systemImageName: "doc.text") {
+                actionRow(title: "Memory file", systemImageName: "doc.text") {
                     companionManager.openOpenClickyDocument(companionManager.codexHomeManager.persistentMemoryFile)
                 }
-                actionRow(title: "Open memory archive folder", systemImageName: "archivebox") {
+                actionRow(title: "Memory archive", systemImageName: "archivebox") {
                     NSWorkspace.shared.open(companionManager.codexHomeManager.persistentMemoryArchivesDirectory)
                 }
-                actionRow(title: "Open learned skills folder", systemImageName: "folder") {
+                actionRow(title: "Learned skills folder", systemImageName: "folder") {
                     NSWorkspace.shared.open(companionManager.codexHomeManager.learnedSkillsDirectory)
                 }
             }
@@ -1932,38 +3062,29 @@ struct OpenClickySettingsView: View {
                     systemImageName: "doc.text.magnifyingglass",
                     openPath: OpenClickyMessageLogStore.shared.currentLogFile.path
                 )
-                actionRow(title: "Open log viewer", systemImageName: "list.bullet.rectangle") {
+                actionRow(title: "Log viewer", systemImageName: "list.bullet.rectangle") {
                     companionManager.showLogViewerWindow()
                 }
-                actionRow(title: "Open raw message log", systemImageName: "doc.text") {
+                actionRow(title: "Raw log file", systemImageName: "doc.text") {
                     openMessageLog()
                 }
-                actionRow(title: "Open logs folder", systemImageName: "folder") {
+                actionRow(title: "Logs folder", systemImageName: "folder") {
                     openLogsFolder()
                 }
-                actionRow(title: "Open widget snapshot", systemImageName: "rectangle.grid.1x2") {
+                actionRow(title: "Widget snapshot", systemImageName: "rectangle.grid.1x2") {
                     companionManager.publishWidgetSnapshot()
                     NSWorkspace.shared.open(OpenClickyWidgetStateStore.snapshotURL)
                 }
             }
 
-            settingsGroup("Onboarding") {
-                actionRow(title: "Show OpenClicky cursor now", systemImageName: "cursorarrow.rays") {
-                    companionManager.triggerOnboarding()
-                }
-                actionRow(title: "Replay onboarding cleanup", systemImageName: "play.circle") {
-                    companionManager.replayOnboarding()
-                }
-            }
-
             settingsGroup("Support") {
-                actionRow(title: "Report issues and star on GitHub", systemImageName: "star.bubble") {
+                actionRow(title: "Report issues on GitHub", systemImageName: "star.bubble") {
                     openFeedbackInbox()
                 }
             }
 
             settingsGroup("App") {
-                actionRow(title: "Quit OpenClicky", systemImageName: "power", role: .destructive) {
+                actionRow(title: "Quit Klick", systemImageName: "power", role: .destructive) {
                     CompanionAppDelegate.requestRealQuit(reason: "settings_quit_button")
                 }
             }
@@ -1974,7 +3095,7 @@ struct OpenClickySettingsView: View {
         HStack(alignment: .top, spacing: 13) {
             ZStack {
                 Circle()
-                    .fill(Color(nsColor: .windowBackgroundColor))
+                    .fill(Color.primary.opacity(0.045))
                     .overlay(
                         Circle()
                             .stroke(
@@ -1986,16 +3107,16 @@ struct OpenClickySettingsView: View {
                             )
                     )
                 Text("G")
-                    .font(.system(size: 18, weight: .bold, design: .rounded))
+                    .clickyInterfaceFont(size: 18, weight: .bold, design: .rounded)
                     .foregroundStyle(.primary)
             }
             .frame(width: 38, height: 38)
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(gogCLIStatus.readinessTitle)
-                    .font(.system(size: 14, weight: .semibold))
+                    .clickyInterfaceFont(size: 14, weight: .semibold)
                 Text(gogCLIStatus.readinessDetail)
-                    .font(.system(size: 11))
+                    .clickyInterfaceFont(size: 11)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -2007,56 +3128,63 @@ struct OpenClickySettingsView: View {
 
     private var agentsPanel: some View {
         VStack(alignment: .leading, spacing: 14) {
-            settingsGroup("Agent Mode") {
+            settingsGroup("Harness required") {
                 valueRow(
-                    title: "Active model",
-                    subtitle: session.resolvedModel,
-                    systemImageName: "cpu"
+                    title: "Agents need a harness",
+                    subtitle: OpenClickyHarnessAccess.harnessOnlyMessage,
+                    systemImageName: "lock.fill"
                 )
+            }
 
-                valueRow(
-                    title: "Endpoint",
-                    subtitle: codexAgentEndpointSummary,
-                    systemImageName: "network"
-                )
+            VStack(alignment: .leading, spacing: 14) {
+                settingsGroup("Agent Mode") {
+                    valueRow(
+                        title: "Active model",
+                        subtitle: session.resolvedModel,
+                        systemImageName: "cpu"
+                    )
 
-                textFieldRow(
-                    title: "Working directory",
-                    subtitle: "Default folder used by new agent turns.",
-                    systemImageName: "folder",
-                    placeholder: FileManager.default.homeDirectoryForCurrentUser.path,
-                    text: Binding(
-                        get: { session.workingDirectoryPath },
-                        set: { newValue in
-                            session.workingDirectoryPath = newValue
-                            UserDefaults.standard.set(newValue, forKey: "clickyCodexWorkingDirectory")
-                        }
-                    ),
-                    openPath: { session.workingDirectoryPath }
-                )
+                    valueRow(
+                        title: "Endpoint",
+                        subtitle: codexAgentEndpointSummary,
+                        systemImageName: "network"
+                    )
 
-                actionRow(title: "Warm up Agent Mode", systemImageName: "bolt") {
-                    companionManager.warmUpCodexAgentMode()
+                    textFieldRow(
+                        title: "Working directory",
+                        subtitle: "Default folder used by new agent turns.",
+                        systemImageName: "folder",
+                        placeholder: FileManager.default.homeDirectoryForCurrentUser.path,
+                        text: Binding(
+                            get: { session.workingDirectoryPath },
+                            set: { newValue in
+                                session.workingDirectoryPath = newValue
+                                UserDefaults.standard.set(newValue, forKey: "clickyCodexWorkingDirectory")
+                            }
+                        ),
+                        openPath: { session.workingDirectoryPath }
+                    )
                 }
+
+                settingsGroup("Agent dock position") {
+                    AgentParkingPositionPicker(
+                        selection: Binding(
+                            get: { companionManager.agentParkingPosition },
+                            set: { companionManager.setAgentParkingPosition($0) }
+                        ),
+                        calibrationChanged: { position, offset in
+                            companionManager.setAgentParkingCalibrationOffset(offset, for: position)
+                        }
+                    )
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 10)
+                }
+
+                OpenClickyAgentsSettingsSection(companion: companionManager)
+
+                OpenClickyAutomationsSettingsSection(companion: companionManager)
+                    .id("settings-group-Scheduled prompts")
             }
-
-            settingsGroup("Agent dock position") {
-                AgentParkingPositionPicker(
-                    selection: Binding(
-                        get: { companionManager.agentParkingPosition },
-                        set: { companionManager.setAgentParkingPosition($0) }
-                    ),
-                    calibrationChanged: { position, offset in
-                        companionManager.setAgentParkingCalibrationOffset(offset, for: position)
-                    }
-                )
-                .padding(.horizontal, 4)
-                .padding(.vertical, 10)
-            }
-
-            OpenClickyAgentsSettingsSection(companion: companionManager)
-
-            OpenClickyAutomationsSettingsSection(companion: companionManager)
         }
     }
 
@@ -2068,19 +3196,19 @@ struct OpenClickySettingsView: View {
 
     private var mcpCuaDriverStatusText: String {
         guard mcpComputerUseEnabled else {
-            return "Disabled. Turn this on to expose OpenClicky's computer-use path to Agent Mode."
+            return "Off. Turn on Klick computer-use MCP above to use it."
         }
 
         let command = mcpCuaDriverEffectiveCommand
         guard !command.isEmpty else {
-            return "No cuaDriver command found. Install cuaDriver or paste the command path."
+            return "cuaDriver helper not found. Install it or paste its full path."
         }
 
         if FileManager.default.fileExists(atPath: normalizedSettingsPath(command)) {
-            return "Ready: \(command)"
+            return "Found: \(command)"
         }
 
-        return "Command will be written to config.toml, but the path was not found yet."
+        return "Saved, but nothing exists at that path yet."
     }
 
     private func commitCodexAgentBaseURLDraft() throws -> URL {
@@ -2117,28 +3245,30 @@ struct OpenClickySettingsView: View {
             customProviderModelID = companionManager.customProviderModelID
             companionManager.refreshCustomProviderConfiguration(workerBaseURL: workerBaseURL)
             let configFile = try session.syncProviderConfigurationFromCurrentSettings()
+            if customEndpointAPIKey != appliedEndpointAPIKey {
+                companionManager.setCodexAgentAPIKey(customEndpointAPIKey)
+            }
             let endpoint = ClickyCodexConfigTemplate(workerBaseURL: workerBaseURL).openAICompatibleEndpoint.absoluteString
-            codexConfigSyncMessage = "Synced provider config to \(configFile.path). Agent Mode will use \(endpoint) with model \(session.resolvedModel) on the next session start."
+            codexConfigSyncMessage = "Saved to \(configFile.path). Next Agent Mode session uses \(endpoint) · \(session.resolvedModel)."
+            isEndpointLocked = true
+            focusedEditGroup = nil
+            appliedEndpointBaseURL = codexAgentBaseURL
+            appliedEndpointModelID = customProviderModelID
+            appliedEndpointAPIKey = customEndpointAPIKey
+            triggerReasoningEffortRefresh(forceRefresh: true, syncCodexConfigOnFinish: true)
         } catch OpenClickySettingsValidationError.invalidAgentBaseURL {
-            codexConfigSyncMessage = "Could not sync provider config: enter a full http:// or https:// URL with a host. Saved endpoint unchanged."
+            codexConfigSyncMessage = "Not saved: enter a full http:// or https:// URL. Endpoint unchanged."
         } catch {
-            codexConfigSyncMessage = "Could not sync provider config: \(error.localizedDescription)"
+            codexConfigSyncMessage = "Not saved: \(error.localizedDescription)"
         }
-    }
-
-    private func useLocalModelInAgentMode(_ model: OpenClickyLocalModel) {
-        session.setModel(model.agentModeModelID)
-        codexAgentBaseURL = ClickyCodexBackend.openClickyLocalModelBaseURL.absoluteString
-        localInferenceRuntime.start(model: model)
-        syncCodexProviderSettings()
     }
 
     private func syncCodexMCPSettings() {
         do {
             let configFile = try settingsCodexHomeManager().writeCodexConfigFromSettings()
-            codexConfigSyncMessage = "Synced MCP settings to \(configFile.path). Restart active agents to pick up changes."
+            codexConfigSyncMessage = "Tool settings saved to \(configFile.path). Restart running agents to apply."
         } catch {
-            codexConfigSyncMessage = "Could not sync MCP settings: \(error.localizedDescription)"
+            codexConfigSyncMessage = "Tool settings not saved: \(error.localizedDescription)"
         }
     }
 
@@ -2220,7 +3350,11 @@ struct OpenClickySettingsView: View {
         }
     }
 
-    private func settingsGroup<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+    private func settingsGroup<Content: View>(
+        _ title: String,
+        id: String? = nil,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(title)
                 .font(appUIFont(size: bodyFontSize, weight: .semibold))
@@ -2241,6 +3375,7 @@ struct OpenClickySettingsView: View {
                     .stroke(Color.primary.opacity(0.08), lineWidth: 1)
             )
         }
+        .id(id ?? "settings-group-\(title)")
     }
 
     private func fontSizeSliderRow(
@@ -2274,13 +3409,13 @@ struct OpenClickySettingsView: View {
                     .foregroundColor(.accentColor)
                     .frame(width: 16)
                 Text(title.uppercased())
-                    .font(.system(size: 10, weight: .bold))
+                    .clickyInterfaceFont(size: 10, weight: .bold)
                     .foregroundColor(.secondary)
                     .tracking(0.6)
             }
 
             Text(value)
-                .font(.system(size: 13, weight: .semibold))
+                .clickyInterfaceFont(size: 13, weight: .semibold)
                 .foregroundColor(.primary)
                 .lineLimit(2)
                 .minimumScaleFactor(0.85)
@@ -2289,7 +3424,7 @@ struct OpenClickySettingsView: View {
         .frame(maxWidth: .infinity, minHeight: 74, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(Color(nsColor: .windowBackgroundColor))
+                .fill(Color.primary.opacity(0.045))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
@@ -2357,13 +3492,17 @@ struct OpenClickySettingsView: View {
         systemImageName: String,
         placeholder: String,
         text: Binding<String>,
-        openPath: (() -> String)? = nil
+        openPath: (() -> String)? = nil,
+        focusGroup: SettingsEditGroup? = nil
     ) -> some View {
         editableFieldRow(title: title, subtitle: subtitle, systemImageName: systemImageName) {
             HStack(spacing: 8) {
-                TextField(placeholder, text: text)
-                    .textFieldStyle(.roundedBorder)
-                    .font(appUIFont(size: max(11, bodyFontSize - 1), weight: .regular))
+                applyEditGroupFocus(
+                    TextField(placeholder, text: text)
+                        .textFieldStyle(.roundedBorder)
+                        .font(appUIFont(size: max(11, bodyFontSize - 1), weight: .regular)),
+                    focusGroup: focusGroup
+                )
                 if let openPath {
                     settingsPathOpenButton(openPath())
                 }
@@ -2479,11 +3618,33 @@ struct OpenClickySettingsView: View {
         }
     }
 
-    private func secureFieldRow(title: String, subtitle: String, systemImageName: String, placeholder: String, text: Binding<String>) -> some View {
+    private func secureFieldRow(
+        title: String,
+        subtitle: String,
+        systemImageName: String,
+        placeholder: String,
+        text: Binding<String>,
+        focusGroup: SettingsEditGroup? = nil
+    ) -> some View {
         editableFieldRow(title: title, subtitle: subtitle, systemImageName: systemImageName) {
-            SecureField(placeholder, text: text)
-                .textFieldStyle(.roundedBorder)
-                .font(appUIFont(size: max(11, bodyFontSize - 1), weight: .regular))
+            applyEditGroupFocus(
+                SecureField(placeholder, text: text)
+                    .textFieldStyle(.roundedBorder)
+                    .font(appUIFont(size: max(11, bodyFontSize - 1), weight: .regular)),
+                focusGroup: focusGroup
+            )
+        }
+    }
+
+    @ViewBuilder
+    private func applyEditGroupFocus<Content: View>(
+        _ content: Content,
+        focusGroup: SettingsEditGroup?
+    ) -> some View {
+        if let focusGroup {
+            content.focused($focusedEditGroup, equals: focusGroup)
+        } else {
+            content
         }
     }
 
@@ -2505,15 +3666,24 @@ struct OpenClickySettingsView: View {
         .padding(.vertical, 11)
     }
 
-    private func actionRow(title: String, systemImageName: String, role: ButtonRole? = nil, action: @escaping () -> Void) -> some View {
+    private func actionRow(title: String, systemImageName: String, subtitle: String? = nil, role: ButtonRole? = nil, action: @escaping () -> Void) -> some View {
         Button(role: role, action: action) {
             HStack(spacing: 12) {
                 rowIcon(systemImageName)
-                Text(title)
-                    .font(appUIFont(size: bodyFontSize, weight: .medium))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title)
+                        .font(appUIFont(size: bodyFontSize, weight: .medium))
+                    if let subtitle, !subtitle.isEmpty {
+                        Text(subtitle)
+                            .font(appUIFont(size: subtextFontSize, weight: .regular))
+                            .foregroundColor(.secondary)
+                            .lineLimit(2)
+                            .truncationMode(.middle)
+                    }
+                }
                 Spacer()
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 11, weight: .semibold))
+                    .clickyInterfaceFont(size: 11, weight: .semibold)
                     .foregroundColor(.secondary)
             }
             .padding(.horizontal, 14)
@@ -2555,7 +3725,7 @@ struct OpenClickySettingsView: View {
             return "Open folder"
         }
         if ["md", "markdown", "mdown", "mkd"].contains(URL(fileURLWithPath: path).pathExtension.lowercased()) {
-            return "Open in OpenClicky Markdown viewer"
+            return "Open in Klick Markdown viewer"
         }
         return "Open in TextEdit"
     }
@@ -2659,7 +3829,7 @@ struct OpenClickySettingsView: View {
             .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(isSelected ? Color.accentColor.opacity(0.14) : Color(nsColor: .windowBackgroundColor))
+                    .fill(isSelected ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.045))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -2697,7 +3867,7 @@ struct OpenClickySettingsView: View {
             .padding(.vertical, 12)
             .background(
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(isSelected ? accentTheme.cursorColor.opacity(0.12) : Color(nsColor: .windowBackgroundColor))
+                    .fill(isSelected ? accentTheme.cursorColor.opacity(0.12) : Color.primary.opacity(0.045))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
@@ -2746,7 +3916,7 @@ struct OpenClickySettingsView: View {
             .padding(.vertical, 12)
             .background(
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(isSelected ? accent.opacity(0.12) : Color(nsColor: .windowBackgroundColor))
+                    .fill(isSelected ? accent.opacity(0.12) : Color.primary.opacity(0.045))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
@@ -2782,7 +3952,7 @@ struct OpenClickySettingsView: View {
             .padding(.vertical, 12)
             .background(
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(isSelected ? accent.opacity(0.12) : Color(nsColor: .windowBackgroundColor))
+                    .fill(isSelected ? accent.opacity(0.12) : Color.primary.opacity(0.045))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
@@ -2793,13 +3963,20 @@ struct OpenClickySettingsView: View {
         .help(pet.petDescription)
     }
 
+    private var installedFirstOpenPets: [OpenPetsCatalogPet] {
+        let installedIDs = Set(petLibrary.pets.map(\.id))
+        let visible = openPetsCatalog.visiblePets
+        guard !installedIDs.isEmpty else { return visible }
+        return visible.filter { installedIDs.contains($0.id) } + visible.filter { !installedIDs.contains($0.id) }
+    }
+
     private var openPetsCatalogSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("OpenPets gallery")
                         .font(appUIFont(size: bodyFontSize, weight: .semibold))
-                    Text("Browse installable pets from openpets.dev. Installed packs land in the same local pet library OpenClicky already watches.")
+                    Text("Browse installable pets from openpets.dev. Installed packs land in the same local pet library Klick already watches.")
                         .font(appUIFont(size: subtextFontSize, weight: .regular))
                         .foregroundColor(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -2826,7 +4003,7 @@ struct OpenClickySettingsView: View {
             }
 
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
-                ForEach(openPetsCatalog.visiblePets) { pet in
+                ForEach(installedFirstOpenPets) { pet in
                     openPetsCatalogCard(pet)
                 }
             }
@@ -2851,7 +4028,7 @@ struct OpenClickySettingsView: View {
         .padding(12)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color(nsColor: .windowBackgroundColor).opacity(0.62))
+                .fill(Color.primary.opacity(0.045))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -2859,6 +4036,37 @@ struct OpenClickySettingsView: View {
         )
         .onAppear {
             openPetsCatalog.loadInitialCatalogIfNeeded()
+        }
+        .confirmationDialog(
+            "Delete this pet?",
+            isPresented: Binding(
+                get: { pendingPetDeletion != nil },
+                set: { isPresented in
+                    if !isPresented {
+                        pendingPetDeletion = nil
+                    }
+                }
+            ),
+            titleVisibility: .visible
+        ) {
+            if let pet = pendingPetDeletion {
+                Button("Delete \(pet.displayName)", role: .destructive) {
+                    deleteOpenPetsCatalogPet(pet)
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            if let pet = pendingPetDeletion {
+                Text("Klick will remove \(pet.displayName) from disk. You can install it again from the OpenPets gallery.")
+            }
+        }
+    }
+
+    private func deleteOpenPetsCatalogPet(_ pet: OpenPetsCatalogPet) {
+        pendingPetDeletion = nil
+        openPetsCatalog.uninstall(pet, from: petLibrary)
+        if avatarStyleRawValue == ClickyCursorAvatarStyle.pet(id: pet.id).storageValue {
+            avatarStyleRawValue = ClickyCursorAvatarStyle.default.storageValue
         }
     }
 
@@ -2908,29 +4116,43 @@ struct OpenClickySettingsView: View {
                 .foregroundColor(.secondary)
                 .lineLimit(2)
 
-            Button {
+            HStack(spacing: 6) {
+                Button {
+                    if isInstalled {
+                        avatarStyleRawValue = ClickyCursorAvatarStyle.pet(id: pet.id).storageValue
+                    } else {
+                        openPetsCatalog.install(pet, into: petLibrary)
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: isInstalled ? "checkmark.circle.fill" : "arrow.down.circle")
+                        Text(isInstalled ? "Use" : isInstalling ? "Installing…" : "Install")
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(isInstalled ? accent : DS.Colors.accent)
+                .controlSize(.small)
+                .disabled(isInstalling)
+
                 if isInstalled {
-                    avatarStyleRawValue = ClickyCursorAvatarStyle.pet(id: pet.id).storageValue
-                } else {
-                    openPetsCatalog.install(pet, into: petLibrary)
+                    Button {
+                        pendingPetDeletion = pet
+                    } label: {
+                        Image(systemName: "trash")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .tint(.red)
+                    .help("Uninstall \(pet.displayName)")
                 }
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: isInstalled ? "checkmark.circle.fill" : "arrow.down.circle")
-                    Text(isInstalled ? "Use" : isInstalling ? "Installing…" : "Install")
-                }
-                .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.borderedProminent)
-            .tint(isInstalled ? accent : DS.Colors.accent)
-            .controlSize(.small)
-            .disabled(isInstalling)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(10)
         .background(
             RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .fill(Color(nsColor: .windowBackgroundColor).opacity(0.84))
+                .fill(Color.primary.opacity(0.045))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 11, style: .continuous)
@@ -2942,7 +4164,7 @@ struct OpenClickySettingsView: View {
     private var emptyPetLibraryTile: some View {
         VStack(spacing: 7) {
             Image(systemName: "pawprint")
-                .font(.system(size: 17, weight: .semibold))
+                .clickyInterfaceFont(size: 17, weight: .semibold)
                 .foregroundColor(.secondary)
             Text("No pets")
                 .font(appUIFont(size: max(10, subtextFontSize), weight: .medium))
@@ -2952,7 +4174,7 @@ struct OpenClickySettingsView: View {
         .padding(.vertical, 12)
         .background(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(Color(nsColor: .windowBackgroundColor))
+                .fill(Color.primary.opacity(0.045))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
@@ -2965,14 +4187,8 @@ struct OpenClickySettingsView: View {
             .font(appUIFont(size: bodyFontSize + 1, weight: .medium))
     }
 
-    private func localModelRowIcon(isInstalled: Bool) -> some View {
-        Image(systemName: isInstalled ? "checkmark.circle.fill" : "externaldrive.badge.plus")
-            .font(appUIFont(size: bodyFontSize + 1, weight: .medium))
-            .foregroundStyle(isInstalled ? Color.green : Color.secondary)
-    }
-
     private func openFeedbackInbox() {
-        guard let url = URL(string: "https://github.com/jasonkneen/openclicky/issues") else { return }
+        guard let url = URL(string: "https://github.com/Mykola-Zhmurko/openclickyWithAllModells/issues") else { return }
         NSWorkspace.shared.open(url)
     }
 
@@ -3196,5 +4412,206 @@ private struct ParkingCornerBracket: Shape {
         path.addLine(to: CGPoint(x: rect.minX, y: rect.minY))
         path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
         return path
+    }
+}
+
+private enum KlickTutorialAnchor: String, Hashable {
+    case voiceModel, microphone, screenRecording, voiceControls, sidebar
+}
+
+private struct KlickTutorialStep {
+    let section: OpenClickySettingsSection
+    let anchor: KlickTutorialAnchor?
+    let title: String
+    let body: String
+}
+
+private struct KlickTutorialAnchorPreferenceKey: PreferenceKey {
+    static let defaultValue: [KlickTutorialAnchor: CGRect] = [:]
+
+    static func reduce(
+        value: inout [KlickTutorialAnchor: CGRect],
+        nextValue: () -> [KlickTutorialAnchor: CGRect]
+    ) {
+        value.merge(nextValue(), uniquingKeysWith: { _, latest in latest })
+    }
+}
+
+private struct KlickTutorialAnchorModifier: ViewModifier {
+    let anchor: KlickTutorialAnchor?
+
+    func body(content: Content) -> some View {
+        content.background(
+            GeometryReader { proxy in
+                Color.clear.preference(
+                    key: KlickTutorialAnchorPreferenceKey.self,
+                    value: anchor.map { [$0: proxy.frame(in: .named("klickTutorialSpace"))] } ?? [:]
+                )
+            }
+        )
+    }
+}
+
+private extension View {
+    func klickTutorialAnchor(_ anchor: KlickTutorialAnchor) -> some View {
+        modifier(KlickTutorialAnchorModifier(anchor: anchor))
+    }
+
+    func klickTutorialAnchor(_ anchor: KlickTutorialAnchor, isActive: Bool) -> some View {
+        modifier(KlickTutorialAnchorModifier(anchor: isActive ? anchor : nil))
+    }
+}
+
+private struct KlickTutorialOverlay: View {
+    let steps: [KlickTutorialStep]
+    let stepIndex: Int
+    let anchorFrames: [KlickTutorialAnchor: CGRect]
+    let isTransitioningSection: Bool
+    let onBack: () -> Void
+    let onNext: () -> Void
+    let onSkip: () -> Void
+
+    @State private var cardSize: CGSize = CGSize(width: 300, height: 156)
+
+    private let cardWidth: CGFloat = 300
+    private let spotlightPadding: CGFloat = 6
+    private let spotlightCornerRadius: CGFloat = 10
+
+    var body: some View {
+        GeometryReader { geometry in
+            if !steps.isEmpty {
+                let safeIndex = min(max(stepIndex, 0), steps.count - 1)
+                let step = steps[safeIndex]
+                let rawRect = step.anchor.flatMap { anchorFrames[$0] } ?? .zero
+                let hasValidAnchor = !isTransitioningSection
+                    && rawRect != .zero
+                    && rawRect.width > 1
+                    && rawRect.height > 1
+                let cutoutRect = hasValidAnchor
+                    ? rawRect.insetBy(dx: -spotlightPadding, dy: -spotlightPadding)
+                    : .zero
+
+                ZStack(alignment: .topLeading) {
+                    ZStack(alignment: .topLeading) {
+                        Color.black.opacity(0.45)
+
+                        if hasValidAnchor {
+                            RoundedRectangle(cornerRadius: spotlightCornerRadius, style: .continuous)
+                                .fill(Color.black)
+                                .frame(width: cutoutRect.width, height: cutoutRect.height)
+                                .position(x: cutoutRect.midX, y: cutoutRect.midY)
+                                .blendMode(.destinationOut)
+                        }
+                    }
+                    .compositingGroup()
+                    .allowsHitTesting(false)
+
+                    if hasValidAnchor {
+                        RoundedRectangle(cornerRadius: spotlightCornerRadius, style: .continuous)
+                            .stroke(Color.accentColor.opacity(0.85), lineWidth: 2)
+                            .frame(width: cutoutRect.width, height: cutoutRect.height)
+                            .position(x: cutoutRect.midX, y: cutoutRect.midY)
+                            .allowsHitTesting(false)
+                    }
+
+                    if !isTransitioningSection {
+                        tutorialCard(step: step, stepIndex: safeIndex, totalSteps: steps.count)
+                            .frame(width: cardWidth)
+                            .background(
+                                GeometryReader { cardProxy in
+                                    Color.clear
+                                        .onAppear {
+                                            cardSize = cardProxy.size
+                                        }
+                                        .onChange(of: cardProxy.size) { _, newSize in
+                                            cardSize = newSize
+                                        }
+                                }
+                            )
+                            .position(cardPosition(for: cutoutRect, in: geometry.size))
+                    }
+                }
+                .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
+            }
+        }
+    }
+
+    private func tutorialCard(step: KlickTutorialStep, stepIndex: Int, totalSteps: Int) -> some View {
+        let isLastStep = stepIndex >= totalSteps - 1
+        return VStack(alignment: .leading, spacing: 10) {
+            Text("Step \(stepIndex + 1) of \(totalSteps)")
+                .clickyInterfaceFont(size: 11, weight: .medium)
+                .foregroundColor(.secondary)
+
+            Text(step.title)
+                .clickyInterfaceFont(size: 15, weight: .semibold)
+                .foregroundColor(.primary)
+
+            Text(step.body)
+                .clickyInterfaceFont(size: 13, weight: .regular)
+                .foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 8) {
+                Button("Skip", action: onSkip)
+                    .buttonStyle(.plain)
+                    .foregroundColor(.secondary)
+
+                Spacer()
+
+                Button("Back", action: onBack)
+                    .buttonStyle(.bordered)
+                    .disabled(stepIndex == 0)
+
+                Button(isLastStep ? "Done" : "Next", action: onNext)
+                    .buttonStyle(.borderedProminent)
+            }
+            .padding(.top, 4)
+        }
+        .padding(16)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Color(nsColor: .windowBackgroundColor).opacity(0.96))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(Color.primary.opacity(0.14), lineWidth: 1)
+        )
+        .shadow(color: Color.black.opacity(0.28), radius: 18, x: 0, y: 8)
+    }
+
+    private func cardPosition(for cutoutRect: CGRect, in containerSize: CGSize) -> CGPoint {
+        let margin: CGFloat = 16
+        let gap: CGFloat = 14
+        let effectiveWidth = cardWidth
+        let effectiveHeight = cardSize.height > 1 ? cardSize.height : 156
+
+        guard cutoutRect != .zero else {
+            return CGPoint(x: containerSize.width / 2, y: containerSize.height / 2)
+        }
+
+        let minX = margin + effectiveWidth / 2
+        let maxX = max(minX, containerSize.width - margin - effectiveWidth / 2)
+        let clampedX = min(max(cutoutRect.midX, minX), maxX)
+
+        let minY = margin + effectiveHeight / 2
+        let maxY = max(minY, containerSize.height - margin - effectiveHeight / 2)
+
+        let aboveY = cutoutRect.minY - gap - effectiveHeight / 2
+        let belowY = cutoutRect.maxY + gap + effectiveHeight / 2
+
+        let chosenY: CGFloat
+        if cutoutRect.minY - gap - effectiveHeight >= margin {
+            chosenY = aboveY
+        } else if cutoutRect.maxY + gap + effectiveHeight <= containerSize.height - margin {
+            chosenY = belowY
+        } else {
+            let spaceAbove = cutoutRect.minY - margin
+            let spaceBelow = containerSize.height - cutoutRect.maxY - margin
+            chosenY = spaceBelow >= spaceAbove ? belowY : aboveY
+        }
+
+        let clampedY = min(max(chosenY, minY), maxY)
+        return CGPoint(x: clampedX, y: clampedY)
     }
 }

@@ -22,6 +22,7 @@ class ClaudeAPI {
     }
 
     private static let tlsWarmupGate = TLSWarmupGate()
+    private static let answerRequestTimeout: TimeInterval = 20
 
     private var apiKey: String?
     private let apiURL: URL
@@ -40,7 +41,7 @@ class ClaudeAPI {
         // transient -1200 (errSSLPeerHandshakeFail) errors with large image payloads.
         // Disable URL/cookie caching to avoid storing responses or credentials on disk.
         let config = URLSessionConfiguration.default
-        config.timeoutIntervalForRequest = 120
+        config.timeoutIntervalForRequest = Self.answerRequestTimeout
         config.timeoutIntervalForResource = 300
         config.waitsForConnectivity = true
         config.urlCache = nil
@@ -68,7 +69,7 @@ class ClaudeAPI {
 
         var request = URLRequest(url: apiURL)
         request.httpMethod = "POST"
-        request.timeoutInterval = 120
+        request.timeoutInterval = Self.answerRequestTimeout
         request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
@@ -134,7 +135,8 @@ class ClaudeAPI {
         conversationHistory: [(userPlaceholder: String, assistantResponse: String)] = [],
         userPrompt: String,
         assistantPrefill: String? = nil,
-        onTextChunk: @MainActor @Sendable (String) -> Void
+        onTextChunk: @MainActor @Sendable (String) -> Void,
+        onUsage: (@Sendable (_ usedTokens: Int, _ reportedWindow: Int) -> Void)? = nil
     ) async throws -> (text: String, duration: TimeInterval) {
         let startTime = Date()
 
@@ -285,6 +287,8 @@ class ClaudeAPI {
         var accumulatedResponseText = ""
         var textDeltaCount = 0
         var firstTextDeltaAt: Date?
+        var reportedInputTokens = 0
+        var reportedOutputTokens = 0
 
         for try await line in byteStream.lines {
             // SSE lines look like: "data: {...}"
@@ -300,8 +304,21 @@ class ClaudeAPI {
                 continue
             }
 
-            // We care about content_block_delta events that contain text chunks
-            if eventType == "content_block_delta",
+            if eventType == "message_start",
+               let message = eventPayload["message"] as? [String: Any],
+               let usage = message["usage"] as? [String: Any] {
+                var inputCount = (usage["input_tokens"] as? Int) ?? 0
+                inputCount += (usage["cache_creation_input_tokens"] as? Int) ?? 0
+                inputCount += (usage["cache_read_input_tokens"] as? Int) ?? 0
+                reportedInputTokens = inputCount
+                if let output = usage["output_tokens"] as? Int {
+                    reportedOutputTokens = output
+                }
+            } else if eventType == "message_delta",
+                      let usage = eventPayload["usage"] as? [String: Any],
+                      let output = usage["output_tokens"] as? Int {
+                reportedOutputTokens = output
+            } else if eventType == "content_block_delta",
                let delta = eventPayload["delta"] as? [String: Any],
                let deltaType = delta["type"] as? String,
                deltaType == "text_delta",
@@ -348,6 +365,9 @@ class ClaudeAPI {
                 "text": accumulatedResponseText
             ]
         )
+        if reportedInputTokens > 0 || reportedOutputTokens > 0 {
+            onUsage?(reportedInputTokens + reportedOutputTokens, 0)
+        }
         return (text: accumulatedResponseText, duration: duration)
     }
 

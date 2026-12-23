@@ -241,6 +241,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
     @Published private(set) var latestResponseCard: ClickyResponseCard?
     @Published private(set) var stopReason: String?
     @Published private(set) var title: String
+    private(set) var wasRenamedByUser: Bool = false
     @Published private(set) var progressStage: CodexAgentProgressStage = .idle
     @Published private(set) var activityStatusLines: [String] = []
     @Published private(set) var queuedFollowUpPrompts: [String] = []
@@ -255,6 +256,10 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
     /// prepended to the developer instructions when this session is launched
     /// under a specialist agent. Empty for default sessions.
     @Published var prependedSystemContext: String = ""
+    @Published var contextUsage: OpenClickyContextUsage?
+    /// Size of the per-thread instruction text (base + developer instructions)
+    /// sent with `thread/start`; counted by the occupancy estimate.
+    private var threadInstructionCharacters = 0
     /// Slug of the specialist agent powering this session, if any.
     @Published var specialistAgentSlug: String? = nil
     @Published var workingDirectoryPath: String = UserDefaults.standard.string(forKey: "clickyCodexWorkingDirectory")
@@ -263,6 +268,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
     /// restricted execution policy as defense in depth if future context is
     /// added to that handoff.
     var usesRestrictedExecutionPolicy = false
+    var conversationSource: OpenClickyConversationSource = .agentTask
     var onOpenableFileFound: (@MainActor (URL) -> Void)?
 
     private var executionApprovalPolicy: String {
@@ -425,7 +431,6 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
     /// Owns the preflight work (including file-lease waits) for the current
     /// prompt. It must be retained so Stop can make a pending start terminal.
     private var promptStartTask: Task<Void, Never>?
-    private var warmUpTask: Task<Void, Never>?
     /// Every stop or new prompt invalidates work that was suspended before it.
     /// A cancelled task alone is not enough because not every awaited API
     /// cooperates with cancellation immediately.
@@ -469,23 +474,6 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
         }
     }
 
-    func warmUp() {
-        warmUpTask?.cancel()
-        let generation = runGeneration
-        warmUpTask = Task { [weak self] in
-            guard let self else { return }
-            do {
-                try await self.ensureThread(for: generation)
-            } catch is CancellationError {
-                return
-            } catch {
-                guard self.isCurrentRun(generation) else { return }
-                self.lastErrorMessage = error.localizedDescription
-                self.status = .failed(error.localizedDescription)
-            }
-        }
-    }
-
     func restoreArchivedState(entries archivedEntries: [CodexTranscriptEntry], activeThreadID archivedThreadID: String?, lastSubmittedPrompt archivedPrompt: String?) {
         stop(reason: "archived_session_recalled")
         entries = archivedEntries
@@ -515,6 +503,17 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
         status = restoredEntries.isEmpty ? .stopped : .ready
     }
 
+    func rename(to newTitle: String) {
+        let trimmed = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        wasRenamedByUser = true
+        title = trimmed
+    }
+
+    func restoreUserRenamedTitle(_ renamed: Bool) {
+        wasRenamedByUser = renamed
+    }
+
     private static func isContextOnlyPrompt(_ prompt: String) -> Bool {
         let normalized = prompt
             .lowercased()
@@ -537,6 +536,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
         }.joined(separator: "\n\n")
         wasRestoredAfterRelaunch = false
         activeThreadID = nil
+        contextUsage = nil
         submitPromptFromUI("""
         Resume this OpenClicky Agent Mode task after an app relaunch.
 
@@ -588,6 +588,15 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
     }
 
     private func startPromptTurn(_ prompt: String, screenContext: CodexAgentScreenContext? = nil) {
+        guard CodexRuntimeLocator.isRuntimeAvailable() else {
+            OpenClickyMessageLogStore.shared.append(
+                lane: "computer-use",
+                direction: "internal",
+                event: "codex_runtime_missing.skipped",
+                fields: ["caller": "CodexAgentSession.startPromptTurn"]
+            )
+            return
+        }
         // A prompt can spend minutes waiting for a file lease. Invalidate any
         // prior preflight before adding this turn so an older task cannot wake
         // up later and start a stale Codex turn.
@@ -595,17 +604,15 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
         let generation = runGeneration
         promptStartTask?.cancel()
         promptStartTask = nil
-        warmUpTask?.cancel()
-        warmUpTask = nil
 
-        if entries.isEmpty {
+        if entries.isEmpty, !wasRenamedByUser {
             let fallbackTitle = Self.shortTitle(from: prompt)
             title = fallbackTitle
             if !Self.shouldKeepInitialTaskTitle(fallbackTitle) {
                 Task { [weak self] in
                     guard let generatedTitle = await self?.fastFriendlyTitle(from: prompt, fallbackTitle: fallbackTitle) else { return }
                     guard let self else { return }
-                    if self.entries.first?.text == prompt, self.title == fallbackTitle {
+                    if !self.wasRenamedByUser, self.entries.first?.text == prompt, self.title == fallbackTitle {
                         self.title = generatedTitle
                     }
                 }
@@ -615,7 +622,16 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
         lastSubmittedPrompt = prompt
         latestAssistantResponseForCompletedTurn = nil
         hasPersistedCompletedTurnMemory = false
-        entries.append(CodexTranscriptEntry(role: .user, text: prompt))
+        let userEntry = CodexTranscriptEntry(role: .user, text: prompt)
+        entries.append(userEntry)
+        OpenClickyConversationArchive.shared.append(
+            id: userEntry.id,
+            role: .user,
+            text: prompt,
+            source: conversationSource,
+            conversationID: id.uuidString,
+            createdAt: userEntry.createdAt
+        )
         OpenClickyMessageLogStore.shared.appendConversationTurn(
             lane: "agent",
             direction: "incoming",
@@ -672,7 +688,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
         guard self.model != resolvedModel else { return }
         applyModel(resolvedModel)
 
-        if processManager.isRunning || promptStartTask != nil || warmUpTask != nil {
+        if processManager.isRunning || promptStartTask != nil {
             stop(reason: "model_changed")
         }
     }
@@ -688,12 +704,18 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
         homeManager.model = resolvedModel
     }
 
+    func setReasoningEffort(_ effort: String) {
+        objectWillChange.send()
+        homeManager.reasoningEffort = effort
+    }
+
     @discardableResult
     func syncProviderConfigurationFromCurrentSettings() throws -> URL {
         objectWillChange.send()
         homeManager.workerBaseURL = ClickyCodexBackend.configuredWorkerBaseURL()
         homeManager.model = resolvedModel
         homeManager.reasoningEffort = UserDefaults.standard.string(forKey: "clickyCodexReasoningEffort") ?? homeManager.reasoningEffort
+        homeManager.reasoningEffort = homeManager.validatedReasoningEffort(forModel: resolvedModel)
         return try homeManager.writeCodexConfigFromSettings()
     }
 
@@ -701,8 +723,6 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
         runGeneration &+= 1
         promptStartTask?.cancel()
         promptStartTask = nil
-        warmUpTask?.cancel()
-        warmUpTask = nil
         queuedFollowUpPrompts.removeAll()
         pendingAssistantDeltaFlushTask?.cancel()
         pendingAssistantDeltaFlushTask = nil
@@ -711,6 +731,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
         processManager.stop()
         hasInitializedProcess = false
         activeThreadID = nil
+        contextUsage = nil
         currentAssistantEntryID = nil
         currentLeasePaths = []
         status = .stopped
@@ -721,7 +742,16 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
     private func runPrompt(_ prompt: String, generation: UInt64, didRetryCompatibilityFallback: Bool = false) async {
         do {
             try requireCurrentRun(generation)
-            try await ensureThread(for: generation)
+            guard CodexRuntimeLocator.isRuntimeAvailable() else {
+                OpenClickyMessageLogStore.shared.append(
+                    lane: "computer-use",
+                    direction: "internal",
+                    event: "codex_runtime_missing.skipped",
+                    fields: ["caller": "CodexAgentSession.runPrompt"]
+                )
+                return
+            }
+            let startedNewThread = try await ensureThread(for: generation)
             try requireCurrentRun(generation)
             guard let activeThreadID else {
                 throw CodexRPCError(message: "Codex thread did not start.")
@@ -731,12 +761,23 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
             status = .running
             progressStage = .starting
             lastErrorMessage = nil
+            let estimateCharacters: Int
+            if startedNewThread {
+                estimateCharacters = prompt.count + prependedSystemContext.count + threadInstructionCharacters
+            } else {
+                estimateCharacters = entries.reduce(0) { $0 + $1.text.count } + prependedSystemContext.count + threadInstructionCharacters
+            }
+            contextUsage = OpenClickyContextUsage.estimated(
+                textCharacters: estimateCharacters,
+                maxTokens: OpenClickyModelCatalog.contextWindowTokens(forModelID: resolvedModel)
+            )
             UserDefaults.standard.set(model, forKey: "clickyCodexModel")
             if !usesRestrictedExecutionPolicy {
                 UserDefaults.standard.set(workingDirectoryPath, forKey: "clickyCodexWorkingDirectory")
             }
 
             let effectiveModel = resolvedModel
+            let effectiveReasoningEffort = homeManager.validatedReasoningEffort(forModel: effectiveModel)
             try requireCurrentRun(generation)
             _ = try await processManager.sendRequest(method: "turn/start", params: [
                 "threadId": activeThreadID,
@@ -749,7 +790,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
                 "approvalPolicy": executionApprovalPolicy,
                 "sandbox": executionSandboxMode,
                 "model": effectiveModel,
-                "effort": homeManager.reasoningEffort,
+                "effort": effectiveReasoningEffort,
                 "config": [
                     "approval_policy": executionApprovalPolicy,
                     "sandbox_mode": executionSandboxMode
@@ -776,7 +817,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
                 let requestedModel = effectiveModel
                 entries.append(CodexTranscriptEntry(
                     role: .system,
-                    text: "Codex rejected \(requestedModel) with this runtime, so OpenClicky is retrying with \(fallbackModel)."
+                    text: "Codex rejected \(requestedModel) with this runtime, so Klick is retrying with \(fallbackModel)."
                 ))
                 applyModel(Self.codexRuntimeCompatibilityFallbackModel)
                 restartProcessForCompatibilityFallback()
@@ -801,6 +842,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
         processManager.stop()
         hasInitializedProcess = false
         activeThreadID = nil
+        contextUsage = nil
     }
 
     private func isCurrentRun(_ generation: UInt64) -> Bool {
@@ -829,7 +871,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
         - Runtime map file: \(homeManager.runtimeMapFile.path)
         - Codex home directory: \(homeManager.codexHomeDirectory.path)
         - Codex config file: \(homeManager.codexHomeDirectory.appendingPathComponent("config.toml", isDirectory: false).path)
-        - Soul/persona file: \(homeManager.soulFile.path) (for explicit persona/storage tasks only; routine persona context is already in AGENTS.md)
+        - Soul/persona file: \(homeManager.soulFile.path) (for explicit persona/storage tasks only; routine persona context is already in AGENTS.md) — owned by the user; edit it only when the user allows it (see the SOUL rule in the runtime map).
         - Persistent memory file: \(homeManager.persistentMemoryFile.path)
         - Memory articles directory: \(homeManager.memoriesDirectory.path)
         - Bundled skills directory: \(homeManager.codexHomeDirectory.appendingPathComponent(homeManager.bundledSkillsDirectoryName, isDirectory: true).path)
@@ -840,7 +882,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
         - Log review JSONL file: \(OpenClickyMessageLogStore.shared.reviewCommentsFile.path)
         - Log review comments file: \(OpenClickyMessageLogStore.shared.agentReviewCommentsFile.path)
         - Widget snapshot file: \(OpenClickyWidgetStateStore.snapshotURL.path)
-        - Before working, read the runtime map and persistent memory file if they exist.
+        - Before working, read the runtime map if it exists. The budgeted persistent memory is already inlined in AGENTS.md; do not re-read the memory file for it, open it only for details beyond that budget.
         - Treat the OpenClicky persona already inlined in AGENTS.md as OpenClicky's operating identity. Do not open SOUL.md at task start unless the user explicitly asks to view or edit persona/storage files.
         - If the user asks where OpenClicky stores logs, memory, skills, widgets, config, sessions, or review comments, answer from the runtime map and include exact paths.
         - If the user asks to view or edit OpenClicky's logs, memory, learned skills, runtime map, widget state, or review comments, use the local filesystem paths above directly instead of claiming you cannot access them.
@@ -874,11 +916,25 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
         """
     }
 
-    private func ensureThread(for generation: UInt64) async throws {
+    @discardableResult
+    private func ensureThread(for generation: UInt64) async throws -> Bool {
         try requireCurrentRun(generation)
         if processManager.isRunning, activeThreadID != nil {
-            return
+            return false
         }
+
+        guard CodexRuntimeLocator.isRuntimeAvailable() else {
+            OpenClickyMessageLogStore.shared.append(
+                lane: "computer-use",
+                direction: "internal",
+                event: "codex_runtime_missing.skipped",
+                fields: ["caller": "CodexAgentSession.ensureThread"]
+            )
+            return false
+        }
+
+        // A new Codex thread always starts with an empty context window.
+        contextUsage = nil
 
         status = .starting
         let processManager = self.processManager
@@ -926,11 +982,11 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
 
         OpenClicky's runtime map is at \(preparedLayout.runtimeMapFile.path). Read it when the user asks about logs, storage locations, memory, skills, widgets, settings, sessions, or where OpenClicky keeps anything. You may view or edit those local files when asked, subject to normal safety rules for destructive changes, credentials, and permissions.
 
-        OpenClicky's persona is at \(preparedLayout.soulFile.path). Read it before task work. Treat it as the operating identity for voice-first behavior, autonomy, memory, archive-first changes, and plain-English progress.
+        OpenClicky's persona is at \(preparedLayout.soulFile.path). Read it before task work. Treat it as the operating identity for voice-first behavior, autonomy, memory, archive-first changes, and plain-English progress. SOUL.md belongs to the user: never edit \(preparedLayout.soulFile.path) unless the user has switched on "Allow the assistant to edit SOUL.md" in Klick settings (UserDefaults key `openClickyModelCanEditSoul`); otherwise tell the user the file is theirs to edit.
 
         Archive-first is mandatory. When replacing, optimizing, pruning, or superseding OpenClicky memory, skills, runtime notes, prompts, config, or log-derived artifacts, copy or move the old version into \(preparedLayout.archivesDirectory.path) first. Do not delete old artifacts unless the user explicitly asks for deletion and understands it is destructive.
 
-        Persistent memory is available. Read \(preparedLayout.persistentMemoryFile.path) before task work, then update it only when useful durable context is learned. Never tell the user you cannot remember outside the current conversation; use this memory file instead.
+        Persistent memory is available and its budgeted content is already inlined in AGENTS.md (do not re-read it); open \(preparedLayout.persistentMemoryFile.path) only for details beyond that budget, then update it only when useful durable context is learned. Never tell the user you cannot remember outside the current conversation; use this memory file instead.
 
         Learned skills live at \(preparedLayout.learnedSkillsDirectory.path). Use or update them when the user asks to inspect, optimize, or learn from skills/logs, or when a repeated workflow would materially speed up future work. Create curated skills directly with specific names; do not create request-shaped `workflow_*` skills. Do not announce learned-skill checks or skill creation in progress or final answers unless the user asked about skills.
 
@@ -948,6 +1004,8 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
 
         \(ThreeDGenerationDispatcher.systemPromptInstruction)
         """
+
+        threadInstructionCharacters = baseInstructions.count + developerInstructions.count
 
         let threadStart: [String: Any]
         do {
@@ -980,12 +1038,11 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
                 let requestedModel = effectiveModel
                 entries.append(CodexTranscriptEntry(
                     role: .system,
-                    text: "Codex rejected \(requestedModel) during startup with this runtime, so OpenClicky is retrying with \(fallbackModel)."
+                    text: "Codex rejected \(requestedModel) during startup with this runtime, so Klick is retrying with \(fallbackModel)."
                 ))
                 applyModel(Self.codexRuntimeCompatibilityFallbackModel)
                 restartProcessForCompatibilityFallback()
-                try await ensureThread(for: generation)
-                return
+                return try await ensureThread(for: generation)
             }
             throw error
         }
@@ -998,6 +1055,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
         } else {
             throw CodexRPCError(message: "Codex app-server did not return a thread id.")
         }
+        return true
     }
 
     private func ensureCodexAuthentication(for generation: UInt64) async throws {
@@ -1025,7 +1083,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
             NSWorkspace.shared.open(authURL)
         }
 
-        throw CodexRPCError(message: "OpenClicky found no Codex ChatGPT login. Finish the Codex sign-in that just opened, then start the Agent task again.")
+        throw CodexRPCError(message: "Klick found no Codex ChatGPT login. Finish the Codex sign-in that just opened, then start the Agent task again.")
     }
 
     private func codexConfigPrefersAPIKeyAuth() -> Bool {
@@ -1120,9 +1178,33 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
                 progressStage = .failed
                 entries.append(CodexTranscriptEntry(role: .system, text: text))
             }
+        case "thread/tokenUsage/updated":
+            applyTokenUsageNotification(params)
         default:
             break
         }
+    }
+
+    /// Codex app-server reports the real context occupancy after each turn:
+    /// params.tokenUsage.{last,total,modelContextWindow}. `last` is the most
+    /// recent model call (current occupancy); `total` accumulates over the
+    /// whole thread and must never be shown as occupancy.
+    private func applyTokenUsageNotification(_ params: [String: Any]) {
+        if let threadID = CodexJSON.string(params["threadId"]), threadID != activeThreadID { return }
+        guard let tokenUsage = CodexJSON.dictionary(params["tokenUsage"]) else { return }
+        guard let last = CodexJSON.dictionary(tokenUsage["last"]) else { return }
+        let usedTokens = CodexJSON.int(last["totalTokens"])
+            ?? ((CodexJSON.int(last["inputTokens"]) ?? 0) + (CodexJSON.int(last["outputTokens"]) ?? 0))
+        guard usedTokens > 0 else { return }
+        let reportedWindow = CodexJSON.int(tokenUsage["modelContextWindow"]) ?? 0
+        let maxTokens = reportedWindow > 0
+            ? reportedWindow
+            : OpenClickyModelCatalog.contextWindowTokens(forModelID: resolvedModel)
+        contextUsage = OpenClickyContextUsage(
+            usedTokens: usedTokens,
+            maxTokens: maxTokens,
+            isEstimated: reportedWindow <= 0
+        )
     }
 
     private static func notificationErrorMessage(from params: [String: Any]) -> String? {
@@ -1149,7 +1231,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
             return false
         }
 
-        let message = "OpenClicky stopped this Agent Mode run because it attempted to run terminal xcodebuild. Use Xcode for app builds and permission testing, and use `swiftc -parse <relevant Swift source files>` for lightweight Swift syntax checks."
+        let message = "Klick stopped this Agent Mode run because it attempted to run terminal xcodebuild. Use Xcode for app builds and permission testing, and use `swiftc -parse <relevant Swift source files>` for lightweight Swift syntax checks."
         let id = CodexJSON.string(item["id"]) ?? UUID().uuidString
         upsertEntry(id: id, role: .system, text: message)
         latestResponseCard = ClickyResponseCard(
@@ -1160,6 +1242,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
         lastErrorMessage = message
         currentAssistantEntryID = nil
         activeThreadID = nil
+        contextUsage = nil
         hasInitializedProcess = false
         status = .failed(message)
         OpenClickyMessageLogStore.shared.append(
@@ -1259,7 +1342,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
             let text = CodexJSON.string(item["text"]) ?? ""
             if !text.isEmpty {
                 let parsed = Self.extractTaskTitleMetadata(from: text)
-                if let taskTitle = parsed.taskTitle {
+                if !wasRenamedByUser, let taskTitle = parsed.taskTitle {
                     title = taskTitle
                 }
                 let visibleText = parsed.visibleText
@@ -1626,6 +1709,14 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
             return
         }
 
+        OpenClickyConversationArchive.shared.append(
+            id: UUID().uuidString,
+            role: .assistant,
+            text: agentResponse,
+            source: conversationSource,
+            conversationID: id.uuidString
+        )
+
         hasPersistedCompletedTurnMemory = true
 
         do {
@@ -1635,7 +1726,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
             )
             try createLearnedSkillIfApplicable(userRequest: lastSubmittedPrompt, agentResponse: agentResponse)
         } catch {
-            entries.append(CodexTranscriptEntry(role: .system, text: "OpenClicky could not update persistent memory or learned skills: \(error.localizedDescription)"))
+            entries.append(CodexTranscriptEntry(role: .system, text: "Klick could not update persistent memory or learned skills: \(error.localizedDescription)"))
         }
     }
 
@@ -2420,7 +2511,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
 
     private static func spokenSnippet(from text: String, maxLength: Int) -> String {
         if isRawTransportDiagnosticText(text) {
-            return "OpenClicky runtime event"
+            return "Klick runtime event"
         }
 
         let flattened = strippingAgentResponseMetadata(from: text)
@@ -2442,7 +2533,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
 
     private static func displaySnippet(from text: String, maxLength: Int) -> String {
         if isRawTransportDiagnosticText(text) {
-            return "OpenClicky runtime event"
+            return "Klick runtime event"
         }
 
         let flattened = strippingAgentResponseMetadata(from: text)

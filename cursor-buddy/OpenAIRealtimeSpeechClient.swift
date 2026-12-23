@@ -442,12 +442,12 @@ final class OpenAIRealtimeSpeechClient: OpenClickyTTSClient {
                 }
             }
             guard granted else {
-                throw Self.microphoneInputError("Microphone permission was not granted. OpenClicky could not listen to that voice turn.")
+                throw Self.microphoneInputError("Microphone permission was not granted. Klick could not listen to that voice turn.")
             }
         case .denied, .restricted:
-            throw Self.microphoneInputError("Microphone permission is blocked in macOS Privacy settings. OpenClicky could not listen to that voice turn.")
+            throw Self.microphoneInputError("Microphone permission is blocked in macOS Privacy settings. Klick could not listen to that voice turn.")
         @unknown default:
-            throw Self.microphoneInputError("Microphone permission is unavailable. OpenClicky could not listen to that voice turn.")
+            throw Self.microphoneInputError("Microphone permission is unavailable. Klick could not listen to that voice turn.")
         }
     }
 
@@ -1051,7 +1051,7 @@ final class OpenAIRealtimeSpeechClient: OpenClickyTTSClient {
             guard inputStats.byteCount >= OpenAIRealtimeSpeechClient.minimumInputAudioBytes,
                   inputStats.peakPower >= OpenAIRealtimeSpeechClient.minimumInputPeakPower else {
                 throw OpenAIRealtimeSpeechClient.microphoneInputError(
-                    "OpenClicky could not detect usable microphone audio. Check the microphone input or macOS microphone permission and try again."
+                    "Klick could not detect usable microphone audio. Check the microphone input or macOS microphone permission and try again."
                 )
             }
             self.routeUserTranscriptBeforeAssistantResponse = routeUserTranscriptBeforeAssistantResponse

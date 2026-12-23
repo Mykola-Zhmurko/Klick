@@ -383,9 +383,9 @@ private struct OpenClickySkillSuggestionRegistry: Codable, Equatable {
       OpenClickySkillDiscoverySuggestion(
         id: "active-\(slug(context.name))-screen-context",
         title: "\(context.name) screen context",
-        detail: "OpenClicky can use the active \(context.name) window as visual context and suggest the safest available automation route.",
+        detail: "Klick can use the active \(context.name) window as visual context and suggest the safest available automation route.",
         source: "app",
-        installPrompt: "Use OpenClicky's screen context for the active \(context.name) window and suggest the best available skill, MCP, or agent workflow.",
+        installPrompt: "Use Klick's screen context for the active \(context.name) window and suggest the best available skill, MCP, or agent workflow.",
         chipTitle: "\(context.name) context",
         systemImage: "app.fill"
       )

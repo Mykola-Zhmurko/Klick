@@ -92,10 +92,37 @@ enum CompanionScreenCaptureUtility {
             excludingBundleIdentifier: ownBundleIdentifier,
             source: cursorScreenOnly ? "cursor_screen_capture" : "all_screens_capture"
         )
-        let ownAppWindows = content.windows.filter { window in
-            window.owningApplication?.bundleIdentifier == ownBundleIdentifier
+        let ownAppWindows = ownWindowsExcludedFromCapture(from: content.windows)
+        let contextApp = OpenClickyInputFocusReturn.contextApp
+        print("[OpenClicky][Capture] own windows excluded=\(ownAppWindows.count) frontmostIsKlick=\(contextApp.bundleIdentifier == ownBundleIdentifier)")
+        let frontmostWindowTitle: String?
+        if let frontmostBundleID = contextApp.bundleIdentifier, !frontmostBundleID.isEmpty {
+            frontmostWindowTitle = content.windows
+                .filter { window in
+                    window.owningApplication?.bundleIdentifier == frontmostBundleID
+                        && window.isOnScreen
+                        && window.frame.width > 100
+                        && window.frame.height > 100
+                }
+                .max { lhs, rhs in
+                    (lhs.frame.width * lhs.frame.height) < (rhs.frame.width * rhs.frame.height)
+                }?
+                .title
+        } else {
+            frontmostWindowTitle = nil
         }
-        let frontmostApp = NSWorkspace.shared.frontmostApplication
+        let frontmostAppName = contextApp.name?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedFrontmostWindowTitle = frontmostWindowTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let frontmostLabelSuffix: String
+        if let frontmostAppName, !frontmostAppName.isEmpty {
+            if let trimmedFrontmostWindowTitle, !trimmedFrontmostWindowTitle.isEmpty {
+                frontmostLabelSuffix = " — frontmost app: \(frontmostAppName), window: \"\(trimmedFrontmostWindowTitle)\""
+            } else {
+                frontmostLabelSuffix = " — frontmost app: \(frontmostAppName)"
+            }
+        } else {
+            frontmostLabelSuffix = ""
+        }
 
         // Build a lookup from display ID to NSScreen so we can use AppKit-coordinate
         // frames instead of CG-coordinate frames. NSEvent.mouseLocation and NSScreen.frame
@@ -187,20 +214,20 @@ enum CompanionScreenCaptureUtility {
 
             let screenLabel: String
             if cursorScreenOnly {
-                screenLabel = "cursor screen (primary focus)"
+                screenLabel = "cursor screen (primary focus)\(frontmostLabelSuffix)"
             } else if sortedDisplays.count == 1 {
-                screenLabel = "user's screen (cursor is here)"
+                screenLabel = "user's screen (cursor is here)\(frontmostLabelSuffix)"
             } else if isCursorScreen {
-                screenLabel = "screen \(displayIndex + 1) of \(sortedDisplays.count) — cursor is on this screen (primary focus)"
+                screenLabel = "screen \(displayIndex + 1) of \(sortedDisplays.count) — cursor is on this screen (primary focus)\(frontmostLabelSuffix)"
             } else {
-                screenLabel = "screen \(displayIndex + 1) of \(sortedDisplays.count) — secondary screen"
+                screenLabel = "screen \(displayIndex + 1) of \(sortedDisplays.count) — secondary screen\(frontmostLabelSuffix)"
             }
 
             capturedScreens.append(CompanionScreenCapture(
                 imageData: jpegData,
                 label: screenLabel,
-                appName: frontmostApp?.localizedName,
-                bundleIdentifier: frontmostApp?.bundleIdentifier,
+                appName: contextApp.name,
+                bundleIdentifier: contextApp.bundleIdentifier,
                 isCursorScreen: isCursorScreen,
                 displayWidthInPoints: Int(displayFrame.width),
                 displayHeightInPoints: Int(displayFrame.height),
@@ -220,6 +247,28 @@ enum CompanionScreenCaptureUtility {
         return capturedScreens
     }
 
+    /// Windows of our own app that must be excluded from a capture.
+    /// - Another app is frontmost: exclude all our windows (pet, notch, panels).
+    /// - Klick is frontmost: the user is looking at our own UI, so only the
+    ///   click-through overlays (companion pet, tour / lasso overlays) stay
+    ///   excluded; the real app windows must be visible instead of a black screen.
+    private static func ownWindowsExcludedFromCapture(from windows: [SCWindow]) -> [SCWindow] {
+        guard let ownBundleIdentifier = Bundle.main.bundleIdentifier else { return [] }
+        let ownWindows = windows.filter { window in
+            window.owningApplication?.bundleIdentifier == ownBundleIdentifier
+        }
+        guard OpenClickyInputFocusReturn.contextApp.bundleIdentifier == ownBundleIdentifier else {
+            return ownWindows
+        }
+        return ownWindows.filter { window in
+            guard let nsWindow = NSApp.windows.first(where: { $0.windowNumber == Int(window.windowID) }) else {
+                // Framework-owned panels we cannot map keep the old behaviour.
+                return true
+            }
+            return nsWindow.ignoresMouseEvents
+        }
+    }
+
     /// Captures only the frontmost window of the active app. Used by Tutor Mode
     /// so proactive guidance focuses on the user's current task instead of
     /// unrelated desktop clutter. Falls back to full-screen capture when no
@@ -232,12 +281,12 @@ enum CompanionScreenCaptureUtility {
                           userInfo: [NSLocalizedDescriptionKey: "No display available for capture"])
         }
 
-        let frontmostApp = NSWorkspace.shared.frontmostApplication
-        let ownBundleIdentifier = Bundle.main.bundleIdentifier
+        let contextApp = OpenClickyInputFocusReturn.contextApp
+        let excludedOwnWindowIDs = Set(ownWindowsExcludedFromCapture(from: content.windows).map(\.windowID))
         guard let targetWindow = content.windows.first(where: { window in
             guard let appBundleID = window.owningApplication?.bundleIdentifier else { return false }
-            guard appBundleID != ownBundleIdentifier else { return false }
-            guard appBundleID == frontmostApp?.bundleIdentifier else { return false }
+            guard !excludedOwnWindowIDs.contains(window.windowID) else { return false }
+            guard appBundleID == contextApp.bundleIdentifier else { return false }
             return window.isOnScreen && window.frame.width > 100 && window.frame.height > 100
         }) else {
             return try await captureAllScreensAsJPEG()
@@ -269,7 +318,7 @@ enum CompanionScreenCaptureUtility {
                           userInfo: [NSLocalizedDescriptionKey: "Failed to encode focused window JPEG"])
         }
 
-        let appName = frontmostApp?.localizedName ?? "unknown app"
+        let appName = contextApp.name ?? "unknown app"
         let windowTitle = targetWindow.title ?? ""
         let windowLabel = windowTitle.isEmpty
             ? "focused window (\(appName))"
@@ -281,7 +330,7 @@ enum CompanionScreenCaptureUtility {
             imageData: jpegData,
             label: windowLabel,
             appName: appName,
-            bundleIdentifier: frontmostApp?.bundleIdentifier,
+            bundleIdentifier: contextApp.bundleIdentifier,
             isCursorScreen: windowFrameInAppKit.contains(mouseLocation),
             displayWidthInPoints: windowWidth,
             displayHeightInPoints: windowHeight,

@@ -4,8 +4,46 @@ struct ClickyCodexConfigTemplate: Equatable {
     static let defaultModelProviderID = "openai"
     static let customModelProviderID = "openclicky"
 
+    /// Schema-defined values accepted by Codex's `model_reasoning_effort` key in `config.toml`.
+    /// This is the Codex config schema itself — NOT a per-model list — and is only used as a
+    /// fallback when `models_cache.json` in `codexHomeDirectory` is missing or unreadable.
+    /// Do not add `"none"` or `"max"` here: Codex config only accepts these five values.
+    nonisolated static let codexConfigSchemaReasoningEfforts: [String] = [
+        "minimal", "low", "medium", "high", "xhigh"
+    ]
+
+    /// Validates a candidate `model_reasoning_effort` against the resolved Codex model's
+    /// reasoning levels (or the 5-value Codex config schema fallback when none are provided).
+    /// Invalid values fall back to `"medium"` if allowed, otherwise the first allowed level.
+    nonisolated static func validatedCodexReasoningEffort(
+        _ candidate: String,
+        allowedLevels: [String]? = nil
+    ) -> String {
+        let schemaSet = Set(codexConfigSchemaReasoningEfforts)
+        let effectiveAllowed: [String]
+        if let allowedLevels {
+            var seen = Set<String>()
+            let filtered = allowedLevels
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+                .filter { schemaSet.contains($0) && seen.insert($0).inserted }
+            effectiveAllowed = filtered.isEmpty ? codexConfigSchemaReasoningEfforts : filtered
+        } else {
+            effectiveAllowed = codexConfigSchemaReasoningEfforts
+        }
+
+        let normalized = candidate.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if effectiveAllowed.contains(normalized) {
+            return normalized
+        }
+        if effectiveAllowed.contains("medium") {
+            return "medium"
+        }
+        return effectiveAllowed.first ?? "medium"
+    }
+
     var model: String
     var reasoningEffort: String
+    var allowedReasoningEfforts: [String]?
     var workerBaseURL: URL
     var modelInstructionsFileName: String
     var bundledSkillsDirectoryName: String
@@ -19,6 +57,7 @@ struct ClickyCodexConfigTemplate: Equatable {
     init(
         model: String = OpenClickyModelCatalog.defaultCodexActionsModelID,
         reasoningEffort: String = "medium",
+        allowedReasoningEfforts: [String]? = nil,
         workerBaseURL: URL = ClickyCodexBackend.configuredWorkerBaseURL(),
         modelInstructionsFileName: String = "OpenClickyModelInstructions.md",
         bundledSkillsDirectoryName: String = "OpenClickyBundledSkills",
@@ -31,6 +70,7 @@ struct ClickyCodexConfigTemplate: Equatable {
     ) {
         self.model = model
         self.reasoningEffort = reasoningEffort
+        self.allowedReasoningEfforts = allowedReasoningEfforts
         self.workerBaseURL = workerBaseURL
         self.modelInstructionsFileName = modelInstructionsFileName
         self.bundledSkillsDirectoryName = bundledSkillsDirectoryName
@@ -54,9 +94,13 @@ struct ClickyCodexConfigTemplate: Equatable {
     }
 
     func render() -> String {
+        let validatedEffort = Self.validatedCodexReasoningEffort(
+            reasoningEffort,
+            allowedLevels: allowedReasoningEfforts
+        )
         var lines: [String] = [
             "model = \"\(escape(model))\"",
-            "model_reasoning_effort = \"\(escape(reasoningEffort))\"",
+            "model_reasoning_effort = \"\(escape(validatedEffort))\"",
             "model_provider = \"\(modelProviderID)\"",
             "preferred_auth_method = \"\(preferredAuthMethod)\"",
             "approval_policy = \"never\"",
@@ -226,7 +270,6 @@ nonisolated enum CuaDriverMCPConfiguration {
 
 nonisolated enum ClickyCodexBackend {
     static let defaultOpenAIBaseURL = URL(string: "https://api.openai.com/v1")!
-    static let openClickyLocalModelBaseURL = URL(string: "http://127.0.0.1:32124")!
     static let customProviderModelIDDefaultsKey = "customProviderModelID"
 
     static func configuredCustomProviderModelID(userDefaults: UserDefaults = .standard) -> String {
@@ -244,7 +287,7 @@ nonisolated enum ClickyCodexBackend {
     }
 
     static func hasCustomBaseURL(workerBaseURL: URL = configuredWorkerBaseURL()) -> Bool {
-        !isDefaultOpenAIBaseURL(workerBaseURL) && !isOpenClickyLocalModelBaseURL(workerBaseURL)
+        !isDefaultOpenAIBaseURL(workerBaseURL)
     }
 
     /// Resolves the model ID to send for OpenAI-compatible and Codex requests.
@@ -265,18 +308,13 @@ nonisolated enum ClickyCodexBackend {
     }
 
     static func configuredWorkerBaseURL() -> URL {
-        // Never route Codex agents at the local MLX endpoint: mlx_lm only serves
-        // /v1/chat/completions, while Codex requires the Responses API, so that
-        // endpoint 404s on /v1/responses. Ignore it wherever it is configured.
         if let raw = ProcessInfo.processInfo.environment["CLICKY_AGENT_BASE_URL"],
-           let url = validatedWorkerBaseURL(raw),
-           !isOpenClickyLocalModelBaseURL(url) {
+           let url = validatedWorkerBaseURL(raw) {
             return url
         }
 
         if let raw = UserDefaults.standard.string(forKey: "clickyAgentBaseURL"),
-           let url = validatedWorkerBaseURL(raw),
-           !isOpenClickyLocalModelBaseURL(url) {
+           let url = validatedWorkerBaseURL(raw) {
             return url
         }
 
@@ -307,8 +345,11 @@ nonisolated enum ClickyCodexBackend {
         normalizedBaseURL(url) == normalizedBaseURL(defaultOpenAIBaseURL)
     }
 
-    static func isOpenClickyLocalModelBaseURL(_ url: URL) -> Bool {
-        normalizedBaseURL(url) == normalizedBaseURL(openClickyLocalModelBaseURL)
+    static func isLoopbackBaseURL(_ url: URL) -> Bool {
+        guard let host = url.host?.lowercased() else {
+            return false
+        }
+        return host == "127.0.0.1" || host == "localhost" || host == "::1"
     }
 
     private static func normalizedBaseURL(_ url: URL) -> String {
@@ -358,6 +399,10 @@ nonisolated enum OpenAIEndpointResolver {
 
         var chatCompletionsURL: URL {
             url(appendingPath: "chat/completions")
+        }
+
+        var modelsURL: URL {
+            url(appendingPath: "models")
         }
     }
 

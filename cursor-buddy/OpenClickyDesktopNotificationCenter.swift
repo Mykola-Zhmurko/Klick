@@ -44,7 +44,7 @@ final class OpenClickyDesktopNotificationCenter: NSObject, UNUserNotificationCen
         requestAuthorization(reason: "settings_test") { [weak self] granted in
             guard granted else { return }
             _ = self?.post(
-                title: "OpenClicky notifications are on",
+                title: "Klick notifications are on",
                 body: "Task-complete alerts will appear here without stealing focus.",
                 threadID: "openclicky.settings",
                 userInfo: ["source": "settings_test"]
@@ -62,8 +62,8 @@ final class OpenClickyDesktopNotificationCenter: NSObject, UNUserNotificationCen
         playSound: Bool = true,
         userInfo: [String: String] = [:]
     ) -> String {
-        let trimmedTitle = Self.cleaned(title, fallback: "OpenClicky")
-        let trimmedBody = Self.cleaned(body, fallback: "OpenClicky has an update.")
+        let trimmedTitle = Self.cleaned(title, fallback: "Klick")
+        let trimmedBody = Self.cleaned(body, fallback: "Klick has an update.")
         guard Self.notificationsEnabled else {
             logDeliveryResult(
                 event: "openclicky.desktop_notification.disabled",

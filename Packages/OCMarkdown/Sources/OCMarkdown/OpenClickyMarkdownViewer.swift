@@ -316,7 +316,7 @@ private struct OpenClickyMarkdownViewerView: View {
             Image(systemName: "exclamationmark.triangle")
                 .font(.system(size: 32, weight: .semibold))
                 .foregroundColor(.orange)
-            Text("OpenClicky couldn't open this Markdown file.")
+            Text("Klick couldn't open this Markdown file.")
                 .font(.system(size: 18, weight: .semibold))
             Text(message)
                 .font(.system(size: 12))

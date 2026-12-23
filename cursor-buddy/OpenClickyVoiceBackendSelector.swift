@@ -33,6 +33,7 @@ struct OpenClickyVoiceBackendSelector: View {
         let status = availability.first { $0.family == family }
         let available = status?.isAvailable ?? false
         let selected = companion.selectedVoiceBackendFamily == family
+        let effectiveSelected = selected && available
 
         return Button {
             guard available else { return }
@@ -40,31 +41,31 @@ struct OpenClickyVoiceBackendSelector: View {
         } label: {
             HStack(spacing: 3) {
                 Circle()
-                    .fill(dotColor(selected: selected, available: available))
+                    .fill(dotColor(selected: effectiveSelected, available: available))
                     .frame(width: 5, height: 5)
-                Text(style == .compact ? family.shortLabel : family.displayName)
-                    .font(.system(size: style == .compact ? 9 : 10, weight: .semibold, design: .rounded))
+                Text(family.displayName)
+                    .clickyInterfaceFont(size: style == .compact ? 9 : 10, weight: .semibold, design: .rounded)
                 if style == .panel, let status {
                     Text(status.statusLabel)
-                        .font(.system(size: 8, weight: .medium))
+                        .clickyInterfaceFont(size: 8, weight: .medium)
                         .foregroundColor(DS.Colors.textTertiary)
                 }
             }
-            .foregroundColor(labelColor(selected: selected, available: available))
+            .foregroundColor(labelColor(selected: effectiveSelected, available: available))
             .padding(.horizontal, style == .compact ? 6 : 8)
             .padding(.vertical, style == .compact ? 3 : 5)
             .background(
                 Capsule(style: .continuous)
-                    .fill(selected ? DS.Colors.accent.opacity(0.28) : Color.white.opacity(available ? 0.08 : 0.03))
+                    .fill(effectiveSelected ? DS.Colors.accent.opacity(0.28) : Color.primary.opacity(available ? 0.10 : 0.06))
             )
             .overlay(
                 Capsule(style: .continuous)
                     .stroke(
-                        selected ? DS.Colors.accent.opacity(0.7) : Color.white.opacity(available ? 0.12 : 0.05),
+                        effectiveSelected ? DS.Colors.accent.opacity(0.7) : Color.primary.opacity(available ? 0.22 : 0.12),
                         lineWidth: 0.8
                     )
             )
-            .opacity(available ? 1 : 0.45)
+            .opacity(available ? 1 : 0.65)
         }
         .buttonStyle(.plain)
         .disabled(!available)
@@ -84,8 +85,8 @@ struct OpenClickyVoiceBackendSelector: View {
     }
 
     private func labelColor(selected: Bool, available: Bool) -> Color {
-        if !available { return DS.Colors.textTertiary }
-        if selected { return DS.Colors.accentText }
+        if !available { return DS.Colors.textSecondary }
+        if selected { return DS.Colors.isDarkMode ? DS.Colors.accentText : DS.Colors.accent }
         return DS.Colors.textSecondary
     }
 

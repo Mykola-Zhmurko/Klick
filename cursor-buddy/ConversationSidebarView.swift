@@ -11,21 +11,54 @@
 import SwiftUI
 
 struct ConversationSidebarView: View {
+  private enum SidebarChatTarget: Identifiable {
+    case session(UUID)
+    case voice(UUID)
+
+    var id: String {
+      switch self {
+      case .session(let id):
+        return "session-\(id.uuidString)"
+      case .voice(let id):
+        return "voice-\(id.uuidString)"
+      }
+    }
+  }
+
   @ObservedObject var companion: CompanionManager
+  var hideSidebar: () -> Void = {}
   @State private var search: String = ""
   @State private var showArchived: Bool = false
   @State private var archivedVisibleLimit: Int = 24
+  @State private var renameTarget: SidebarChatTarget?
+  @State private var deleteTarget: SidebarChatTarget?
+  @State private var renameDraft: String = ""
+  @Environment(\.colorScheme) private var colorScheme
   @AppStorage(AppBundleConfiguration.userAppFontDefaultsKey) private var appFontRawValue = OpenClickyResponseCaptionFont.fallback.rawValue
   @AppStorage(AppBundleConfiguration.userAppBoldTextDefaultsKey) private var appBoldTextEnabled = false
+  @AppStorage(AppBundleConfiguration.userInterfaceTextSizeDefaultsKey) private var interfaceTextSizeRawValue = OpenClickyInterfaceTextSize.fallback.rawValue
   @AppStorage(AppBundleConfiguration.userAppBodyFontSizeDefaultsKey) private var appBodyFontSize = 13.0
   @AppStorage(AppBundleConfiguration.userAppSubtextFontSizeDefaultsKey) private var appSubtextFontSize = 11.0
+  @AppStorage(AppBundleConfiguration.userThemeDefaultsKey) private var clickyTheme = ClickyTheme.system.rawValue
+  @AppStorage(ClickyAccentTheme.userDefaultsKey) private var selectedAccentThemeID = ClickyAccentTheme.blue.rawValue
 
   // ChatGPT sidebar palette
   static let bg = Color.clear
-  static let activeRow = Color(red: 0.176, green: 0.176, blue: 0.180)       // ~#2d2d2e
-  static let textPrimary = Color(red: 0.92, green: 0.92, blue: 0.93)
-  static let textSecondary = Color(red: 0.62, green: 0.62, blue: 0.64)
+  static var activeRow: Color { DS.Colors.accent.opacity(0.18) }
+  static var textPrimary: Color { DS.Colors.textPrimary }
+  static var textSecondary: Color { DS.Colors.textSecondary }
   static let expandedWidth: CGFloat = 260
+
+  private var isDarkMode: Bool {
+    switch ClickyTheme(rawValue: clickyTheme) ?? .system {
+    case .dark:
+      return true
+    case .light:
+      return false
+    case .system:
+      return colorScheme == .dark
+    }
+  }
 
   private var appFont: OpenClickyResponseCaptionFont {
     OpenClickyResponseCaptionFont.resolved(appFontRawValue)
@@ -35,7 +68,10 @@ struct ConversationSidebarView: View {
   private var subtextFontSize: CGFloat { CGFloat(appSubtextFontSize) }
 
   private func appUIFont(size: CGFloat, weight: Font.Weight = .medium) -> Font {
-    appFont.swiftUIFont(size: size, weight: appResolvedWeight(weight))
+    appFont.swiftUIFont(
+      size: OpenClickyInterfaceTextSize.scaled(size, rawValue: interfaceTextSizeRawValue),
+      weight: appResolvedWeight(weight)
+    )
   }
 
   private func appResolvedWeight(_ weight: Font.Weight) -> Font.Weight {
@@ -55,27 +91,62 @@ struct ConversationSidebarView: View {
       header
       searchField
       list
-      footer
     }
     .frame(width: Self.expandedWidth)
     .glassEffect(
-      .regular.tint(DS.Colors.accent.opacity(0.04)),
-      in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+      .regular.tint(DS.Colors.accent.opacity(0.06)),
+      in: RoundedRectangle(cornerRadius: 20, style: .continuous)
     )
-    .padding(10)
+    .padding(8)
+    .alert(
+      "Rename chat",
+      isPresented: Binding(
+        get: { renameTarget != nil },
+        set: { isPresented in
+          if !isPresented {
+            renameTarget = nil
+          }
+        }
+      )
+    ) {
+      TextField("Chat name", text: $renameDraft)
+      Button("Save") {
+        applyRename()
+      }
+      Button("Cancel", role: .cancel) {
+        renameTarget = nil
+      }
+    }
+    .alert(
+      "Delete chat?",
+      isPresented: Binding(
+        get: { deleteTarget != nil },
+        set: { isPresented in
+          if !isPresented {
+            deleteTarget = nil
+          }
+        }
+      )
+    ) {
+      Button("Delete", role: .destructive) {
+        applyDelete()
+      }
+      Button("Cancel", role: .cancel) {
+        deleteTarget = nil
+      }
+    } message: {
+      Text("This chat will be removed permanently.")
+    }
   }
 
   private var header: some View {
     HStack(spacing: 8) {
       // logo / app mark
-      Circle()
-        .fill(Color.white.opacity(0.85))
-        .frame(width: 22, height: 22)
-        .overlay(
-          Text("O")
-            .font(appUIFont(size: max(12, subtextFontSize + 1), weight: .bold))
-            .foregroundColor(.black)
-        )
+      KlickSidebarToggleButton(tint: Self.textPrimary, help: "Hide sidebar") {
+        print("[OpenClicky][Sidebar] hide requested (logo button)")
+        hideSidebar()
+      }
+      .accessibilityLabel("Hide sidebar")
       Spacer()
       Button(action: newChat) {
         Image(systemName: "square.and.pencil")
@@ -105,7 +176,11 @@ struct ConversationSidebarView: View {
     .padding(.vertical, 7)
     .background(
       RoundedRectangle(cornerRadius: 8, style: .continuous)
-        .fill(Color.white.opacity(0.05))
+        .fill(Color.primary.opacity(0.06))
+    )
+    .overlay(
+      RoundedRectangle(cornerRadius: 8, style: .continuous)
+        .stroke(Color.primary.opacity(0.10), lineWidth: 1)
     )
     .padding(.horizontal, 10)
     .padding(.bottom, 8)
@@ -151,7 +226,11 @@ struct ConversationSidebarView: View {
   private var list: some View {
     ScrollView {
       LazyVStack(alignment: .leading, spacing: 1) {
-        sectionLabel("Agents")
+        let recentConversations = Array(companion.conversationHistory.suffix(20).reversed())
+        ForEach(recentConversations, id: \.id) { exchange in
+          voiceRow(exchange)
+        }
+
         ForEach(activeSessions) { session in
           row(session: session, isArchived: false)
         }
@@ -207,13 +286,45 @@ struct ConversationSidebarView: View {
     }
   }
 
-  private func sectionLabel(_ text: String) -> some View {
-    Text(text)
-      .font(appUIFont(size: max(11, subtextFontSize), weight: .semibold))
-      .foregroundColor(Self.textSecondary)
-      .padding(.horizontal, 14)
-      .padding(.top, 6)
-      .padding(.bottom, 4)
+  private func voiceRow(_ exchange: VoiceConversationExchange) -> some View {
+    let isActive = exchange.conversationID == companion.activeCodexAgentSessionID.uuidString
+    return Button(action: { openVoiceConversation(exchange) }) {
+      VStack(alignment: .leading, spacing: 2) {
+        Text(exchange.displayTitle)
+          .font(appUIFont(size: bodyFontSize))
+          .foregroundColor(Self.textPrimary)
+          .lineLimit(1)
+        Text(exchange.assistantResponse)
+          .font(appUIFont(size: subtextFontSize))
+          .foregroundColor(Self.textSecondary)
+          .lineLimit(2)
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .contentShape(Rectangle())
+      .padding(.horizontal, 10)
+      .padding(.vertical, 6)
+    }
+    .buttonStyle(.plain)
+    .help(exchange.displayTitle)
+    .background(
+      RoundedRectangle(cornerRadius: 7, style: .continuous)
+        .fill(isActive ? Self.activeRow : Color.clear)
+    )
+    .padding(.horizontal, 6)
+    .contextMenu {
+      Button("Rename…") {
+        renameDraft = exchange.displayTitle
+        renameTarget = .voice(exchange.id)
+      }
+      Button("Delete", role: .destructive) {
+        deleteTarget = .voice(exchange.id)
+      }
+    }
+  }
+
+  private func openVoiceConversation(_ exchange: VoiceConversationExchange) {
+    guard let sessionID = UUID(uuidString: exchange.conversationID) else { return }
+    companion.selectCodexAgentSession(sessionID)
   }
 
   private func row(session: CodexAgentSession, isArchived: Bool) -> some View {
@@ -262,30 +373,44 @@ struct ConversationSidebarView: View {
         .fill(isActive ? Self.activeRow : Color.clear)
     )
     .padding(.horizontal, 6)
+    .contextMenu {
+      Button("Rename…") {
+        renameDraft = session.title
+        renameTarget = .session(session.id)
+      }
+      Button("Delete", role: .destructive) {
+        deleteTarget = .session(session.id)
+      }
+    }
   }
 
-  private var footer: some View {
-    HStack(spacing: 10) {
-      Circle()
-        .fill(Color(red: 0.30, green: 0.55, blue: 0.95))
-        .frame(width: 26, height: 26)
-        .overlay(
-          Text("J")
-            .font(appUIFont(size: max(12, bodyFontSize - 1), weight: .semibold))
-            .foregroundColor(.white)
-        )
-      VStack(alignment: .leading, spacing: 0) {
-        Text("Jason Kneen")
-          .font(appUIFont(size: max(12, bodyFontSize - 1), weight: .semibold))
-          .foregroundColor(Self.textPrimary)
-      }
-      Spacer()
-      Image(systemName: "ellipsis")
-        .font(appUIFont(size: max(11, subtextFontSize), weight: .medium))
-        .foregroundColor(Self.textSecondary)
+  private func applyRename() {
+    defer {
+      renameTarget = nil
+      renameDraft = ""
     }
-    .padding(.horizontal, 12)
-    .padding(.vertical, 10)
+    guard let target = renameTarget else { return }
+    let trimmed = renameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return }
+    switch target {
+    case .session(let id):
+      companion.renameSession(id, to: trimmed)
+    case .voice(let id):
+      companion.renameVoiceExchange(id, to: trimmed)
+    }
+  }
+
+  private func applyDelete() {
+    defer {
+      deleteTarget = nil
+    }
+    guard let target = deleteTarget else { return }
+    switch target {
+    case .session(let id):
+      companion.deleteSession(id)
+    case .voice(let id):
+      companion.deleteVoiceExchange(id)
+    }
   }
 
   private func toggleArchived() {
@@ -302,5 +427,56 @@ struct ConversationSidebarView: View {
       await Task.yield()
       _ = companion.createAndSelectNewCodexAgentSession()
     }
+  }
+}
+
+/// Gemini-style sidebar glyph: rounded window outline with a vertical divider
+/// near the left and the left chamber filled.
+struct KlickSidebarGlyph: View {
+  var size: CGFloat = 18
+  var tint: Color = .primary
+
+  var body: some View {
+    let height = size * 0.82
+    let lineWidth = max(1.4, size * 0.085)
+    let radius = size * 0.22
+    let dividerX = size * 0.36
+
+    ZStack(alignment: .topLeading) {
+      Rectangle()
+        .fill(tint)
+        .frame(width: dividerX - lineWidth / 2, height: height - 2 * lineWidth)
+        .offset(x: lineWidth, y: lineWidth)
+      Rectangle()
+        .fill(tint)
+        .frame(width: lineWidth, height: height - 2 * lineWidth)
+        .offset(x: dividerX - lineWidth / 2, y: lineWidth)
+      RoundedRectangle(cornerRadius: radius, style: .continuous)
+        .strokeBorder(tint, lineWidth: lineWidth)
+    }
+    .frame(width: size, height: height)
+    .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+  }
+}
+
+/// Circular sidebar toggle button (soft circle on hover).
+struct KlickSidebarToggleButton: View {
+  var tint: Color
+  var diameter: CGFloat = 40
+  var glyphSize: CGFloat = 20
+  var help: String = ""
+  var action: () -> Void
+  @State private var isHovering = false
+
+  var body: some View {
+    Button(action: action) {
+      KlickSidebarGlyph(size: glyphSize, tint: tint)
+        .frame(width: diameter, height: diameter)
+        .background(Circle().fill(tint.opacity(isHovering ? 0.12 : 0.0)))
+        .contentShape(Circle())
+    }
+    .buttonStyle(.plain)
+    .onHover { isHovering = $0 }
+    .help(help)
   }
 }

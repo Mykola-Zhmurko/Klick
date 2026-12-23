@@ -370,7 +370,7 @@ final class OpenClickyCameraCaptureController: NSObject, ObservableObject, AVCap
             throw NSError(
                 domain: "OpenClickyCameraCaptureController",
                 code: -3,
-                userInfo: [NSLocalizedDescriptionKey: "OpenClicky could not attach the selected camera."]
+                userInfo: [NSLocalizedDescriptionKey: "Klick could not attach the selected camera."]
             )
         }
         session.addInput(input)
@@ -384,7 +384,7 @@ final class OpenClickyCameraCaptureController: NSObject, ObservableObject, AVCap
             throw NSError(
                 domain: "OpenClickyCameraCaptureController",
                 code: -4,
-                userInfo: [NSLocalizedDescriptionKey: "OpenClicky could not attach camera frame output."]
+                userInfo: [NSLocalizedDescriptionKey: "Klick could not attach camera frame output."]
             )
         }
         session.addOutput(output)

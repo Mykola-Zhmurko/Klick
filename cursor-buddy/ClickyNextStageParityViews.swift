@@ -10,22 +10,22 @@ struct ClickyKnowledgeIndexSummaryView: View {
         VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 8) {
                 Image(systemName: "books.vertical.fill")
-                    .font(.system(size: 12, weight: .semibold))
+                    .clickyInterfaceFont(size: 12, weight: .semibold)
                     .foregroundColor(DS.Colors.accentText)
                     .frame(width: 16)
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Bundled knowledge")
-                        .font(.system(size: 11, weight: .semibold))
+                        .clickyInterfaceFont(size: 11, weight: .semibold)
                         .foregroundColor(DS.Colors.textSecondary)
                     Text("\(index.articles.count) wiki pages • \(index.skills.count) skills")
-                        .font(.system(size: 10))
+                        .clickyInterfaceFont(size: 10)
                         .foregroundColor(DS.Colors.textTertiary)
                 }
                 Spacer()
 
                 Button(action: openMemory) {
                     Image(systemName: "arrow.up.right.square")
-                        .font(.system(size: 11, weight: .semibold))
+                        .clickyInterfaceFont(size: 11, weight: .semibold)
                         .foregroundColor(DS.Colors.textSecondary)
                         .frame(width: 24, height: 24)
                         .background(Circle().fill(Color.white.opacity(0.08)))
@@ -38,7 +38,7 @@ struct ClickyKnowledgeIndexSummaryView: View {
                 HStack(spacing: 5) {
                     ForEach(Array(index.skills.prefix(3))) { skill in
                         Text(skill.identifier)
-                            .font(.system(size: 9, weight: .semibold))
+                            .clickyInterfaceFont(size: 9, weight: .semibold)
                             .foregroundColor(DS.Colors.textTertiary)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 3)
@@ -67,10 +67,10 @@ struct ClickyPermissionGuideSection: View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(viewState.headline)
-                    .font(.system(size: 12, weight: .bold))
+                    .clickyInterfaceFont(size: 12, weight: .bold)
                     .foregroundColor(DS.Colors.textSecondary)
                 Text(viewState.summary)
-                    .font(.system(size: 10))
+                    .clickyInterfaceFont(size: 10)
                     .foregroundColor(DS.Colors.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -79,23 +79,23 @@ struct ClickyPermissionGuideSection: View {
                 ForEach(viewState.steps) { step in
                     HStack(spacing: 8) {
                         Image(systemName: step.systemImageName)
-                            .font(.system(size: 11, weight: .medium))
+                            .clickyInterfaceFont(size: 11, weight: .medium)
                             .foregroundColor(step.status == .granted ? DS.Colors.success : DS.Colors.warning)
                             .frame(width: 15)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(step.title)
-                                .font(.system(size: 11, weight: .semibold))
+                                .clickyInterfaceFont(size: 11, weight: .semibold)
                                 .foregroundColor(DS.Colors.textSecondary)
                             if viewState.primaryStep?.kind == step.kind {
                                 Text(step.detail)
-                                    .font(.system(size: 9))
+                                    .clickyInterfaceFont(size: 9)
                                     .foregroundColor(DS.Colors.textTertiary)
                                     .lineLimit(2)
                             }
                         }
                         Spacer()
                         Text(step.status == .granted ? "Granted" : "Needed")
-                            .font(.system(size: 9, weight: .bold))
+                            .clickyInterfaceFont(size: 9, weight: .bold)
                             .foregroundColor(step.status == .granted ? DS.Colors.success : DS.Colors.warning)
                     }
                     .padding(.vertical, 4)
@@ -108,7 +108,7 @@ struct ClickyPermissionGuideSection: View {
                         Image(systemName: "gearshape")
                         Text("Open \(primaryStep.title)")
                     }
-                    .font(.system(size: 11, weight: .bold))
+                    .clickyInterfaceFont(size: 11, weight: .bold)
                     .foregroundColor(DS.Colors.textOnAccent)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 7)
@@ -239,7 +239,7 @@ struct ClickyResponseCardCompactView: View {
         VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .top, spacing: 10) {
                 Text(card.displayTitle)
-                    .font(.system(size: 10, weight: .heavy, design: .rounded))
+                    .clickyInterfaceFont(size: 10, weight: .heavy, design: .rounded)
                     .foregroundColor(DS.Colors.textSecondary.opacity(0.96))
                     .lineLimit(1)
                     .kerning(0.35)
@@ -249,7 +249,7 @@ struct ClickyResponseCardCompactView: View {
                 if let dismiss = actionHandlers.dismiss {
                     Button(action: dismiss) {
                         Text(card.completionLabel)
-                            .font(.system(size: 9, weight: .semibold))
+                            .clickyInterfaceFont(size: 9, weight: .semibold)
                             .foregroundColor(DS.Colors.accentText)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5)
@@ -260,7 +260,7 @@ struct ClickyResponseCardCompactView: View {
                     .help("Dismiss")
                 } else {
                     Text(card.completionLabel)
-                        .font(.system(size: 9, weight: .semibold))
+                        .clickyInterfaceFont(size: 9, weight: .semibold)
                         .foregroundColor(DS.Colors.accentText)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
@@ -270,7 +270,7 @@ struct ClickyResponseCardCompactView: View {
                 if let dismiss = actionHandlers.dismiss {
                     Button(action: dismiss) {
                         Image(systemName: "xmark")
-                            .font(.system(size: 10, weight: .bold))
+                            .clickyInterfaceFont(size: 10, weight: .bold)
                             .foregroundColor(DS.Colors.textTertiary)
                             .frame(width: 24, height: 24)
                             .background(Circle().fill(Color.white.opacity(0.08)))
@@ -284,7 +284,7 @@ struct ClickyResponseCardCompactView: View {
             if let displayText = sanitizedDisplayText(card.displayText) {
                 ScrollView(.vertical, showsIndicators: false) {
                     Text(displayText)
-                        .font(.system(size: 15, weight: .medium))
+                        .clickyInterfaceFont(size: 15, weight: .medium)
                         .foregroundColor(DS.Colors.textPrimary)
                         .lineSpacing(4)
                         .lineLimit(nil)
@@ -398,10 +398,10 @@ struct ClickyResponseCardCompactView: View {
             HStack(spacing: 7) {
                 if let systemImageName {
                     Image(systemName: systemImageName)
-                        .font(.system(size: 10, weight: .semibold))
+                        .clickyInterfaceFont(size: 10, weight: .semibold)
                 }
                 Text(title)
-                    .font(.system(size: 10, weight: .semibold))
+                    .clickyInterfaceFont(size: 10, weight: .semibold)
                     .lineLimit(1)
                     .minimumScaleFactor(0.82)
             }
@@ -436,16 +436,16 @@ struct ClickyHandoffQueueView: View {
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: queuedRegion == nil ? "rectangle.dashed" : "rectangle.and.hand.point.up.left.fill")
-                .font(.system(size: 12, weight: .semibold))
+                .clickyInterfaceFont(size: 12, weight: .semibold)
                 .foregroundColor(queuedRegion == nil ? DS.Colors.textTertiary : DS.Colors.accentText)
                 .frame(width: 16)
 
             VStack(alignment: .leading, spacing: 1) {
                 Text("Handoff")
-                    .font(.system(size: 11, weight: .semibold))
+                    .clickyInterfaceFont(size: 11, weight: .semibold)
                     .foregroundColor(DS.Colors.textSecondary)
                 Text(subtitle)
-                    .font(.system(size: 10))
+                    .clickyInterfaceFont(size: 10)
                     .foregroundColor(DS.Colors.textTertiary)
                     .lineLimit(1)
             }

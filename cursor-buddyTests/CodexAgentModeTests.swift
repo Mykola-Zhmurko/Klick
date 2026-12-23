@@ -101,7 +101,7 @@ struct CodexAgentModeTests {
         let template = ClickyCodexConfigTemplate(
             model: "openclicky-local-mlx-community-llama-3.2-3b-instruct-4bit",
             reasoningEffort: "medium",
-            workerBaseURL: ClickyCodexBackend.openClickyLocalModelBaseURL,
+            workerBaseURL: URL(string: "http://127.0.0.1:32124")!,
             includeOpenAIDeveloperDocsMCP: false
         )
 
@@ -673,9 +673,9 @@ struct CodexAgentModeTests {
         #expect(
             ClickyCodexBackend.resolvedModelID(
                 for: "openclicky-local-model",
-                workerBaseURL: ClickyCodexBackend.openClickyLocalModelBaseURL,
+                workerBaseURL: URL(string: "http://127.0.0.1:32124")!,
                 customModelID: "deepseek-flash"
-            ) == "openclicky-local-model"
+            ) == "deepseek-flash"
         )
     }
 

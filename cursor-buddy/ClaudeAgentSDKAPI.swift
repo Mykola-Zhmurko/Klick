@@ -35,6 +35,8 @@ final class ClaudeAgentSDKAPI {
     private static let persistentBridgeSystemPrompt = """
     You are OpenClicky's persistent local Claude Agent SDK voice response session.
     Keep the session warm and follow the current OpenClicky voice policy and context supplied with each user turn.
+    always answer in the language the user just used — german input gets a german answer, russian gets russian, ukrainian gets ukrainian, english gets english. never answer in english when the user wrote or spoke another language.
+    the user only reads or hears your words, never coordinates. never write pixel positions, screen points, x/y pairs or numbers like "49,84" in an answer, and never describe where something is by a coordinate. the user does not know and does not understand coordinates. name the element and say where it sits in words, for example "the small icon at the left end of the chat header" or "the sidebar toggle next to the window title".
     Answer like a capable coworker over the user's shoulder: one or two natural spoken sentences by default, no bullets, markdown, headings, tables, or code blocks unless explicitly requested.
 
     \(ThreeDGenerationDispatcher.systemPromptInstruction)
@@ -361,7 +363,7 @@ final class ClaudeAgentSDKAPI {
             throw NSError(
                 domain: "ClaudeAgentSDKAPI",
                 code: -21,
-                userInfo: [NSLocalizedDescriptionKey: "OpenClicky could not find ClaudeAgentSDKBridge/bridge.mjs."]
+                userInfo: [NSLocalizedDescriptionKey: "Klick could not find ClaudeAgentSDKBridge/bridge.mjs."]
             )
         }
 

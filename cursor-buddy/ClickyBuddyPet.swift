@@ -29,6 +29,8 @@ nonisolated enum ClickyBuddyPetAtlas {
     static let rows: Int = 9
     static let totalWidth: Int = cellWidth * columns   // 1536
     static let totalHeight: Int = cellHeight * rows    // 1872
+    static let spriteVersion2RowCount: Int = 11
+    static let allowedRowCounts: [Int] = [rows, spriteVersion2RowCount]
 }
 
 // MARK: - Animation rows
@@ -117,12 +119,27 @@ nonisolated final class ClickyBuddyPet: Identifiable, Equatable {
 
 // MARK: - Loader
 
-nonisolated enum ClickyBuddyPetLoaderError: Error {
+nonisolated enum ClickyBuddyPetLoaderError: LocalizedError {
     case missingManifest
     case malformedManifest(underlying: Error)
     case missingSpritesheet
     case spritesheetDecodeFailed
     case spritesheetUnexpectedSize(width: Int, height: Int)
+
+    var errorDescription: String? {
+        switch self {
+        case .missingManifest:
+            return "Pet bundle is missing pet.json."
+        case .malformedManifest:
+            return "Pet manifest (pet.json) is malformed."
+        case .missingSpritesheet:
+            return "Pet bundle is missing its spritesheet."
+        case .spritesheetDecodeFailed:
+            return "Pet spritesheet could not be decoded."
+        case .spritesheetUnexpectedSize(let width, let height):
+            return "Unsupported pet spritesheet size (\(width)x\(height))."
+        }
+    }
 }
 
 nonisolated enum ClickyBuddyPetLoader {
@@ -173,8 +190,11 @@ nonisolated enum ClickyBuddyPetLoader {
 
         // Validate atlas size once — a wrong-sized sheet would silently
         // mis-slice every frame, so fail loudly instead.
-        if image.width != ClickyBuddyPetAtlas.totalWidth ||
-            image.height != ClickyBuddyPetAtlas.totalHeight {
+        // Height must be a positive multiple of cellHeight; v2 appends two look-direction rows which this renderer ignores.
+        let isValidHeight = image.height > 0 &&
+            image.height.isMultiple(of: ClickyBuddyPetAtlas.cellHeight) &&
+            ClickyBuddyPetAtlas.allowedRowCounts.contains(image.height / ClickyBuddyPetAtlas.cellHeight)
+        if image.width != ClickyBuddyPetAtlas.totalWidth || !isValidHeight {
             throw ClickyBuddyPetLoaderError.spritesheetUnexpectedSize(
                 width: image.width, height: image.height
             )
@@ -319,6 +339,52 @@ final class ClickyBuddyPetLibrary: ObservableObject {
     func refreshNow() {
         scheduleMirror(delay: 0)
         scheduleRefresh(delay: 0)
+    }
+
+    /// Deletes the pet bundle folder from the canonical library and from the mirror source (when present), then reloads.
+    @discardableResult
+    func remove(_ pet: ClickyBuddyPet) -> Bool {
+        let fm = FileManager.default
+        let rootPath = petsRootURL.standardizedFileURL.path
+        let rootPrefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
+        let bundleURL = pet.bundleURL.standardizedFileURL
+        let bundlePath = bundleURL.path
+
+        guard bundlePath.hasPrefix(rootPrefix), bundlePath != rootPath else {
+            NSLog("[ClickyBuddyPetLibrary] refusing to remove pet outside library: %@", bundlePath)
+            return false
+        }
+
+        var deletedAny = false
+        do {
+            if let mirrorRoot = mirrorSourceURL {
+                let mirrorRootPath = mirrorRoot.standardizedFileURL.path
+                let mirrorPrefix = mirrorRootPath.hasSuffix("/") ? mirrorRootPath : mirrorRootPath + "/"
+                let mirrorCandidate = mirrorRoot
+                    .appendingPathComponent(bundleURL.lastPathComponent, isDirectory: true)
+                    .standardizedFileURL
+                var isDir: ObjCBool = false
+                if mirrorCandidate.path.hasPrefix(mirrorPrefix),
+                   mirrorCandidate.path != mirrorRootPath,
+                   fm.fileExists(atPath: mirrorCandidate.path, isDirectory: &isDir),
+                   isDir.boolValue {
+                    try fm.removeItem(at: mirrorCandidate)
+                    deletedAny = true
+                }
+            }
+
+            if fm.fileExists(atPath: bundlePath) {
+                try fm.removeItem(at: bundleURL)
+                deletedAny = true
+            }
+        } catch {
+            NSLog("[ClickyBuddyPetLibrary] failed to remove pet %@: %@", pet.id, String(describing: error))
+            return false
+        }
+
+        guard deletedAny else { return false }
+        refreshNow()
+        return true
     }
 
     // MARK: - Private

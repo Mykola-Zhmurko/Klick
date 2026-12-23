@@ -481,6 +481,68 @@ nonisolated enum OpenClickyResponseCaptionFont: String, CaseIterable, Identifiab
     }
 }
 
+/// Four-step size for Klick's interface labels and messages.
+nonisolated enum OpenClickyInterfaceTextSize: String, CaseIterable, Identifiable {
+    case small
+    case medium
+    case large
+    case extraLarge
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .small: return "Small"
+        case .medium: return "Medium"
+        case .large: return "Large"
+        case .extraLarge: return "Extra Large"
+        }
+    }
+
+    var scale: CGFloat {
+        switch self {
+        case .small: return 0.88
+        case .medium: return 1.0
+        case .large: return 1.15
+        case .extraLarge: return 1.30
+        }
+    }
+
+    static var fallback: OpenClickyInterfaceTextSize { .medium }
+
+    static func resolved(_ rawValue: String) -> OpenClickyInterfaceTextSize {
+        OpenClickyInterfaceTextSize(rawValue: rawValue) ?? .fallback
+    }
+
+    static func scaled(_ baseSize: CGFloat, rawValue: String) -> CGFloat {
+        max(6, baseSize * resolved(rawValue).scale)
+    }
+}
+
+/// Font that follows the "Interface text size" setting and re-renders when it changes.
+private struct OpenClickyInterfaceFontModifier: ViewModifier {
+    let size: CGFloat
+    let weight: Font.Weight
+    let design: Font.Design
+    @AppStorage(AppBundleConfiguration.userInterfaceTextSizeDefaultsKey) private var interfaceTextSizeRawValue = OpenClickyInterfaceTextSize.fallback.rawValue
+
+    func body(content: Content) -> some View {
+        content.font(
+            .system(
+                size: OpenClickyInterfaceTextSize.scaled(size, rawValue: interfaceTextSizeRawValue),
+                weight: weight,
+                design: design
+            )
+        )
+    }
+}
+
+extension View {
+    func clickyInterfaceFont(size: CGFloat, weight: Font.Weight = .regular, design: Font.Design = .default) -> some View {
+        modifier(OpenClickyInterfaceFontModifier(size: size, weight: weight, design: design))
+    }
+}
+
 enum BuddyNavigationMode {
     /// Default — buddy follows the mouse cursor with spring animation
     case followingCursor
@@ -522,7 +584,7 @@ struct BlueCursorView: View {
         let localX = mouseLocation.x - screenFrame.origin.x
         let localY = screenFrame.height - (mouseLocation.y - screenFrame.origin.y)
         _cursorPosition = State(initialValue: CGPoint(x: localX + 35, y: localY + 25))
-        _isCursorOnThisScreen = State(initialValue: screenFrame.contains(mouseLocation))
+        _isCursorOnThisScreen = State(initialValue: Self.isMouseLocation(mouseLocation, onScreenWithFrame: screenFrame))
     }
     @State private var welcomeTypingTimer: Timer?
     /// High-priority background timer that drives cursor tracking. Held
@@ -643,7 +705,7 @@ struct BlueCursorView: View {
         )
     }
 
-    private let fullWelcomeMessage = "hey! i'm clicky"
+    private let fullWelcomeMessage = "hey! i'm Klick"
     private var overlayCursorColor: Color {
         (ClickyAccentTheme(rawValue: selectedAccentThemeID) ?? .mint).cursorColor
     }
@@ -655,24 +717,15 @@ struct BlueCursorView: View {
         min(max(voiceResponseCaptionOpacity, 0.55), 1.0)
     }
 
-    private let navigationPointerPhrases = [
-        "right here!",
-        "this one!",
-        "over here!",
-        "click this!",
-        "here it is!",
-        "found it!"
-    ]
-
     var body: some View {
         ZStack {
             // Nearly transparent background (helps with compositing)
             Color.black.opacity(0.001)
 
             // Welcome speech bubble (first launch only)
-            if isCursorOnThisScreen && showWelcome && !welcomeText.isEmpty {
+            if isCursorOnThisScreen && !cursorState.isKlickTourActive && showWelcome && !welcomeText.isEmpty {
                 Text(welcomeText)
-                    .font(.system(size: 11, weight: .medium))
+                    .clickyInterfaceFont(size: 11, weight: .medium)
                     .foregroundColor(captionBubbleTextColor)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
@@ -702,7 +755,7 @@ struct BlueCursorView: View {
             // glow that settles, creating a "materializing" effect.
             if buddyNavigationMode == .pointingAtTarget && !navigationBubbleText.isEmpty {
                 Text(navigationBubbleText)
-                    .font(.system(size: 11, weight: .medium))
+                    .clickyInterfaceFont(size: 11, weight: .medium)
                     .foregroundColor(captionBubbleTextColor)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
@@ -757,18 +810,7 @@ struct BlueCursorView: View {
             }
 
             if !circleSelectPointsOnThisScreen.isEmpty {
-                circleSelectLiveTrail(
-                    circleSelectPointsOnThisScreen,
-                    dimmed: cursorState.circleSelectSnappedRect != nil
-                )
-            }
-
-            if let snappedRect = cursorState.circleSelectSnappedRect,
-               snappedRect.intersects(screenFrame) {
-                circleSelectSnappedHighlight(
-                    snappedRect,
-                    label: cursorState.circleSelectSnapLabel
-                )
+                circleSelectLiveTrail(circleSelectPointsOnThisScreen)
             }
 
             if shouldShowAgentTaskBubble,
@@ -782,7 +824,7 @@ struct BlueCursorView: View {
                 )
 
                 Text(agentTaskBubbleText)
-                    .font(.system(size: 11, weight: .semibold))
+                    .clickyInterfaceFont(size: 11, weight: .semibold)
                     .foregroundColor(captionBubbleTextColor)
                     .lineLimit(3)
                     .multilineTextAlignment(.leading)
@@ -901,7 +943,7 @@ struct BlueCursorView: View {
         .onAppear {
             // Set initial cursor position immediately before starting animation
             let mouseLocation = NSEvent.mouseLocation
-            isCursorOnThisScreen = screenFrame.contains(mouseLocation)
+            isCursorOnThisScreen = Self.isMouseLocation(mouseLocation, onScreenWithFrame: screenFrame)
 
             let swiftUIPosition = convertScreenPointToSwiftUICoordinates(mouseLocation)
             self.cursorPosition = CGPoint(x: swiftUIPosition.x + 35, y: swiftUIPosition.y + 25)
@@ -959,6 +1001,9 @@ struct BlueCursorView: View {
     /// screen isn't the one animating), hide the cursor so only one buddy
     /// is ever visible at a time.
     private var buddyIsVisibleOnThisScreen: Bool {
+        if cursorState.isKlickTourActive {
+            return false
+        }
         switch buddyNavigationMode {
         case .followingCursor:
             // If another screen's BlueCursorView is navigating to an element,
@@ -1000,47 +1045,15 @@ struct BlueCursorView: View {
     }
 
     @ViewBuilder
-    private func circleSelectLiveTrail(_ localPoints: [CGPoint], dimmed: Bool) -> some View {
+    private func circleSelectLiveTrail(_ localPoints: [CGPoint]) -> some View {
         OpenClickyFadingTrailView(
             points: localPoints,
-            color: Color(red: 0.86, green: 0.28, blue: 0.24),
+            color: Color(red: 0.18, green: 0.92, blue: 0.55),
             reduceMotion: accessibilityReduceMotion,
-            overallOpacity: dimmed ? 0.35 : 1.0
+            overallOpacity: 0.55
         )
         .allowsHitTesting(false)
         .accessibilityHidden(true)
-    }
-
-    @ViewBuilder
-    private func circleSelectSnappedHighlight(_ screenRect: CGRect, label: String?) -> some View {
-        let localRect = convertScreenRectToSwiftUICoordinates(screenRect)
-        let trailColor = Color(red: 0.86, green: 0.28, blue: 0.24)
-        ZStack {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(trailColor.opacity(0.10))
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .stroke(trailColor.opacity(0.92), lineWidth: 2.4)
-                .shadow(color: trailColor.opacity(0.55), radius: 8, x: 0, y: 0)
-
-            if let label = label?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty {
-                Text(label)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(
-                        Capsule(style: .continuous)
-                            .fill(Color.black.opacity(0.72))
-                    )
-                    .position(x: localRect.midX, y: max(14, localRect.minY - 14))
-            }
-        }
-        .frame(width: max(1, localRect.width), height: max(1, localRect.height))
-        .position(x: localRect.midX, y: localRect.midY)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-        .transition(.opacity.combined(with: .scale(scale: 0.98)))
-        .animation(accessibilityReduceMotion ? nil : .easeOut(duration: 0.16), value: screenRect)
     }
 
     private var visualGuidanceOverlaysOnThisScreen: [OpenClickyVisualGuidanceOverlay] {
@@ -1146,21 +1159,14 @@ struct BlueCursorView: View {
 
     @ViewBuilder
     private func externalCaption(_ caption: String, at position: CGPoint, color: Color) -> some View {
-        let providerBadge = companionManager.selectedVoiceBackendFamily?.displayName
         let bubblePosition = anchoredBubblePosition(
             for: position,
-            bubbleSize: estimatedExternalCaptionBubbleSize(for: caption, providerBadge: providerBadge),
+            bubbleSize: estimatedExternalCaptionBubbleSize(for: caption),
             horizontalOffset: 12,
             verticalOffset: 20
         )
 
         VStack(alignment: .leading, spacing: 3) {
-            if let providerBadge {
-                Text(providerBadge)
-                    .font(.system(size: 8, weight: .heavy, design: .rounded))
-                    .foregroundColor(captionBubbleTextColor.opacity(0.55))
-                    .tracking(0.4)
-            }
             Text(caption)
                 .font(OpenClickyResponseCaptionFont.resolved(voiceResponseCaptionFontRawValue).swiftUIFont(size: 11, weight: .semibold))
                 .foregroundColor(captionBubbleTextColor)
@@ -1183,7 +1189,7 @@ struct BlueCursorView: View {
         }
     }
 
-    private func estimatedExternalCaptionBubbleSize(for caption: String, providerBadge: String? = nil) -> CGSize {
+    private func estimatedExternalCaptionBubbleSize(for caption: String) -> CGSize {
         let trimmed = caption.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return CGSize(width: 72, height: 28) }
 
@@ -1194,8 +1200,7 @@ struct BlueCursorView: View {
         let rawWidth = CGFloat(trimmed.count) * averageGlyphWidth + horizontalPadding
         let width = min(max(rawWidth, minWidth), maxWidth)
         let lineCount = max(1, Int(ceil(rawWidth / maxWidth)))
-        let badgeHeight: CGFloat = providerBadge == nil ? 0 : 12
-        let height = CGFloat(min(lineCount, 5)) * 15 + 10 + badgeHeight
+        let height = CGFloat(min(lineCount, 5)) * 15 + 10
         return CGSize(width: width, height: height)
     }
 
@@ -1271,16 +1276,20 @@ struct BlueCursorView: View {
     }
 
     private func updateCursorTracking() {
-        // H9: skip the cursor-tracking work when the buddy is hidden on this
-        // screen, so a multi-display setup doesn't pay for per-frame state
-        // writes that produce no visible pixels. Checked here on the main
-        // thread (not in the background timer handler) because this struct's
-        // @State-backed `buddyIsVisibleOnThisScreen` must be read via SwiftUI's
-        // live indirection — capturing `self` in the background closure would
+        // H9: update `isCursorOnThisScreen` before skipping per-frame cursor-
+        // tracking work when the buddy is hidden on this screen, so moving the
+        // pointer onto another display or back from a display edge always
+        // restores visibility. Checked here on the main thread (not in the
+        // background timer handler) because this struct's @State-backed
+        // `buddyIsVisibleOnThisScreen` must be read via SwiftUI's live
+        // indirection — capturing `self` in the background closure would
         // snapshot stale state, and `[weak self]` is illegal on a value type.
-        guard buddyIsVisibleOnThisScreen else { return }
         let mouseLocation = NSEvent.mouseLocation
-        isCursorOnThisScreen = screenFrame.contains(mouseLocation)
+        let nextIsCursorOnThisScreen = Self.isMouseLocation(mouseLocation, onScreenWithFrame: screenFrame)
+        if isCursorOnThisScreen != nextIsCursorOnThisScreen {
+            isCursorOnThisScreen = nextIsCursorOnThisScreen
+        }
+        guard buddyIsVisibleOnThisScreen else { return }
 
         // During forward flight or pointing, the buddy is NOT interrupted by
         // mouse movement — it completes its full animation and return flight.
@@ -1310,6 +1319,16 @@ struct BlueCursorView: View {
         cursorPosition = CGPoint(x: buddyX, y: buddyY)
 
         updatePetAnimationStateForCursorMotion(toX: buddyX)
+    }
+
+    private static func isMouseLocation(_ mouseLocation: CGPoint, onScreenWithFrame screenFrame: CGRect) -> Bool {
+        if screenFrame.contains(mouseLocation) {
+            return true
+        }
+        if NSScreen.screens.contains(where: { $0.frame.contains(mouseLocation) }) {
+            return false
+        }
+        return NSScreen.screen(containingOrNearestTo: mouseLocation)?.frame == screenFrame
     }
 
     // MARK: - Pet animation state derivation
@@ -1535,14 +1554,8 @@ struct BlueCursorView: View {
             return
         }
 
-        // Use custom bubble text from the companion manager (e.g. onboarding demo)
-        // if available, otherwise fall back to a random pointer phrase
-        let pointerPhrase = cursorState.detectedElementBubbleText
-            ?? navigationPointerPhrases.randomElement()
-            ?? "right here!"
-
-        streamNavigationBubbleCharacter(phrase: pointerPhrase, characterIndex: 0) {
-            // All characters streamed — hold for 3 seconds, then fly back
+        let scheduleReturn = {
+            // Hold for 3 seconds, then fly back
             DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
                 guard self.buddyNavigationMode == .pointingAtTarget else { return }
                 self.navigationBubbleOpacity = 0.0
@@ -1551,6 +1564,18 @@ struct BlueCursorView: View {
                     self.startFlyingBackToCursor()
                 }
             }
+        }
+
+        if let pointerPhrase = cursorState.detectedElementBubbleText?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           !pointerPhrase.isEmpty {
+            streamNavigationBubbleCharacter(phrase: pointerPhrase, characterIndex: 0) {
+                scheduleReturn()
+            }
+        } else {
+            navigationBubbleOpacity = 0.0
+            navigationBubbleScale = 1.0
+            scheduleReturn()
         }
     }
 
@@ -1759,75 +1784,21 @@ private struct OpenClickyVisualGuidanceScribbleView: View {
     }
 }
 
-/// Freehand circle-select stroke: smooth path with a comet-style fading tail
-/// (oldest segments nearly invisible, head bright and slightly thicker).
+/// Freehand circle-select stroke: single semi-transparent smooth path with round ends.
 private struct OpenClickyFadingTrailView: View {
     let points: [CGPoint]
     let color: Color
     let reduceMotion: Bool
     var overallOpacity: Double = 1.0
 
-    /// How many point-steps make up each fade band. Smaller = smoother fade.
-    private let pointsPerBand = 3
-    private let minOpacity: Double = 0.08
-    private let maxOpacity: Double = 0.95
-    private let minLineWidth: CGFloat = 2.2
-    private let maxLineWidth: CGFloat = 5.0
-
     var body: some View {
-        let displayPoints = points.count >= 2 ? points : []
-        ZStack(alignment: .topLeading) {
-            if displayPoints.count >= 2 {
-                ForEach(Array(bandRanges(for: displayPoints.count).enumerated()), id: \.offset) { _, range in
-                    let progress = bandProgress(range: range, total: displayPoints.count)
-                    let opacity = (minOpacity + (maxOpacity - minOpacity) * progress) * overallOpacity
-                    let width = minLineWidth + (maxLineWidth - minLineWidth) * CGFloat(progress)
-                    let slice = Array(displayPoints[range])
-                    OpenClickySmoothScribblePath(points: slice)
-                        .stroke(
-                            color.opacity(opacity),
-                            style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round)
-                        )
-                        .shadow(
-                            color: color.opacity(reduceMotion ? opacity * 0.15 : opacity * 0.55),
-                            radius: reduceMotion ? 1.5 : (2.5 + 4.5 * progress),
-                            x: 0,
-                            y: 0
-                        )
-                }
-            }
-
-            if let last = displayPoints.last, overallOpacity > 0.5 {
-                Circle()
-                    .fill(color.opacity(0.95 * overallOpacity))
-                    .frame(width: 8, height: 8)
-                    .shadow(color: color.opacity(0.75 * overallOpacity), radius: 5, x: 0, y: 0)
-                    .position(last)
-            }
+        if points.count >= 2 {
+            OpenClickySmoothScribblePath(points: points)
+                .stroke(
+                    color.opacity(overallOpacity),
+                    style: StrokeStyle(lineWidth: 5.0, lineCap: .round, lineJoin: .round)
+                )
         }
-        .opacity(overallOpacity)
-    }
-
-    /// Overlapping index ranges so band strokes join without gaps.
-    private func bandRanges(for count: Int) -> [Range<Int>] {
-        guard count >= 2 else { return [] }
-        var ranges: [Range<Int>] = []
-        var start = 0
-        while start < count - 1 {
-            let end = min(count, start + pointsPerBand + 1)
-            ranges.append(start..<end)
-            if end >= count { break }
-            // Overlap one point so adjacent bands share a join vertex.
-            start = end - 1
-        }
-        return ranges
-    }
-
-    /// 0 at the oldest end of the stroke, 1 at the newest (head).
-    private func bandProgress(range: Range<Int>, total: Int) -> Double {
-        guard total > 1 else { return 1 }
-        let mid = Double(range.lowerBound + range.upperBound - 1) / 2.0
-        return min(max(mid / Double(total - 1), 0), 1)
     }
 }
 
@@ -2785,7 +2756,7 @@ private struct ClickyAgentDockConversationPreview: View {
     ) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(label)
-                .font(.system(size: 10, weight: .heavy, design: .rounded))
+                .clickyInterfaceFont(size: 10, weight: .heavy, design: .rounded)
                 .foregroundColor(labelColor)
                 .kerning(0.4)
 
@@ -2808,7 +2779,7 @@ private struct ClickyAgentDockConversationPreview: View {
     /// `lineLimit(nil)` let it wrap so the user sees exactly what was sent.
     private var userBubbleText: some View {
         Text(fullUserInstruction)
-            .font(.system(size: 13, weight: .medium))
+            .clickyInterfaceFont(size: 13, weight: .medium)
             .foregroundColor(DS.Colors.textPrimary)
             .lineLimit(nil)
             .fixedSize(horizontal: false, vertical: true)
@@ -2826,16 +2797,16 @@ private struct ClickyAgentDockConversationPreview: View {
                 ClickyThinkingDots(tint: item.accentTheme.cursorColor)
             case .done:
                 Text("Done.")
-                    .font(.system(size: 13, weight: .semibold))
+                    .clickyInterfaceFont(size: 13, weight: .semibold)
                     .foregroundColor(item.accentTheme.cursorColor)
             case .failed:
                 Text("Stopped.")
-                    .font(.system(size: 13, weight: .medium))
+                    .clickyInterfaceFont(size: 13, weight: .medium)
                     .foregroundColor(DS.Colors.textPrimary)
             }
         } else {
             Text(trimmedCaption)
-                .font(.system(size: 13, weight: .medium))
+                .clickyInterfaceFont(size: 13, weight: .medium)
                 .foregroundColor(DS.Colors.textPrimary)
                 .lineLimit(nil)
                 .fixedSize(horizontal: false, vertical: true)
@@ -3121,12 +3092,17 @@ final class ClickyAgentDockWindowManager {
 @MainActor
 class OverlayWindowManager {
     private static let raiseDebounceNanoseconds: UInt64 = 100_000_000
+    private static let mouseMovedCheckThrottleInterval: TimeInterval = 0.25
 
     private var overlayWindows: [OverlayWindow] = []
     private weak var companionManager: CompanionManager?
     private var displayConfigurationObserver: NSObjectProtocol?
     private var workspaceOrderingObservers: [NSObjectProtocol] = []
     private var applicationOrderingObservers: [NSObjectProtocol] = []
+    private var mouseMovedGlobalMonitor: Any?
+    private var mouseMovedLocalMonitor: Any?
+    private var lastMouseMovedCheckTimestamp: TimeInterval = 0
+    private var lastHoveredWindowNumber: Int?
     private var pendingRaiseTask: Task<Void, Never>?
     private var interactivityTimer: Timer?
     var hasShownOverlayBefore = false
@@ -3156,6 +3132,12 @@ class OverlayWindowManager {
         }
         for observer in applicationOrderingObservers {
             NotificationCenter.default.removeObserver(observer)
+        }
+        if let mouseMovedGlobalMonitor {
+            NSEvent.removeMonitor(mouseMovedGlobalMonitor)
+        }
+        if let mouseMovedLocalMonitor {
+            NSEvent.removeMonitor(mouseMovedLocalMonitor)
         }
     }
 
@@ -3238,6 +3220,19 @@ class OverlayWindowManager {
                 }
             }
         }
+
+        mouseMovedGlobalMonitor = NSEvent.addGlobalMonitorForEvents(matching: .mouseMoved) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.handleMouseMovedForOverlayOrdering()
+            }
+        }
+
+        mouseMovedLocalMonitor = NSEvent.addLocalMonitorForEvents(matching: .mouseMoved) { [weak self] event in
+            Task { @MainActor [weak self] in
+                self?.handleMouseMovedForOverlayOrdering()
+            }
+            return event
+        }
     }
 
     private func stopOrderingObservers() {
@@ -3255,6 +3250,47 @@ class OverlayWindowManager {
             defaultCenter.removeObserver(observer)
         }
         applicationOrderingObservers.removeAll()
+
+        if let monitor = mouseMovedGlobalMonitor {
+            NSEvent.removeMonitor(monitor)
+            mouseMovedGlobalMonitor = nil
+        }
+        if let monitor = mouseMovedLocalMonitor {
+            NSEvent.removeMonitor(monitor)
+            mouseMovedLocalMonitor = nil
+        }
+        lastMouseMovedCheckTimestamp = 0
+        lastHoveredWindowNumber = nil
+    }
+
+    private func handleMouseMovedForOverlayOrdering() {
+        guard !overlayWindows.isEmpty else { return }
+
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - lastMouseMovedCheckTimestamp >= Self.mouseMovedCheckThrottleInterval else {
+            return
+        }
+        lastMouseMovedCheckTimestamp = now
+
+        let currentWindowNumber = windowNumberUnderPointer(at: NSEvent.mouseLocation)
+        guard currentWindowNumber != lastHoveredWindowNumber else {
+            return
+        }
+        lastHoveredWindowNumber = currentWindowNumber
+        raiseOverlayWindows()
+    }
+
+    private func windowNumberUnderPointer(at point: CGPoint) -> Int {
+        let overlayNumbers = Set(overlayWindows.map(\.windowNumber))
+        var belowWindowNumber = 0
+        for _ in 0..<(overlayNumbers.count + 1) {
+            let candidate = NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: belowWindowNumber)
+            if candidate == 0 || !overlayNumbers.contains(candidate) {
+                return candidate
+            }
+            belowWindowNumber = candidate
+        }
+        return 0
     }
 
     private func scheduleRaiseOverlayWindows() {
@@ -3327,5 +3363,887 @@ class OverlayWindowManager {
     private func refreshOverlayWindowsForCurrentScreens() {
         guard !overlayWindows.isEmpty, let companionManager else { return }
         showOverlay(onScreens: NSScreen.screens, companionManager: companionManager)
+    }
+}
+
+// MARK: - Klick Guided Tour Anchors & Overlay
+
+extension Notification.Name {
+    static let openClickyTourRefreshAnchors = Notification.Name("openClickyTourRefreshAnchors")
+}
+
+enum KlickTourAnchor: Hashable {
+    case notchInput
+    case notchOpenWindowButton
+    case panelInput
+    case panelModes
+    case panelHistory
+    case menuBarIcon
+    case settingsModelGroup
+    case settingsAppearanceSection
+    case settingsVoiceSection
+    case settingsPermissionsSection
+    case panelSettingsButton
+    case settingsSidebarBasic
+    case settingsSidebarAppearance
+    case settingsSidebarModels
+    case settingsSidebarAgents
+    case settingsSidebarIntegrations
+    case settingsSidebarSystem
+}
+
+@MainActor
+final class KlickTourAnchorStore {
+    static let shared = KlickTourAnchorStore()
+
+    private var rects: [KlickTourAnchor: CGRect] = [:]
+
+    private init() {}
+
+    func set(_ anchor: KlickTourAnchor, screenRect: CGRect) {
+        guard !screenRect.isNull,
+              !screenRect.isEmpty,
+              screenRect.width > 0,
+              screenRect.height > 0,
+              screenRect.origin.x.isFinite,
+              screenRect.origin.y.isFinite else {
+            return
+        }
+        rects[anchor] = screenRect
+    }
+
+    func screenRect(for anchor: KlickTourAnchor) -> CGRect? {
+        rects[anchor]
+    }
+
+    func remove(_ anchor: KlickTourAnchor) {
+        rects.removeValue(forKey: anchor)
+    }
+
+    func clear() {
+        rects.removeAll()
+    }
+
+    func waitForScreenRect(_ anchor: KlickTourAnchor, timeout: TimeInterval) async -> CGRect? {
+        if let rect = screenRect(for: anchor) {
+            return rect
+        }
+        let deadline = Date().addingTimeInterval(max(0, timeout))
+        while Date() < deadline {
+            if Task.isCancelled { return nil }
+            try? await Task.sleep(nanoseconds: 40_000_000)
+            if let rect = screenRect(for: anchor) {
+                return rect
+            }
+        }
+        return screenRect(for: anchor)
+    }
+}
+
+extension View {
+    func klickTourAnchor(_ anchor: KlickTourAnchor) -> some View {
+        modifier(KlickTourAnchorModifier(anchor: anchor))
+    }
+}
+
+private struct KlickTourAnchorModifier: ViewModifier {
+    let anchor: KlickTourAnchor
+    @State private var hostWindow: NSWindow?
+    @State private var lastGlobalFrame: CGRect = .zero
+
+    func body(content: Content) -> some View {
+        content
+            .background(
+                GeometryReader { proxy in
+                    let globalFrame = proxy.frame(in: .global)
+                    ZStack {
+                        Color.clear
+                        KlickTourWindowProbe { window in
+                            hostWindow = window
+                            reportAnchor(globalFrame: lastGlobalFrame.isEmpty ? globalFrame : lastGlobalFrame, window: window)
+                        }
+                    }
+                    .allowsHitTesting(false)
+                    .onAppear {
+                        lastGlobalFrame = globalFrame
+                        reportAnchor(globalFrame: globalFrame, window: hostWindow)
+                    }
+                    .onChange(of: globalFrame) { _, newFrame in
+                        lastGlobalFrame = newFrame
+                        reportAnchor(globalFrame: newFrame, window: hostWindow)
+                    }
+                    .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResizeNotification)) { notification in
+                        guard let window = hostWindow, (notification.object as? NSWindow) === window else { return }
+                        reportAnchor(globalFrame: lastGlobalFrame, window: window)
+                    }
+                    .onReceive(NotificationCenter.default.publisher(for: NSWindow.didMoveNotification)) { notification in
+                        guard let window = hostWindow, (notification.object as? NSWindow) === window else { return }
+                        reportAnchor(globalFrame: lastGlobalFrame, window: window)
+                    }
+                    .onReceive(NotificationCenter.default.publisher(for: .openClickyTourRefreshAnchors)) { _ in
+                        reportAnchor(globalFrame: lastGlobalFrame, window: hostWindow)
+                    }
+                }
+                .allowsHitTesting(false)
+                .onDisappear {
+                    KlickTourAnchorStore.shared.remove(anchor)
+                }
+            )
+    }
+
+    private func reportAnchor(globalFrame g: CGRect, window: NSWindow?) {
+        guard let window, g.width > 0, g.height > 0 else { return }
+        let contentHeight = window.contentLayoutRect.height
+        guard contentHeight > 0 else { return }
+        let windowRect = NSRect(
+            x: g.minX,
+            y: contentHeight - g.maxY,
+            width: g.width,
+            height: g.height
+        )
+        let screenRect = window.convertToScreen(windowRect)
+        KlickTourAnchorStore.shared.set(anchor, screenRect: screenRect)
+    }
+}
+
+private struct KlickTourWindowProbe: NSViewRepresentable {
+    let onWindowResolved: (NSWindow?) -> Void
+
+    final class ProbeNSView: NSView {
+        var onWindowResolved: ((NSWindow?) -> Void)?
+        private weak var lastReportedWindow: NSWindow?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            notifyWindowIfNeeded()
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            nil
+        }
+
+        func notifyWindowIfNeeded() {
+            let currentWindow = window
+            guard currentWindow !== lastReportedWindow else { return }
+            lastReportedWindow = currentWindow
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.onWindowResolved?(self.window)
+            }
+        }
+    }
+
+    func makeNSView(context: Context) -> ProbeNSView {
+        let view = ProbeNSView(frame: .zero)
+        view.onWindowResolved = onWindowResolved
+        return view
+    }
+
+    func updateNSView(_ nsView: ProbeNSView, context: Context) {
+        nsView.onWindowResolved = onWindowResolved
+        nsView.notifyWindowIfNeeded()
+    }
+}
+
+private final class KlickTourOverlayPanel: NSPanel {
+    init(screen: NSScreen) {
+        super.init(
+            contentRect: screen.frame,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        self.isFloatingPanel = true
+        self.becomesKeyOnlyIfNeeded = true
+        self.worksWhenModal = false
+        self.isOpaque = false
+        self.backgroundColor = .clear
+        OpenClickyWindowLevels.applyCursorOverlayLevel(to: self)
+        self.ignoresMouseEvents = true
+        self.collectionBehavior = OverlayWindow.overlayCollectionBehavior
+        self.isReleasedWhenClosed = false
+        self.hasShadow = false
+        self.hidesOnDeactivate = false
+        self.setFrame(screen.frame, display: true)
+    }
+
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+}
+
+private final class KlickTourSkipPanel: NSPanel {
+    init(contentRect: NSRect) {
+        super.init(
+            contentRect: contentRect,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        self.isFloatingPanel = true
+        self.becomesKeyOnlyIfNeeded = true
+        self.worksWhenModal = false
+        self.isOpaque = false
+        self.backgroundColor = .clear
+        OpenClickyWindowLevels.applyCursorOverlayLevel(to: self)
+        self.ignoresMouseEvents = false
+        self.collectionBehavior = OverlayWindow.overlayCollectionBehavior
+        self.isReleasedWhenClosed = false
+        self.hasShadow = false
+        self.hidesOnDeactivate = false
+        self.setFrame(contentRect, display: true)
+    }
+
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+}
+
+@MainActor
+private final class KlickTourOverlayState: ObservableObject {
+    @Published var cursorScreenPoint: CGPoint = .zero
+    @Published var cursorRotationDegrees: Double = 12.0
+    @Published var cursorScale: CGFloat = 1.0
+    @Published var isCursorVisible: Bool = false
+    @Published var isAnimatingFlight: Bool = false
+    @Published var displayedBubbleText: String = ""
+    @Published var bubbleOpacity: Double = 0.0
+    @Published var clickPulseID: UUID?
+    @Published var clickPulseScreenPoint: CGPoint?
+    @Published var isSuppressed: Bool = false
+}
+
+@MainActor
+final class KlickTourOverlayWindowManager {
+    static let shared = KlickTourOverlayWindowManager()
+    static let flightDuration: TimeInterval = 0.55
+
+    var onSkipRequested: (() -> Void)?
+    var onSkipStepRequested: (() -> Void)?
+    private(set) var isShowing: Bool = false
+    private var panels: [KlickTourOverlayPanel] = []
+    private var skipPanels: [KlickTourSkipPanel] = []
+    private let state = KlickTourOverlayState()
+    private var flightTask: Task<Void, Never>?
+    private var bubbleStreamTask: Task<Void, Never>?
+    private var clickPulseClearTask: Task<Void, Never>?
+
+    private init() {}
+
+    func show(on screens: [NSScreen]) {
+        let preservedSkipHandler = onSkipRequested
+        let preservedSkipStepHandler = onSkipStepRequested
+        hide()
+        let targetScreens = screens.isEmpty ? NSScreen.screens : screens
+        guard !targetScreens.isEmpty else { return }
+        onSkipRequested = preservedSkipHandler
+        onSkipStepRequested = preservedSkipStepHandler
+
+        let initialMouse = NSEvent.mouseLocation
+        if targetScreens.contains(where: { $0.frame.contains(initialMouse) }) {
+            state.cursorScreenPoint = initialMouse
+        } else if let primary = targetScreens.first {
+            state.cursorScreenPoint = CGPoint(x: primary.frame.midX, y: primary.frame.midY)
+        }
+        state.cursorRotationDegrees = 12.0
+        state.cursorScale = 1.0
+        state.isCursorVisible = true
+        state.isAnimatingFlight = false
+        state.displayedBubbleText = ""
+        state.bubbleOpacity = 0.0
+        state.clickPulseID = nil
+        state.clickPulseScreenPoint = nil
+        state.isSuppressed = false
+
+        for screen in targetScreens {
+            let panel = KlickTourOverlayPanel(screen: screen)
+            let rootView = KlickTourOverlayView(screenFrame: screen.frame, state: state)
+            let hostingView = NSHostingView(rootView: rootView)
+            hostingView.frame = NSRect(origin: .zero, size: screen.frame.size)
+            hostingView.autoresizingMask = [.width, .height]
+            panel.contentView = hostingView
+            OpenClickyWindowLevels.applyCursorOverlayLevel(to: panel)
+            panel.orderFrontRegardless()
+            panels.append(panel)
+        }
+
+        let skipSize = CGSize(width: 340, height: 34)
+        for screen in targetScreens {
+            let skipOrigin = CGPoint(
+                x: screen.frame.midX - skipSize.width * 0.5,
+                y: screen.frame.minY + 28
+            )
+            let skipRect = NSRect(origin: skipOrigin, size: skipSize)
+            let skipPanel = KlickTourSkipPanel(contentRect: skipRect)
+            let skipView = KlickTourSkipButtonView(
+                onSkipStep: { [weak self] in
+                    Task { @MainActor in
+                        guard let self, self.onSkipStepRequested != nil else { return }
+                        self.onSkipStepRequested?()
+                    }
+                },
+                onSkipTutorial: { [weak self] in
+                    Task { @MainActor in
+                        guard let self, self.onSkipRequested != nil else { return }
+                        self.onSkipRequested?()
+                        self.onSkipRequested = nil
+                        self.skipPanels.forEach { $0.orderOut(nil) }
+                    }
+                }
+            )
+            let hostingView = NSHostingView(rootView: skipView)
+            if #available(macOS 13.0, *) {
+                hostingView.sizingOptions = []
+            }
+            hostingView.frame = NSRect(origin: .zero, size: skipSize)
+            hostingView.autoresizingMask = [.width, .height]
+            skipPanel.contentView = hostingView
+            OpenClickyWindowLevels.applyCursorOverlayLevel(to: skipPanel)
+            skipPanel.orderFrontRegardless()
+            skipPanels.append(skipPanel)
+        }
+
+        isShowing = !panels.isEmpty
+        print("[OpenClicky][Tour] overlay shown on \(panels.count) screen(s)")
+    }
+
+    func hide() {
+        flightTask?.cancel()
+        flightTask = nil
+        bubbleStreamTask?.cancel()
+        bubbleStreamTask = nil
+        clickPulseClearTask?.cancel()
+        clickPulseClearTask = nil
+
+        state.isCursorVisible = false
+        state.cursorScale = 1.0
+        state.isAnimatingFlight = false
+        state.displayedBubbleText = ""
+        state.bubbleOpacity = 0.0
+        state.clickPulseID = nil
+        state.clickPulseScreenPoint = nil
+        state.isSuppressed = false
+
+        for panel in panels {
+            panel.orderOut(nil)
+            panel.contentView = nil
+        }
+        panels.removeAll()
+        for skipPanel in skipPanels {
+            skipPanel.orderOut(nil)
+            skipPanel.contentView = nil
+        }
+        skipPanels.removeAll()
+        onSkipRequested = nil
+        onSkipStepRequested = nil
+        isShowing = false
+    }
+
+    func isTourControlWindow(at screenPoint: CGPoint) -> Bool {
+        skipPanels.contains { $0.isVisible && $0.frame.contains(screenPoint) }
+    }
+
+    func moveCursor(to screenPoint: CGPoint, animated: Bool) {
+        flightTask?.cancel()
+        flightTask = nil
+
+        if !animated {
+            state.cursorScreenPoint = screenPoint
+            state.cursorRotationDegrees = 12.0
+            state.cursorScale = 1.0
+            state.isAnimatingFlight = false
+            return
+        }
+
+        let startPoint = state.cursorScreenPoint
+        let endPoint = screenPoint
+        let dx = endPoint.x - startPoint.x
+        let dy = endPoint.y - startPoint.y
+        let distance = hypot(dx, dy)
+        if distance < 1.0 {
+            state.cursorScreenPoint = endPoint
+            state.cursorRotationDegrees = 12.0
+            state.cursorScale = 1.0
+            state.isAnimatingFlight = false
+            return
+        }
+
+        let midPoint = CGPoint(
+            x: (startPoint.x + endPoint.x) * 0.5,
+            y: (startPoint.y + endPoint.y) * 0.5
+        )
+        let arcHeight = min(distance * 0.2, 80.0)
+        // AppKit screen Y increases upward, so adding arcHeight lifts the arc upward on screen.
+        let controlPoint = CGPoint(x: midPoint.x, y: midPoint.y + arcHeight)
+        let startTime = ProcessInfo.processInfo.systemUptime
+        let duration = Self.flightDuration
+        state.isAnimatingFlight = true
+
+        flightTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                let elapsed = ProcessInfo.processInfo.systemUptime - startTime
+                let linearProgress = min(max(elapsed / duration, 0.0), 1.0)
+                let t = linearProgress * linearProgress * (3.0 - 2.0 * linearProgress)
+                let oneMinusT = 1.0 - t
+
+                let bezierX = oneMinusT * oneMinusT * startPoint.x
+                    + 2.0 * oneMinusT * t * controlPoint.x
+                    + t * t * endPoint.x
+                let bezierY = oneMinusT * oneMinusT * startPoint.y
+                    + 2.0 * oneMinusT * t * controlPoint.y
+                    + t * t * endPoint.y
+
+                self.state.cursorScreenPoint = CGPoint(x: bezierX, y: bezierY)
+
+                let tangentX = 2.0 * oneMinusT * (controlPoint.x - startPoint.x)
+                    + 2.0 * t * (endPoint.x - controlPoint.x)
+                let tangentY = 2.0 * oneMinusT * (controlPoint.y - startPoint.y)
+                    + 2.0 * t * (endPoint.y - controlPoint.y)
+                self.state.cursorRotationDegrees = atan2(-tangentY, tangentX) * (180.0 / .pi) + 28.0
+
+                let scalePulse = sin(linearProgress * .pi)
+                self.state.cursorScale = 1.0 + scalePulse * 0.22
+
+                if linearProgress >= 1.0 {
+                    self.state.cursorScreenPoint = endPoint
+                    self.state.cursorRotationDegrees = 12.0
+                    self.state.cursorScale = 1.0
+                    self.state.isAnimatingFlight = false
+                    return
+                }
+                try? await Task.sleep(nanoseconds: 16_000_000)
+            }
+        }
+    }
+
+    func setBubbleText(_ text: String?) {
+        bubbleStreamTask?.cancel()
+        bubbleStreamTask = nil
+
+        guard let rawText = text?.trimmingCharacters(in: .whitespacesAndNewlines), !rawText.isEmpty else {
+            state.bubbleOpacity = 0.0
+            state.displayedBubbleText = ""
+            return
+        }
+
+        state.displayedBubbleText = ""
+        state.bubbleOpacity = 1.0
+        bubbleStreamTask = Task { @MainActor [weak self] in
+            for character in rawText {
+                guard !Task.isCancelled, let self else { return }
+                self.state.displayedBubbleText.append(character)
+                let delayNanos = UInt64.random(in: 30_000_000...45_000_000)
+                try? await Task.sleep(nanoseconds: delayNanos)
+            }
+        }
+    }
+
+    func pulseClick(at screenPoint: CGPoint) {
+        flightTask?.cancel()
+        flightTask = nil
+        state.cursorScreenPoint = screenPoint
+        state.cursorRotationDegrees = 12.0
+        state.isAnimatingFlight = false
+
+        clickPulseClearTask?.cancel()
+        let pulseID = UUID()
+        state.clickPulseScreenPoint = screenPoint
+        state.clickPulseID = pulseID
+
+        withAnimation(.easeIn(duration: 0.06)) {
+            state.cursorScale = 0.72
+        }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 110_000_000)
+            guard !Task.isCancelled, let self, self.state.clickPulseID == pulseID else { return }
+            withAnimation(.spring(response: 0.26, dampingFraction: 0.55)) {
+                self.state.cursorScale = 1.0
+            }
+        }
+
+        clickPulseClearTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 450_000_000)
+            guard !Task.isCancelled, let self, self.state.clickPulseID == pulseID else { return }
+            self.state.clickPulseID = nil
+            self.state.clickPulseScreenPoint = nil
+        }
+    }
+
+    func setOverlaySuppressed(_ suppressed: Bool) {
+        guard state.isSuppressed != suppressed else { return }
+        state.isSuppressed = suppressed
+        print(suppressed ? "[OpenClicky][Tour] overlay suppressed" : "[OpenClicky][Tour] overlay resumed")
+    }
+}
+
+private struct KlickTourBubbleSizePreferenceKey: PreferenceKey {
+    static let defaultValue: CGSize = .zero
+    static func reduce(value: inout CGSize, nextValue: () -> CGSize) {
+        value = nextValue()
+    }
+}
+
+private enum KlickTourBubblePlacement {
+    case right
+    case left
+    case below
+    case above
+}
+
+private struct KlickTourOverlayView: View {
+    let screenFrame: CGRect
+    @ObservedObject var state: KlickTourOverlayState
+    @AppStorage(ClickyAccentTheme.userDefaultsKey) private var selectedAccentThemeID = ClickyAccentTheme.mint.rawValue
+    @AppStorage(ClickyCursorAvatarStyle.userDefaultsKey) private var avatarStyleRawValue = ClickyCursorAvatarStyle.default.storageValue
+    @AppStorage(ClickyCursorAvatarSizePreference.userDefaultsKey) private var cursorAvatarSizeScale = ClickyCursorAvatarSizePreference.defaultScale
+    @State private var measuredBubbleSize: CGSize = CGSize(width: 220, height: 52)
+
+    private var accentColor: Color {
+        (ClickyAccentTheme(rawValue: selectedAccentThemeID) ?? .mint).cursorColor
+    }
+
+    private var avatarStyle: ClickyCursorAvatarStyle {
+        ClickyCursorAvatarStyle(storageValue: avatarStyleRawValue)
+    }
+
+    private var avatarHonorsRotation: Bool {
+        avatarStyle.honorsParentRotation
+    }
+
+    private var shouldShowCursorGlow: Bool {
+        switch avatarStyle {
+        case .triangleFilled, .triangleOutline:
+            return true
+        case .pet:
+            return false
+        }
+    }
+
+    private var normalizedScale: CGFloat {
+        CGFloat(
+            min(
+                max(cursorAvatarSizeScale, ClickyCursorAvatarSizePreference.minScale),
+                ClickyCursorAvatarSizePreference.maxScale
+            )
+        )
+    }
+
+    private var isCursorOnThisScreen: Bool {
+        state.isCursorVisible && screenFrame.contains(state.cursorScreenPoint)
+    }
+
+    var body: some View {
+        Group {
+            if state.isSuppressed {
+                Color.clear
+            } else {
+                ZStack {
+                    Color.clear
+
+                    if let pulseID = state.clickPulseID,
+                       let pulsePoint = state.clickPulseScreenPoint,
+                       screenFrame.contains(pulsePoint) {
+                        KlickTourClickPulseView(accentColor: accentColor)
+                            .id(pulseID)
+                            .position(toLocal(pulsePoint))
+                    }
+
+                    if isCursorOnThisScreen {
+                        let localCursor = toLocal(state.cursorScreenPoint)
+
+                        if !state.displayedBubbleText.isEmpty && state.bubbleOpacity > 0.01 {
+                            let layout = bubbleLayout(around: localCursor)
+                            KlickTourSpeechBubbleView(
+                                text: state.displayedBubbleText,
+                                placement: layout.placement,
+                                arrowShift: layout.arrowShift
+                            )
+                            .background(
+                                GeometryReader { geo in
+                                    Color.clear
+                                        .preference(key: KlickTourBubbleSizePreferenceKey.self, value: geo.size)
+                                }
+                            )
+                            .onPreferenceChange(KlickTourBubbleSizePreferenceKey.self) { newSize in
+                                if newSize.width > 1, newSize.height > 1 {
+                                    measuredBubbleSize = newSize
+                                }
+                            }
+                            .position(layout.center)
+                            .opacity(state.bubbleOpacity)
+                            .animation(.easeOut(duration: 0.18), value: state.bubbleOpacity)
+                        }
+
+                        ClickyCursorAvatarView(
+                            accentColor: accentColor,
+                            animationState: state.isAnimatingFlight ? .running : .waving
+                        )
+                        .frame(
+                            width: (avatarHonorsRotation ? 25 : 48) * normalizedScale,
+                            height: (avatarHonorsRotation ? 33 : 52) * normalizedScale
+                        )
+                        .rotationEffect(.degrees(avatarHonorsRotation ? state.cursorRotationDegrees : 0))
+                        .shadow(
+                            color: shouldShowCursorGlow ? accentColor.opacity(0.86) : .clear,
+                            radius: shouldShowCursorGlow ? 8 + (state.cursorScale - 1.0) * 18 : 0,
+                            x: 0,
+                            y: 0
+                        )
+                        .scaleEffect(state.cursorScale)
+                        .position(localCursor)
+                    }
+                }
+            }
+        }
+        .frame(width: screenFrame.width, height: screenFrame.height)
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+    }
+
+    private func toLocal(_ screenPoint: CGPoint) -> CGPoint {
+        CGPoint(
+            x: screenPoint.x - screenFrame.origin.x,
+            y: (screenFrame.origin.y + screenFrame.height) - screenPoint.y
+        )
+    }
+
+    private func bubbleLayout(around cursor: CGPoint) -> (placement: KlickTourBubblePlacement, center: CGPoint, arrowShift: CGFloat) {
+        let bubbleW = max(80, min(260, measuredBubbleSize.width))
+        let bubbleH = max(36, measuredBubbleSize.height)
+        let halfW = bubbleW * 0.5
+        let halfH = bubbleH * 0.5
+        let margin: CGFloat = 14
+        let gap: CGFloat = 24
+
+        let placement: KlickTourBubblePlacement
+        if cursor.y < 100 {
+            placement = .below
+        } else if cursor.x + gap + bubbleW + margin <= screenFrame.width {
+            placement = .right
+        } else if cursor.x - gap - bubbleW - margin >= 0 {
+            placement = .left
+        } else if cursor.y + gap + bubbleH + margin <= screenFrame.height {
+            placement = .below
+        } else {
+            placement = .above
+        }
+
+        let minCenterX = halfW + margin
+        let maxCenterX = max(minCenterX, screenFrame.width - halfW - margin)
+        let minCenterY = halfH + margin
+        let maxCenterY = max(minCenterY, screenFrame.height - halfH - margin)
+
+        switch placement {
+        case .right:
+            let cx = min(max(cursor.x + gap + halfW, minCenterX), maxCenterX)
+            let cy = min(max(cursor.y, minCenterY), maxCenterY)
+            let maxShift = max(0, halfH - 18)
+            let arrowShift = min(max(cursor.y - cy, -maxShift), maxShift)
+            return (.right, CGPoint(x: cx, y: cy), arrowShift)
+        case .left:
+            let cx = min(max(cursor.x - gap - halfW, minCenterX), maxCenterX)
+            let cy = min(max(cursor.y, minCenterY), maxCenterY)
+            let maxShift = max(0, halfH - 18)
+            let arrowShift = min(max(cursor.y - cy, -maxShift), maxShift)
+            return (.left, CGPoint(x: cx, y: cy), arrowShift)
+        case .below:
+            let cx = min(max(cursor.x, minCenterX), maxCenterX)
+            let cy = min(max(cursor.y + gap + halfH, minCenterY), maxCenterY)
+            let maxShift = max(0, halfW - 22)
+            let arrowShift = min(max(cursor.x - cx, -maxShift), maxShift)
+            return (.below, CGPoint(x: cx, y: cy), arrowShift)
+        case .above:
+            let cx = min(max(cursor.x, minCenterX), maxCenterX)
+            let cy = min(max(cursor.y - gap - halfH, minCenterY), maxCenterY)
+            let maxShift = max(0, halfW - 22)
+            let arrowShift = min(max(cursor.x - cx, -maxShift), maxShift)
+            return (.above, CGPoint(x: cx, y: cy), arrowShift)
+        }
+    }
+}
+
+private struct KlickTourSpeechBubbleView: View {
+    let text: String
+    let placement: KlickTourBubblePlacement
+    let arrowShift: CGFloat
+
+    private let bubbleFill = Color(red: 0.08, green: 0.10, blue: 0.14).opacity(0.86)
+    private let borderColor = Color.white.opacity(0.18)
+
+    var body: some View {
+        let bubbleBody = Text(text)
+            .clickyInterfaceFont(size: 12.5, weight: .semibold)
+            .foregroundColor(.white)
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .frame(maxWidth: 260, alignment: .leading)
+            .background(
+                ZStack {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(.ultraThinMaterial)
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(bubbleFill)
+                }
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(borderColor, lineWidth: 1)
+            )
+            .shadow(color: Color.black.opacity(0.38), radius: 14, x: 0, y: 6)
+
+        switch placement {
+        case .right:
+            HStack(spacing: -1) {
+                KlickTourBubbleArrow(direction: .left)
+                    .fill(bubbleFill)
+                    .frame(width: 7, height: 12)
+                    .offset(y: arrowShift)
+                bubbleBody
+            }
+        case .left:
+            HStack(spacing: -1) {
+                bubbleBody
+                KlickTourBubbleArrow(direction: .right)
+                    .fill(bubbleFill)
+                    .frame(width: 7, height: 12)
+                    .offset(y: arrowShift)
+            }
+        case .below:
+            VStack(spacing: -1) {
+                KlickTourBubbleArrow(direction: .up)
+                    .fill(bubbleFill)
+                    .frame(width: 12, height: 7)
+                    .offset(x: arrowShift)
+                bubbleBody
+            }
+        case .above:
+            VStack(spacing: -1) {
+                bubbleBody
+                KlickTourBubbleArrow(direction: .down)
+                    .fill(bubbleFill)
+                    .frame(width: 12, height: 7)
+                    .offset(x: arrowShift)
+            }
+        }
+    }
+}
+
+private struct KlickTourBubbleArrow: Shape {
+    enum Direction {
+        case up, down, left, right
+    }
+
+    let direction: Direction
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        switch direction {
+        case .up:
+            path.move(to: CGPoint(x: rect.midX, y: rect.minY))
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+            path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        case .down:
+            path.move(to: CGPoint(x: rect.minX, y: rect.minY))
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+            path.addLine(to: CGPoint(x: rect.midX, y: rect.maxY))
+        case .left:
+            path.move(to: CGPoint(x: rect.minX, y: rect.midY))
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        case .right:
+            path.move(to: CGPoint(x: rect.minX, y: rect.minY))
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
+            path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        }
+        path.closeSubpath()
+        return path
+    }
+}
+
+private struct KlickTourClickPulseView: View {
+    let accentColor: Color
+    @State private var flashScale: CGFloat = 0.35
+    @State private var flashOpacity: Double = 1.0
+    @State private var ringScale: CGFloat = 0.6
+    @State private var ringOpacity: Double = 0.85
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .fill(accentColor)
+                .frame(width: 18, height: 18)
+                .scaleEffect(flashScale)
+                .opacity(flashOpacity)
+
+            Circle()
+                .stroke(accentColor, lineWidth: 2.0)
+                .frame(width: 24, height: 24)
+                .scaleEffect(ringScale)
+                .opacity(ringOpacity)
+        }
+        .onAppear {
+            withAnimation(.easeOut(duration: 0.42)) {
+                flashScale = 1.15
+                flashOpacity = 0.0
+                ringScale = 1.8
+                ringOpacity = 0.0
+            }
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+private struct KlickTourSkipButtonView: View {
+    let onSkipStep: () -> Void
+    let onSkipTutorial: () -> Void
+    @State private var isHoveringStep = false
+    @State private var isHoveringTutorial = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button(action: onSkipStep) {
+                Text("Skip step")
+                    .clickyInterfaceFont(size: 12, weight: .semibold)
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 14)
+                    .frame(height: 30)
+                    .background(
+                        Capsule()
+                            .fill(Color.black.opacity(isHoveringStep ? 0.84 : 0.72))
+                    )
+                    .overlay(
+                        Capsule()
+                            .stroke(Color.white.opacity(0.18), lineWidth: 1)
+                    )
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .onHover { hovering in
+                isHoveringStep = hovering
+            }
+
+            Button(action: onSkipTutorial) {
+                Text("Skip tutorial")
+                    .clickyInterfaceFont(size: 12, weight: .semibold)
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 14)
+                    .frame(height: 30)
+                    .background(
+                        Capsule()
+                            .fill(Color.black.opacity(isHoveringTutorial ? 0.84 : 0.72))
+                    )
+                    .overlay(
+                        Capsule()
+                            .stroke(Color.white.opacity(0.18), lineWidth: 1)
+                    )
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .onHover { hovering in
+                isHoveringTutorial = hovering
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

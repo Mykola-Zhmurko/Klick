@@ -18,6 +18,7 @@ struct ChatHeaderBar: View {
   var dismissHUD: () -> Void
   @AppStorage(AppBundleConfiguration.userAppFontDefaultsKey) private var appFontRawValue = OpenClickyResponseCaptionFont.fallback.rawValue
   @AppStorage(AppBundleConfiguration.userAppBoldTextDefaultsKey) private var appBoldTextEnabled = false
+  @AppStorage(AppBundleConfiguration.userInterfaceTextSizeDefaultsKey) private var interfaceTextSizeRawValue = OpenClickyInterfaceTextSize.fallback.rawValue
   @AppStorage(AppBundleConfiguration.userAppTitleFontSizeDefaultsKey) private var appTitleFontSize = 26.0
   @AppStorage(AppBundleConfiguration.userAppBodyFontSizeDefaultsKey) private var appBodyFontSize = 13.0
   @AppStorage(AppBundleConfiguration.userAppSubtextFontSizeDefaultsKey) private var appSubtextFontSize = 11.0
@@ -36,7 +37,10 @@ struct ChatHeaderBar: View {
   private var subtextFontSize: CGFloat { CGFloat(appSubtextFontSize) }
 
   private func appUIFont(size: CGFloat, weight: Font.Weight = .medium) -> Font {
-    appFont.swiftUIFont(size: size, weight: appResolvedWeight(weight))
+    appFont.swiftUIFont(
+      size: OpenClickyInterfaceTextSize.scaled(size, rawValue: interfaceTextSizeRawValue),
+      weight: appResolvedWeight(weight)
+    )
   }
 
   private func appResolvedWeight(_ weight: Font.Weight) -> Font.Weight {
@@ -53,14 +57,14 @@ struct ChatHeaderBar: View {
 
   var body: some View {
     HStack(spacing: 6) {
-      Button(action: { sidebarVisible.toggle() }) {
-        Image(systemName: "sidebar.left")
-          .font(appUIFont(size: max(13, subtextFontSize + 1), weight: .medium))
-          .foregroundColor(Self.textSecondary)
-          .frame(width: max(28, subtextFontSize + 17), height: max(28, subtextFontSize + 17))
+      KlickSidebarToggleButton(
+        tint: Self.textSecondary,
+        diameter: max(28, subtextFontSize + 17),
+        glyphSize: max(15, subtextFontSize + 4),
+        help: sidebarVisible ? "Hide sidebar" : "Show sidebar"
+      ) {
+        sidebarVisible.toggle()
       }
-      .buttonStyle(.plain)
-      .help(sidebarVisible ? "Hide sidebar" : "Show sidebar")
 
       archiveToggleButton
 
@@ -97,13 +101,13 @@ struct ChatHeaderBar: View {
       .menuIndicator(.hidden)
       .fixedSize()
 
-      iconButton(systemName: "xmark", help: "Close OpenClicky HUD") {
+      iconButton(systemName: "xmark", help: "Close Klick HUD") {
         dismissHUD()
       }
       .background(Circle().fill(DS.Colors.surface2.opacity(0.92)))
       .overlay(Circle().stroke(DS.Colors.borderSubtle, lineWidth: 1))
       .fixedSize()
-      .accessibilityLabel("Close OpenClicky HUD")
+      .accessibilityLabel("Close Klick HUD")
     }
     .padding(.horizontal, 10)
     .padding(.vertical, 6)
@@ -154,7 +158,7 @@ struct ChatHeaderBar: View {
   }
 
   private var headerTitle: String {
-    "OpenClicky " + currentModelLabel
+    "Klick " + currentModelLabel
   }
 
   private func modelButton(_ opt: OpenClickyModelOption) -> some View {

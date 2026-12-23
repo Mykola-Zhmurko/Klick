@@ -251,7 +251,12 @@ struct OpenClickyComputerUseTests {
         // Cursor caption clears at ~1.2s on voice idle; interactive bubble must
         // outlive that so the provider selector remains usable (criterion 3).
         #expect(ResponseOverlayAutoHidePolicy.defaultHoldSeconds > 1.2)
-        #expect(ResponseOverlayAutoHidePolicy.defaultHoldSeconds >= 6)
+        #expect(ResponseOverlayAutoHidePolicy.defaultHoldSeconds >= 4)
+        #expect(ResponseOverlayAutoHidePolicy.holdSeconds(forTextLength: 0) == ResponseOverlayAutoHidePolicy.defaultHoldSeconds)
+        #expect(ResponseOverlayAutoHidePolicy.holdSeconds(forTextLength: 3) >= ResponseOverlayAutoHidePolicy.defaultHoldSeconds)
+        #expect(ResponseOverlayAutoHidePolicy.holdSeconds(forTextLength: 3) < ResponseOverlayAutoHidePolicy.defaultHoldSeconds + 1)
+        #expect(ResponseOverlayAutoHidePolicy.holdSeconds(forTextLength: 400) > ResponseOverlayAutoHidePolicy.holdSeconds(forTextLength: 40))
+        #expect(ResponseOverlayAutoHidePolicy.holdSeconds(forTextLength: 100_000) == ResponseOverlayAutoHidePolicy.maximumHoldSeconds)
     }
 
     @Test func retiredRealtimeTwoAliasMigratesToCurrentMiniDefault() throws {

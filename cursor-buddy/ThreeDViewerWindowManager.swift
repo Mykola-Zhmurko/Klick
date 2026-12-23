@@ -137,7 +137,7 @@ private struct ThreeDViewerWindowContent: View {
     private var empty: some View {
         VStack(spacing: 10) {
             Image(systemName: "cube.transparent")
-                .font(.system(size: 36))
+                .clickyInterfaceFont(size: 36)
                 .foregroundStyle(.tertiary)
             Text("No 3D models yet")
                 .font(.callout)

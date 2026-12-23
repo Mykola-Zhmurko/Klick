@@ -20,6 +20,7 @@ final class CompanionResponseOverlayViewModel: ObservableObject {
     @Published var isShowingResponse: Bool = false
     @Published var providerFamily: OpenClickyVoiceBackendFamily?
     weak var companion: CompanionManager?
+    var onCloseRequested: (() -> Void)?
 }
 
 // MARK: - Overlay Manager
@@ -35,6 +36,9 @@ final class CompanionResponseOverlayManager {
     private var autoHidePolicy = ResponseOverlayAutoHidePolicy()
     /// True while the panel is ordered in (including the post-stream hold).
     private(set) var isVisible: Bool = false
+    /// True while a 0.4 s fade-out animation is in flight so a newer chunk can
+    /// cancel it and restore opacity without racing `hideOverlay()`.
+    private var isFadingOut: Bool = false
     /// Optional callback when the bubble fully hides (auto-fade or explicit).
     var onHidden: (() -> Void)?
 
@@ -45,12 +49,19 @@ final class CompanionResponseOverlayManager {
     /// Maximum width of the overlay panel.
     private let overlayMaxWidth: CGFloat = 360
 
+    init() {
+        overlayViewModel.onCloseRequested = { [weak self] in
+            self?.closeByUserRequest()
+        }
+    }
+
     func bind(companion: CompanionManager) {
         overlayViewModel.companion = companion
         overlayViewModel.providerFamily = companion.selectedVoiceBackendFamily
     }
 
     func showOverlayAndBeginStreaming(clearText: Bool = true) {
+        let wasFadingOut = isFadingOut
         cancelPendingAutoHide()
 
         if clearText {
@@ -63,14 +74,22 @@ final class CompanionResponseOverlayManager {
         createOverlayPanelIfNeeded()
         startCursorTracking()
         isVisible = true
-        overlayPanel?.alphaValue = 1
+        if wasFadingOut || (overlayPanel?.alphaValue ?? 1) < 1 {
+            restorePanelOpacity()
+        } else {
+            overlayPanel?.alphaValue = 1
+        }
         overlayPanel?.orderFrontRegardless()
     }
 
     func updateStreamingText(_ accumulatedText: String) {
         // Mid-stream updates must cancel any pending auto-hide so an earlier
         // chunk's timer cannot fade the bubble while text is still arriving.
+        let wasFadingOut = isFadingOut
         cancelPendingAutoHide()
+        if wasFadingOut || (overlayPanel?.alphaValue ?? 1) < 1 {
+            restorePanelOpacity()
+        }
         overlayViewModel.streamingResponseText = accumulatedText
         if let companion = overlayViewModel.companion {
             overlayViewModel.providerFamily = companion.selectedVoiceBackendFamily
@@ -82,6 +101,18 @@ final class CompanionResponseOverlayManager {
     /// previous pending hide first so only the latest schedule can fire.
     func finishStreaming(holdSeconds: TimeInterval = ResponseOverlayAutoHidePolicy.defaultHoldSeconds) {
         scheduleAutoHide(after: holdSeconds)
+    }
+
+    /// Explicit user-close: stop the pending auto-hide, hide at once and log it.
+    func closeByUserRequest() {
+        guard isVisible else { return }
+        OpenClickyMessageLogStore.shared.append(
+            lane: "voice",
+            direction: "internal",
+            event: "voice.response.bubble_closed_by_user",
+            fields: ["textLength": overlayViewModel.streamingResponseText.count]
+        )
+        hideOverlay()
     }
 
     func hideOverlay() {
@@ -102,6 +133,7 @@ final class CompanionResponseOverlayManager {
         autoHideWorkItem?.cancel()
         autoHideWorkItem = nil
         autoHidePolicy.cancel()
+        isFadingOut = false
     }
 
     /// Test seam: generation from the shared auto-hide policy.
@@ -253,15 +285,30 @@ final class CompanionResponseOverlayManager {
         contentView.frame = NSRect(origin: .zero, size: frame.size)
     }
 
+    private func restorePanelOpacity() {
+        guard let overlayPanel else { return }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0
+            overlayPanel.animator().alphaValue = 1
+        }
+        overlayPanel.alphaValue = 1
+    }
+
     private func fadeOutAndHide() {
         guard let overlayPanel else { return }
 
+        let fadeGeneration = autoHidePolicy.generation
+        isFadingOut = true
         NSAnimationContext.runAnimationGroup({ context in
             context.duration = 0.4
             overlayPanel.animator().alphaValue = 0
-        }, completionHandler: { [self] in
+        }, completionHandler: { [weak self] in
             Task { @MainActor in
-                hideOverlay()
+                guard let self,
+                      self.isFadingOut,
+                      self.autoHidePolicy.generation == fadeGeneration else { return }
+                self.isFadingOut = false
+                self.hideOverlay()
             }
         })
     }
@@ -275,33 +322,41 @@ private struct CompanionResponseOverlayView: View {
 
     var body: some View {
         if viewModel.isShowingResponse {
-            VStack(alignment: .leading, spacing: 6) {
-                if let companion = viewModel.companion {
-                    OpenClickyVoiceBackendSelector(companion: companion, style: .compact)
-                } else if let family = viewModel.providerFamily {
-                    Text(family.displayName)
-                        .font(.system(size: 9, weight: .semibold, design: .rounded))
-                        .foregroundColor(DS.Colors.textTertiary)
+            ZStack(alignment: .topTrailing) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(viewModel.streamingResponseText.isEmpty ? "..." : viewModel.streamingResponseText)
+                        .clickyInterfaceFont(size: 13, weight: .regular)
+                        .foregroundColor(DS.Colors.textPrimary)
+                        .lineSpacing(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.trailing, 14)
+                        .frame(maxWidth: 320, alignment: .leading)
                 }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(DS.Colors.surface1.opacity(0.96))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .stroke(DS.Colors.borderSubtle.opacity(0.5), lineWidth: 0.8)
+                        )
+                        .shadow(color: Color.black.opacity(0.35), radius: 16, x: 0, y: 8)
+                )
 
-                Text(viewModel.streamingResponseText.isEmpty ? "..." : viewModel.streamingResponseText)
-                    .font(.system(size: 13, weight: .regular))
-                    .foregroundColor(DS.Colors.textPrimary)
-                    .lineSpacing(3)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: 320, alignment: .leading)
+                Button {
+                    viewModel.onCloseRequested?()
+                } label: {
+                    Image(systemName: "xmark")
+                        .clickyInterfaceFont(size: 9, weight: .bold)
+                        .foregroundColor(DS.Colors.textSecondary)
+                        .frame(width: 18, height: 18)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Close answer")
+                .padding(3)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
-            .background(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(DS.Colors.surface1.opacity(0.96))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .stroke(DS.Colors.borderSubtle.opacity(0.5), lineWidth: 0.8)
-                    )
-                    .shadow(color: Color.black.opacity(0.35), radius: 16, x: 0, y: 8)
-            )
         }
     }
 }

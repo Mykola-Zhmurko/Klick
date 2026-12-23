@@ -67,7 +67,7 @@ nonisolated enum CodexRPCErrorMessage {
         if normalized.contains("access token could not be refreshed")
             && normalized.contains("refresh token")
             && normalized.contains("already used") {
-            return "OpenClicky found a stale Codex ChatGPT sign-in. Sign into Codex again, or add a Codex/OpenAI API key in OpenClicky Settings."
+            return "Klick found a stale Codex ChatGPT sign-in. Sign into Codex again, or add a Codex/OpenAI API key in Klick Settings."
         }
 
         return trimmed

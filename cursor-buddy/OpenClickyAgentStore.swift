@@ -99,7 +99,7 @@ final class OpenClickyAgentStore: ObservableObject {
   /// exists, the agent reverts to the built-in version on next reload.
   func deleteUserCopy(slug: String) throws {
     if Self.isProtectedSystemAgentSlug(slug) {
-      throw NSError(domain: "OpenClickyAgentStore", code: 3, userInfo: [NSLocalizedDescriptionKey: "This OpenClicky system agent is required and cannot be deleted."])
+      throw NSError(domain: "OpenClickyAgentStore", code: 3, userInfo: [NSLocalizedDescriptionKey: "This Klick system agent is required and cannot be deleted."])
     }
     let dir = userRoot.appendingPathComponent(slug, isDirectory: true)
     if FileManager.default.fileExists(atPath: dir.path) {
@@ -145,7 +145,7 @@ final class OpenClickyAgentStore: ObservableObject {
         in: builtinRoot,
         metadata: OpenClickyAgentMetadata(
           displayName: "Skill Discovery",
-          description: "Finds local and online skills for the apps OpenClicky sees you using.",
+          description: "Finds local and online skills for the apps Klick sees you using.",
           accentColorHex: "8B5CF6"
         ),
         soul: Self.skillDiscoveryAgentSoul,
@@ -179,7 +179,7 @@ final class OpenClickyAgentStore: ObservableObject {
         in: builtinRoot,
         metadata: OpenClickyAgentMetadata(
           displayName: "Specialist Builder",
-          description: "Creates and equips OpenClicky specialist agents with the right skills.",
+          description: "Creates and equips Klick specialist agents with the right skills.",
           accentColorHex: "22C55E"
         ),
         soul: Self.specialistBuilderAgentSoul,

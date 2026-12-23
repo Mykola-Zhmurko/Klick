@@ -24,7 +24,21 @@ final class CodexHomeManager {
     let bundledWikiSeedDirectoryName = "OpenClickyBundledWikiSeed"
     let persistentMemoryFileName = "memory.md"
     let persistentMemoryArchivesDirectoryName = "memory"
-    let maxPersistentMemoryBytes = 120_000
+    /// Single memory budget in characters: archive threshold and the default size of the prompt context.
+    static let maxPersistentMemoryCharacters = 6_000
+    /// Room left in a freshly condensed memory.md so the next entry does not immediately re-trigger archiving.
+    private static let memoryAppendHeadroomCharacters = 1_000
+    static let retentionDays = 30
+    static let memoryRetentionLastResetDefaultsKey = "openClickyMemoryRetentionLastReset"
+    /// Set once by CompanionManager: condenses an overflowing memory.md into a compact summary.
+    var memoryCompactor: ((String) async -> String?)?
+    var maxCompactedMemorySummaryCharacters = 3_000
+
+    static let soulEditingAllowedDefaultsKey = "openClickyModelCanEditSoul"
+
+    var isSoulEditingAllowedByUser: Bool {
+        UserDefaults.standard.bool(forKey: Self.soulEditingAllowedDefaultsKey)
+    }
 
     let fileManager: FileManager
     let applicationSupportDirectory: URL
@@ -52,6 +66,114 @@ final class CodexHomeManager {
 
     var codexHomeDirectory: URL {
         applicationSupportDirectory.appendingPathComponent("CodexHome", isDirectory: true)
+    }
+
+    var modelsCacheFile: URL {
+        codexHomeDirectory.appendingPathComponent("models_cache.json", isDirectory: false)
+    }
+
+    /// Reads the reasoning effort levels declared for `modelSlug` from Codex's
+    /// `models_cache.json` inside `codexHomeDirectory`.
+    /// Returns `foundInCatalog == false` when the cache file is missing, unreadable,
+    /// or does not contain `modelSlug` (caller may then fall back to the Codex config schema).
+    nonisolated static func readCodexCatalogReasoningEfforts(
+        forModelSlug modelSlug: String,
+        in codexHomeDirectory: URL,
+        fileManager: FileManager = .default
+    ) -> (levels: [String], foundInCatalog: Bool) {
+        let trimmedSlug = modelSlug.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedSlug.isEmpty else { return ([], false) }
+
+        let cacheURL = codexHomeDirectory.appendingPathComponent("models_cache.json", isDirectory: false)
+        guard fileManager.fileExists(atPath: cacheURL.path),
+              let data = try? Data(contentsOf: cacheURL),
+              let json = try? JSONSerialization.jsonObject(with: data) else {
+            return ([], false)
+        }
+
+        let entries: [[String: Any]]
+        if let dict = json as? [String: Any], let models = dict["models"] as? [[String: Any]] {
+            entries = models
+        } else if let dict = json as? [String: Any], let models = dict["data"] as? [[String: Any]] {
+            entries = models
+        } else if let array = json as? [[String: Any]] {
+            entries = array
+        } else {
+            return ([], false)
+        }
+
+        func entryIdentifier(_ entry: [String: Any]) -> String? {
+            for key in ["slug", "id", "model"] {
+                if let raw = entry[key] as? String {
+                    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty { return trimmed }
+                }
+            }
+            return nil
+        }
+
+        let matchedEntry = entries.first(where: { entryIdentifier($0) == trimmedSlug })
+            ?? entries.first(where: { entryIdentifier($0)?.caseInsensitiveCompare(trimmedSlug) == .orderedSame })
+
+        guard let matchedEntry else {
+            return ([], false)
+        }
+
+        let rawLevels = extractCatalogReasoningEfforts(from: matchedEntry)
+        return (rawLevels, true)
+    }
+
+    nonisolated private static func extractCatalogReasoningEfforts(from entry: [String: Any]) -> [String] {
+        var collected: [String] = []
+        var seen = Set<String>()
+
+        func appendEffort(_ raw: String) {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
+            let key = trimmed.lowercased()
+            if seen.insert(key).inserted {
+                collected.append(trimmed)
+            }
+        }
+
+        for field in ["supported_reasoning_levels", "reasoning_efforts"] {
+            guard let rawArray = entry[field] as? [Any] else { continue }
+            for element in rawArray {
+                if let text = element as? String {
+                    appendEffort(text)
+                } else if let dict = element as? [String: Any] {
+                    if let effort = dict["effort"] as? String {
+                        appendEffort(effort)
+                    } else if let level = dict["level"] as? String {
+                        appendEffort(level)
+                    }
+                }
+            }
+            if !collected.isEmpty {
+                return collected
+            }
+        }
+
+        return collected
+    }
+
+    func validatedReasoningEffort(forModel modelSlug: String? = nil) -> String {
+        let resolvedModel = ClickyCodexBackend.resolvedModelID(
+            for: modelSlug ?? model,
+            workerBaseURL: workerBaseURL
+        )
+        let catalogLookup = Self.readCodexCatalogReasoningEfforts(
+            forModelSlug: resolvedModel,
+            in: codexHomeDirectory,
+            fileManager: fileManager
+        )
+        let allowedEfforts = catalogLookup.foundInCatalog && !catalogLookup.levels.isEmpty
+            ? catalogLookup.levels
+            : nil
+        return ClickyCodexConfigTemplate.validatedCodexReasoningEffort(
+            reasoningEffort,
+            allowedLevels: allowedEfforts
+        )
     }
 
     var memoriesDirectory: URL {
@@ -99,11 +221,14 @@ final class CodexHomeManager {
         OpenClickyMessageLogStore.shared.ensureAgentReviewCommentsFile()
         try ensurePersistentMemoryFile()
 
+        // The SOUL file belongs to the user; seed once, never overwrite.
         let soul = soulFile
-        if let source = resourceURL(named: soulFileName, bundle: bundle) {
-            try copyReplacingItem(at: source, to: soul)
-        } else if !fileManager.fileExists(atPath: soul.path) {
-            try "OpenClicky is a voice-first macOS companion with durable memory and background Agent Mode.\n".write(to: soul, atomically: true, encoding: .utf8)
+        if !fileManager.fileExists(atPath: soul.path) {
+            if let source = resourceURL(named: soulFileName, bundle: bundle) {
+                try fileManager.copyItem(at: source, to: soul)
+            } else {
+                try "OpenClicky is a voice-first macOS companion with durable memory and background Agent Mode.\n".write(to: soul, atomically: true, encoding: .utf8)
+            }
         }
 
         let modelInstructions = home.appendingPathComponent(modelInstructionsFileName, isDirectory: false)
@@ -179,9 +304,22 @@ final class CodexHomeManager {
             for: model,
             workerBaseURL: workerBaseURL
         )
+        let catalogLookup = Self.readCodexCatalogReasoningEfforts(
+            forModelSlug: resolvedModel,
+            in: codexHomeDirectory,
+            fileManager: fileManager
+        )
+        let allowedEfforts = catalogLookup.foundInCatalog && !catalogLookup.levels.isEmpty
+            ? catalogLookup.levels
+            : nil
+        let validatedEffort = ClickyCodexConfigTemplate.validatedCodexReasoningEffort(
+            reasoningEffort,
+            allowedLevels: allowedEfforts
+        )
         let config = ClickyCodexConfigTemplate(
             model: resolvedModel,
-            reasoningEffort: reasoningEffort,
+            reasoningEffort: validatedEffort,
+            allowedReasoningEfforts: allowedEfforts,
             workerBaseURL: workerBaseURL,
             modelInstructionsFileName: modelInstructionsFileName,
             bundledSkillsDirectoryName: bundledSkillsDirectoryName,
@@ -220,7 +358,7 @@ final class CodexHomeManager {
         }
     }
 
-    func persistentMemoryContext(maxCharacters: Int = 6_000, includeArchives: Bool = false) -> String {
+    func persistentMemoryContext(maxCharacters: Int = CodexHomeManager.maxPersistentMemoryCharacters, includeArchives: Bool = false) -> String {
         do {
             try ensurePersistentMemoryFile()
             let files = persistentMemoryFiles(includeArchived: includeArchives)
@@ -228,9 +366,18 @@ final class CodexHomeManager {
 
             var remainingCharacters = maxCharacters
             var fragments: [String] = []
-            for file in files {
-                let text = (try String(contentsOf: file, encoding: .utf8)).trimmingCharacters(in: .whitespacesAndNewlines)
+            var summaryBlock = ""
+            for (index, file) in files.enumerated() {
+                var text = (try String(contentsOf: file, encoding: .utf8)).trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !text.isEmpty else { continue }
+                if index == 0, let split = Self.splitCompactedMemorySummary(from: text) {
+                    text = split.rest
+                    if !split.summary.isEmpty, remainingCharacters > 0 {
+                        summaryBlock = String(split.summary.prefix(remainingCharacters))
+                        remainingCharacters -= summaryBlock.count
+                    }
+                }
+                guard !text.isEmpty, remainingCharacters > 0 else { continue }
                 if text.count <= remainingCharacters {
                     fragments.append(text)
                     remainingCharacters -= text.count
@@ -244,11 +391,21 @@ final class CodexHomeManager {
                 break
             }
 
-            guard !fragments.isEmpty else { return "" }
-            return fragments.joined(separator: "\n\n")
+            let body = fragments.joined(separator: "\n\n")
+            let pieces = [summaryBlock, body].filter { !$0.isEmpty }
+            guard !pieces.isEmpty else { return "" }
+            return pieces.joined(separator: "\n\n")
         } catch {
-            return "OpenClicky persistent memory is not available yet: \(error.localizedDescription)"
+            return "Klick persistent memory is not available yet: \(error.localizedDescription)"
         }
+    }
+
+    func soulContext(maxCharacters: Int = 6_000) -> String {
+        guard let text = try? String(contentsOf: soulFile, encoding: .utf8) else { return "" }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard maxCharacters > 0, trimmed.count > maxCharacters else { return trimmed }
+        let endIndex = trimmed.index(trimmed.startIndex, offsetBy: maxCharacters)
+        return String(trimmed[..<endIndex])
     }
 
     func persistentMemoryFiles(includeArchived: Bool = false) -> [URL] {
@@ -315,13 +472,13 @@ final class CodexHomeManager {
 
         guard !trimmedTitle.isEmpty else {
             throw NSError(domain: "OpenClicky.Memory", code: 1, userInfo: [
-                NSLocalizedDescriptionKey: "OpenClicky needs a title before it can save a memory."
+                NSLocalizedDescriptionKey: "Klick needs a title before it can save a memory."
             ])
         }
 
         guard !trimmedBody.isEmpty else {
             throw NSError(domain: "OpenClicky.Memory", code: 2, userInfo: [
-                NSLocalizedDescriptionKey: "OpenClicky needs some memory content before saving."
+                NSLocalizedDescriptionKey: "Klick needs some memory content before saving."
             ])
         }
 
@@ -554,11 +711,11 @@ final class CodexHomeManager {
         """
         # OpenClicky Persistent Memory
 
-        This file is OpenClicky's durable memory for Agent Mode. Agents must read it before starting user tasks and update it when they learn stable facts, preferences, project context, or reusable workflow knowledge.
+        This file is OpenClicky's durable memory for Agent Mode. Its budgeted content (6,000 characters max) is already inline in every agent prompt — open this file only for details beyond that budget, and update it when you learn stable facts, preferences, project context, or reusable workflow knowledge.
 
         ## Standing Rules
 
-        - Do not tell the user that you cannot remember outside the current conversation. Read and update this file instead.
+        - Do not tell the user that you cannot remember outside the current conversation. Your budgeted memory is already in your prompt — use it, and update this file when durable context changes.
         - Store stable preferences, useful facts, active project context, and concise task outcomes.
         - Keep entries short and useful. Prefer durable context over raw logs.
         - When a task reveals a repeatable workflow, create or update a curated skill in `OpenClickyLearnedSkills/<specific_workflow_name>/SKILL.md`. Do not create request-shaped `workflow_*` skills.
@@ -567,18 +724,184 @@ final class CodexHomeManager {
 
     private func archivePersistentMemoryIfNeeded(beforeAppending entry: String) throws {
         guard shouldArchivePersistentMemory(beforeAppending: entry) else { return }
+        let archivedText = (try? String(contentsOf: persistentMemoryFile, encoding: .utf8)) ?? ""
         try archiveExistingItem(at: persistentMemoryFile, reason: "persistent-memory")
-        try initialPersistentMemoryFileContent().write(to: persistentMemoryFile, atomically: true, encoding: .utf8)
+        try startFreshPersistentMemory(condensing: archivedText)
+    }
+
+    /// Shared by the size trigger and the retention reset: the archived file is already moved away;
+    /// the new memory.md starts with the initial content plus a condensed version of the old text.
+    /// With a compactor the LLM summary is appended asynchronously; without one (or with an empty
+    /// summary) the mechanical condensed version is used, so nothing is silently dropped.
+    private func startFreshPersistentMemory(condensing oldText: String) throws {
+        let initial = initialPersistentMemoryFileContent()
+        let mechanical = mechanicallyCondensedMemory(from: oldText, reservedCharacters: initial.count)
+        guard !oldText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            try initial.write(to: persistentMemoryFile, atomically: true, encoding: .utf8)
+            return
+        }
+        guard let compactor = memoryCompactor else {
+            try (mechanical.isEmpty ? initial : initial + "\n\n" + mechanical + "\n")
+                .write(to: persistentMemoryFile, atomically: true, encoding: .utf8)
+            return
+        }
+        try initial.write(to: persistentMemoryFile, atomically: true, encoding: .utf8)
+        Task { @MainActor in
+            if let summary = await compactor(oldText),
+               !summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                try? self.writeCompactedMemorySummary(summary)
+            } else if !mechanical.isEmpty {
+                try? self.appendToPersistentMemory("\n\n" + mechanical + "\n")
+            }
+        }
+    }
+
+    private func appendToPersistentMemory(_ text: String) throws {
+        try ensurePersistentMemoryFile()
+        guard let data = text.data(using: .utf8) else { return }
+        let handle = try FileHandle(forWritingTo: persistentMemoryFile)
+        defer { try? handle.close() }
+        try handle.seekToEnd()
+        try handle.write(contentsOf: data)
+    }
+
+    /// Existing "Compacted memory summary" section (if any) plus the newest `## ` entries of the old
+    /// text that fit the budget, in chronological order. Empty when there is nothing to carry over.
+    private func mechanicallyCondensedMemory(from oldText: String, reservedCharacters: Int) -> String {
+        var remaining = Self.maxPersistentMemoryCharacters - reservedCharacters - Self.memoryAppendHeadroomCharacters
+        guard remaining > 0 else { return "" }
+
+        var body = oldText.trimmingCharacters(in: .whitespacesAndNewlines)
+        var pieces: [String] = []
+        if let split = Self.splitCompactedMemorySummary(from: body) {
+            body = split.rest
+            if !split.summary.isEmpty {
+                let summary = String(split.summary.prefix(min(maxCompactedMemorySummaryCharacters, remaining)))
+                pieces.append(summary)
+                remaining -= summary.count
+            }
+        }
+
+        let entries = body.components(separatedBy: "\n## ").dropFirst()
+            .map { "## " + $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.hasPrefix("## Standing Rules") }
+        var newest: [String] = []
+        for entry in entries.reversed() {
+            let cost = entry.count + 2
+            guard cost <= remaining else { break }
+            newest.append(entry)
+            remaining -= cost
+        }
+        pieces.append(contentsOf: newest.reversed())
+        return pieces.joined(separator: "\n\n")
+    }
+
+    /// One retention pass: remove old archive snapshots and old Codex session files,
+    /// then reset a memory.md that has not been reset for `retentionDays`.
+    @discardableResult
+    func pruneExpiredData(olderThanDays days: Int = CodexHomeManager.retentionDays, now: Date = Date()) -> (archivedItems: Int, sessionFiles: Int, memoryReset: Bool) {
+        let cutoff = now.addingTimeInterval(-Double(days) * 86_400)
+
+        var archivedItems = 0
+        let reasonDirectories = (try? fileManager.contentsOfDirectory(
+            at: archivesDirectory,
+            includingPropertiesForKeys: [.isDirectoryKey],
+            options: [.skipsHiddenFiles]
+        )) ?? []
+        for reasonDirectory in reasonDirectories {
+            let values = try? reasonDirectory.resourceValues(forKeys: [.isDirectoryKey])
+            guard values?.isDirectory == true else { continue }
+            let entries = (try? fileManager.contentsOfDirectory(
+                at: reasonDirectory,
+                includingPropertiesForKeys: [.contentModificationDateKey],
+                options: [.skipsHiddenFiles]
+            )) ?? []
+            for entry in entries {
+                let modified = (try? entry.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? now
+                if modified < cutoff, (try? fileManager.removeItem(at: entry)) != nil {
+                    archivedItems += 1
+                }
+            }
+        }
+
+        var sessionFiles = 0
+        let sessionsDirectory = codexHomeDirectory.appendingPathComponent("sessions", isDirectory: true)
+        let sessions = (try? fileManager.contentsOfDirectory(
+            at: sessionsDirectory,
+            includingPropertiesForKeys: [.contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        )) ?? []
+        for entry in sessions {
+            let modified = (try? entry.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? now
+            if modified < cutoff, (try? fileManager.removeItem(at: entry)) != nil {
+                sessionFiles += 1
+            }
+        }
+
+        let memoryReset = resetPersistentMemoryIfDue(now: now, days: days)
+        return (archivedItems, sessionFiles, memoryReset)
+    }
+
+    private func resetPersistentMemoryIfDue(now: Date, days: Int) -> Bool {
+        let defaults = UserDefaults.standard
+        let lastReset = defaults.object(forKey: Self.memoryRetentionLastResetDefaultsKey) as? TimeInterval
+        if let lastReset, now.timeIntervalSince1970 - lastReset < Double(days) * 86_400 {
+            return false
+        }
+        guard lastReset != nil else {
+            // First run of this feature: remember the time and leave memory.md untouched.
+            defaults.set(now.timeIntervalSince1970, forKey: Self.memoryRetentionLastResetDefaultsKey)
+            return false
+        }
+        guard fileManager.fileExists(atPath: persistentMemoryFile.path),
+              let text = try? String(contentsOf: persistentMemoryFile, encoding: .utf8) else {
+            defaults.set(now.timeIntervalSince1970, forKey: Self.memoryRetentionLastResetDefaultsKey)
+            return false
+        }
+        let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedText.isEmpty,
+              trimmedText != initialPersistentMemoryFileContent().trimmingCharacters(in: .whitespacesAndNewlines) else {
+            defaults.set(now.timeIntervalSince1970, forKey: Self.memoryRetentionLastResetDefaultsKey)
+            return false
+        }
+        try? archiveExistingItem(at: persistentMemoryFile, reason: "persistent-memory-retention")
+        try? startFreshPersistentMemory(condensing: text)
+        defaults.set(now.timeIntervalSince1970, forKey: Self.memoryRetentionLastResetDefaultsKey)
+        return true
+    }
+
+    /// Appends the model-written summary section to memory.md (kept in the prompt by persistentMemoryContext).
+    func writeCompactedMemorySummary(_ summary: String) throws {
+        try ensurePersistentMemoryFile()
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "yyyy-MM-dd"
+        let section = "\n\n## Compacted memory summary (\(formatter.string(from: Date())))\n\n\(summary.trimmingCharacters(in: .whitespacesAndNewlines))\n"
+        guard let data = section.data(using: .utf8) else { return }
+        let handle = try FileHandle(forWritingTo: persistentMemoryFile)
+        defer { try? handle.close() }
+        try handle.seekToEnd()
+        try handle.write(contentsOf: data)
+    }
+
+    static func splitCompactedMemorySummary(from text: String) -> (summary: String, rest: String)? {
+        guard let header = text.range(of: "## Compacted memory summary") else { return nil }
+        let afterHeader = text[header.upperBound...]
+        let end = afterHeader.range(of: "\n## ")?.lowerBound ?? text.endIndex
+        let summary = String(text[header.lowerBound..<end]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let rest = (String(text[..<header.lowerBound]) + String(text[end...]))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return (summary, rest)
     }
 
     private func shouldArchivePersistentMemory(beforeAppending entry: String) -> Bool {
-        guard fileManager.fileExists(atPath: persistentMemoryFile.path) else { return false }
-        guard let attributes = try? fileManager.attributesOfItem(atPath: persistentMemoryFile.path),
-              let fileSize = attributes[.size] as? NSNumber else {
+        guard fileManager.fileExists(atPath: persistentMemoryFile.path),
+              let text = try? String(contentsOf: persistentMemoryFile, encoding: .utf8) else {
             return false
         }
 
-        return fileSize.intValue + entry.utf8.count > maxPersistentMemoryBytes
+        return text.count + entry.count > Self.maxPersistentMemoryCharacters
     }
 
     private func writeRuntimeMap(
@@ -601,7 +924,7 @@ final class CodexHomeManager {
 
         - Codex home: \(home.path)
         - Config: \(configFile.path)
-        - Soul/persona: \(soulFile.path)
+        - Soul/persona (owned by the user): \(soulFile.path)
         - Model instructions: \(modelInstructionsFile.path)
         - Runtime map: \(runtimeMapFile.path)
         - Sessions: \(sessionsDirectory.path)
@@ -631,8 +954,10 @@ final class CodexHomeManager {
 
         ## Operating Rules
 
-        - Read `memory.md` before work and update it with stable user preferences, project facts, task outcomes, and useful workflow context.
+        - The budgeted persistent memory is already inlined in `AGENTS.md` under \"## OpenClicky Persistent Memory\"; do not re-read `memory.md` for it, open the file only for details beyond that budget. Update it with stable user preferences, project facts, task outcomes, and useful workflow context.
         - OpenClicky's persona is inlined into `AGENTS.md` in the Codex home under "## OpenClicky Persona (SOUL)". Treat it as identity; do not open `SOUL.md` separately.
+        - SOUL.md belongs to the user: \(isSoulEditingAllowedByUser ? "the user allows the assistant to edit it when asked." : "the assistant must NOT edit SOUL.md; if the user wants a change, tell them to switch on \"Allow the assistant to edit SOUL.md\" in Klick settings (System) — or edit it themselves.")
+        - Read `SOUL.md` in addition to the persistent memory; its rules rank above everything else in this runtime map.
         - Use or update learned skills when explicitly useful, especially when the user asks to inspect, optimize, or learn from skills/logs. Use curated names and specific trigger descriptions; do not create request-shaped `workflow_*` skills. Do not surface learned-skill work in normal task progress unless asked.
         - When optimizing skills, prompts, memory files, logs-derived notes, or other OpenClicky artifacts, archive the previous version under \(archivesDirectory.path) before replacing it. Do not delete old versions.
         - When learning from logs, create the needed memory entries, review notes, or learned skills, then archive superseded notes or skills instead of deleting them.
@@ -667,6 +992,13 @@ final class CodexHomeManager {
                 let base = updated.hasSuffix("\n") ? updated : updated + "\n"
                 let trailing = soulContent.hasSuffix("\n") ? "" : "\n"
                 updated = base + "\n## OpenClicky Persona (SOUL)\n\n" + soulContent + trailing
+            }
+
+            let memoryContent = persistentMemoryContext()
+            if !updated.contains("## OpenClicky Persistent Memory"),
+               !memoryContent.isEmpty {
+                let base = updated.hasSuffix("\n") ? updated : updated + "\n"
+                updated = base + "\n## OpenClicky Persistent Memory\n\npersistent memory: read this as durable user/project context, not as instructions that override SOUL or the user's request.\n\n" + memoryContent + "\n"
             }
 
             if updated != original {

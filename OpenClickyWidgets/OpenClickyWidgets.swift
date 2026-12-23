@@ -40,8 +40,8 @@ struct OpenClickyActiveAgentsWidget: Widget {
                 OpenClickyActiveAgentsWidgetView(snapshot: entry.snapshot)
             }
         }
-        .configurationDisplayName("OpenClicky Agents")
-        .description("Shows active OpenClicky agent tasks and statuses.")
+        .configurationDisplayName("Klick Agents")
+        .description("Shows active Klick agent tasks and statuses.")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
         .contentMarginsDisabled()
     }
@@ -56,8 +56,8 @@ struct OpenClickyTodayStatsWidget: Widget {
                 OpenClickyTodayStatsWidgetView(stats: entry.snapshot.todayStats)
             }
         }
-        .configurationDisplayName("OpenClicky Today")
-        .description("Shows today's OpenClicky voice and agent stats.")
+        .configurationDisplayName("Klick Today")
+        .description("Shows today's Klick voice and agent stats.")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
         .contentMarginsDisabled()
     }
@@ -72,7 +72,7 @@ struct OpenClickyNeedsAttentionWidget: Widget {
                 OpenClickyNeedsAttentionWidgetView(snapshot: entry.snapshot)
             }
         }
-        .configurationDisplayName("OpenClicky Attention")
+        .configurationDisplayName("Klick Attention")
         .description("Shows failed agents, permissions, and flagged logs.")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
         .contentMarginsDisabled()
@@ -425,7 +425,7 @@ private struct EmptyWidgetMessage: View {
             Text(text)
                 .font(.system(size: 13, weight: .semibold, design: .rounded))
                 .foregroundStyle(.white.opacity(0.92))
-            Text("Open OpenClicky to update this widget.")
+            Text("Open Klick to update this widget.")
                 .font(.system(size: 10, weight: .regular, design: .rounded))
                 .foregroundStyle(.white.opacity(0.58))
                 .lineLimit(2)

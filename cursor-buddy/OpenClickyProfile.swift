@@ -117,7 +117,7 @@ nonisolated enum OpenClickyProfileCatalog {
     /// Maps a TTS provider raw value to its provider-specific voice key.
     private static func ttsVoiceDefaultsKey(for ttsProvider: String) -> String {
         switch OpenClickyTTSProvider(rawValue: ttsProvider) {
-        case .localMLXAudio:
+        case .localMLXAudio, .localEndpoint, .mainModel, .cloud:
             return AppBundleConfiguration.userLocalAudioTTSVoiceDefaultsKey
         case .elevenLabs:
             return AppBundleConfiguration.userElevenLabsVoiceIDDefaultsKey

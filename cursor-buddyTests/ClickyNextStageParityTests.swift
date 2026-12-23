@@ -9,8 +9,8 @@ import OCCore
 struct ClickyNextStageParityTests {
     @Test func debugDevModeUsesOpenClickyIdentityAndDisablesSideEffects() throws {
         #expect(Bundle.main.bundleIdentifier == "com.jkneen.openclicky")
-        #expect(Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String == "OpenClicky")
-        #expect(Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String == "OpenClicky")
+        #expect(Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String == "Klick")
+        #expect(Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String == "Klick")
         #expect(OpenClickyRuntimeMode.isDevelopmentBuild == true)
         #expect(ClickyAnalytics.isEnabled == false)
     }

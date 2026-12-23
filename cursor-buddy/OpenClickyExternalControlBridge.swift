@@ -581,7 +581,7 @@ final class OpenClickyExternalControlBridgeServer: @unchecked Sendable {
     }
 
     private static func notifyCommand(from json: [String: Any]) -> OpenClickyExternalControlCommand? {
-        let title = string(json["title"]) ?? "OpenClicky"
+        let title = string(json["title"]) ?? "Klick"
         guard let body = string(json["body"]) ?? string(json["text"]),
               !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         return .notify(

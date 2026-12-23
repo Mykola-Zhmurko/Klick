@@ -9,18 +9,18 @@ nonisolated public enum OpenClickyComputerUseBackendID: String, CaseIterable, Id
     public var label: String {
         switch self {
         case .nativeSwift:
-            return "Native CUA Swift"
+            return "Built into Klick"
         case .backgroundComputerUse:
-            return "Background Computer Use"
+            return "Separate helper program"
         }
     }
 
     public var subtitle: String {
         switch self {
         case .nativeSwift:
-            return "Embedded OpenClicky control"
+            return "Klick uses your real pointer and keyboard."
         case .backgroundComputerUse:
-            return "Loopback runtime from background-computer-use"
+            return "A separate program on this Mac. Acts on one window at a time."
         }
     }
 
@@ -213,7 +213,7 @@ public struct OpenClickyComputerUseStatus: Sendable, Codable, Hashable {
     }
 
     public var summary: String {
-        guard enabled else { return "Disabled · enable in OpenClicky settings" }
+        guard enabled else { return "Off — switch it on above" }
 
         var parts = [
             "Enabled",
@@ -235,7 +235,7 @@ public struct OpenClickyComputerUseStatus: Sendable, Codable, Hashable {
     }
 
     public var focusedTargetSummary: String {
-        focusedWindow?.focusedTargetSummary ?? "No target window refreshed yet"
+        focusedWindow?.focusedTargetSummary ?? "No window checked yet"
     }
 }
 
@@ -433,9 +433,9 @@ public enum OpenClickyComputerUseError: Error, LocalizedError, Equatable {
     public var errorDescription: String? {
         switch self {
         case .disabled:
-            return "Native CUA Swift computer use is disabled in OpenClicky settings."
+            return "Native CUA Swift computer use is disabled in Klick settings."
         case .noTargetWindow:
-            return "No non-OpenClicky target window is available."
+            return "No non-Klick target window is available."
         case .windowCaptureUnavailable:
             return "The target window is not available through ScreenCaptureKit."
         case .imageEncodingFailed:

@@ -38,7 +38,7 @@ struct OpenClickyAgentRuntimeView: View {
             // Header
             HStack {
                 Text("Agent Runtime")
-                    .font(.system(size: 18, weight: .semibold))
+                    .clickyInterfaceFont(size: 18, weight: .semibold)
                 Spacer()
                 statusBadge
             }
@@ -54,7 +54,7 @@ struct OpenClickyAgentRuntimeView: View {
                     ForEach(Tab.allCases) { tab in
                         Button(action: { selectedTab = tab }) {
                             Text(tab.rawValue)
-                                .font(.system(size: 11, weight: .medium))
+                                .clickyInterfaceFont(size: 11, weight: .medium)
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 6)
                                 .background(selectedTab == tab ? Color.accentColor.opacity(0.15) : Color.clear)
@@ -120,18 +120,18 @@ struct OpenClickyAgentRuntimeView: View {
                     .help(msg)
             }
         }
-        .font(.system(size: 11, weight: .medium))
+        .clickyInterfaceFont(size: 11, weight: .medium)
     }
 
     // MARK: - Sections
 
     private var overviewSection: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("OpenClicky Agent Runtime")
+            Text("Klick Agent Runtime")
                 .font(.headline)
 
-            Text("Isolated agent engine (openclicky-agent). Separate from any existing LightClaw installation.")
-                .font(.system(size: 12))
+            Text("Isolated agent engine. Separate from any existing LightClaw installation.")
+                .clickyInterfaceFont(size: 12)
                 .foregroundColor(.secondary)
 
             HStack(spacing: 12) {
@@ -165,7 +165,7 @@ struct OpenClickyAgentRuntimeView: View {
                 ForEach(Array(providers.keys.sorted()), id: \.self) { key in
                     HStack {
                         Text(key.capitalized)
-                            .font(.system(size: 13, weight: .medium))
+                            .clickyInterfaceFont(size: 13, weight: .medium)
                         Spacer()
                         if let entry = providers[key], let _ = entry.apiKey {
                             Image(systemName: "checkmark.circle.fill")
@@ -184,7 +184,7 @@ struct OpenClickyAgentRuntimeView: View {
             }
 
             HStack(spacing: 8) {
-                Button("Sync from OpenClicky settings") {
+                Button("Sync from Klick settings") {
                     manager.syncProvidersFromSettings()
                 }
                 Button("Reload Config") {
@@ -210,7 +210,7 @@ struct OpenClickyAgentRuntimeView: View {
 
             // Future: list + create agents from config
             Text("Agent definitions live in the agent runtime config.")
-                .font(.system(size: 11))
+                .clickyInterfaceFont(size: 11)
                 .foregroundColor(.secondary)
         }
     }
@@ -223,8 +223,8 @@ struct OpenClickyAgentRuntimeView: View {
                 .font(.caption)
                 .foregroundColor(.secondary)
 
-            Text("Use the cron tool inside the agent or the TUI (`openclicky-agent cron list`).")
-                .font(.system(size: 11))
+            Text("Use the cron tool inside the agent.")
+                .clickyInterfaceFont(size: 11)
         }
     }
 
@@ -232,14 +232,14 @@ struct OpenClickyAgentRuntimeView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Sessions")
                 .font(.headline)
-            Text("OpenClicky Agent Mode sessions currently held by the Swift app. openclicky-agent is the execution backend when available; these rows are the UI session wrappers receiving its stream.")
+            Text("Klick Agent Mode sessions currently held by the Swift app. The Klick agent is the execution backend when available; these rows are the UI session wrappers receiving its stream.")
                 .font(.caption)
                 .foregroundColor(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
             if sessions.isEmpty {
                 Text("No agent sessions have been created in this app run yet.")
-                    .font(.system(size: 11))
+                    .clickyInterfaceFont(size: 11)
                     .foregroundColor(.secondary)
                     .padding(.vertical, 8)
             } else {
@@ -260,7 +260,7 @@ struct OpenClickyAgentRuntimeView: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Skills")
                 .font(.headline)
-            Text("SKILL.md discovery and activation. Skills are loaded from ~/Library/Application Support/OpenClicky/agent/workspace/skills/")
+            Text("SKILL.md discovery and activation. Skills are loaded from the agent workspace skills folder.")
                 .font(.caption)
                 .foregroundColor(.secondary)
         }
@@ -284,8 +284,8 @@ struct OpenClickyAgentRuntimeView: View {
                 .font(.caption)
                 .foregroundColor(.secondary)
 
-            Text("Configure tokens in the agent config or via `openclicky-agent configure`.")
-                .font(.system(size: 11))
+            Text("Configure tokens in the agent config.")
+                .clickyInterfaceFont(size: 11)
         }
     }
 }
@@ -302,12 +302,12 @@ private struct OpenClickyRuntimeSessionRow: View {
                         .fill(statusColor)
                         .frame(width: 8, height: 8)
                     Text(session.title)
-                        .font(.system(size: 13, weight: .semibold))
+                        .clickyInterfaceFont(size: 13, weight: .semibold)
                         .foregroundColor(.primary)
                         .lineLimit(1)
                     if isActive {
                         Text("Active")
-                            .font(.system(size: 9, weight: .bold))
+                            .clickyInterfaceFont(size: 9, weight: .bold)
                             .foregroundColor(.accentColor)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
@@ -315,12 +315,12 @@ private struct OpenClickyRuntimeSessionRow: View {
                     }
                     Spacer()
                     Text(session.status.label)
-                        .font(.system(size: 11, weight: .medium))
+                        .clickyInterfaceFont(size: 11, weight: .medium)
                         .foregroundColor(statusColor)
                 }
 
                 Text(session.statusSummaryLine)
-                    .font(.system(size: 11))
+                    .clickyInterfaceFont(size: 11)
                     .foregroundColor(.secondary)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
@@ -333,7 +333,7 @@ private struct OpenClickyRuntimeSessionRow: View {
                         Label(Self.short(prompt), systemImage: "text.bubble")
                     }
                 }
-                .font(.system(size: 10))
+                .clickyInterfaceFont(size: 10)
                 .foregroundColor(.secondary)
                 .lineLimit(1)
             }

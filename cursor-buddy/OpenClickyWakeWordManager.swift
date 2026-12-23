@@ -15,7 +15,6 @@ import Speech
 @MainActor
 enum OpenClickyVoiceActivationMode: String, CaseIterable, Identifiable {
     case pushToTalk = "push_to_talk"
-    case toggleWakeWord = "toggle_wake_word"
     case alwaysWakeWord = "always_wake_word"
 
     var id: String { rawValue }
@@ -23,7 +22,6 @@ enum OpenClickyVoiceActivationMode: String, CaseIterable, Identifiable {
     var label: String {
         switch self {
         case .pushToTalk: return "Push to talk"
-        case .toggleWakeWord: return "Toggle listening"
         case .alwaysWakeWord: return "Always listening"
         }
     }
@@ -32,10 +30,8 @@ enum OpenClickyVoiceActivationMode: String, CaseIterable, Identifiable {
         switch self {
         case .pushToTalk:
             return "Hold the activation keys"
-        case .toggleWakeWord:
-            return "Keys arm Hey Clicky"
         case .alwaysWakeWord:
-            return "Hey Clicky stays armed"
+            return "Hey Klick stays armed"
         }
     }
 
@@ -45,13 +41,14 @@ enum OpenClickyVoiceActivationMode: String, CaseIterable, Identifiable {
 
     static func resolved(rawValue: String?) -> OpenClickyVoiceActivationMode {
         guard let rawValue else { return .pushToTalk }
+        if rawValue == "toggle_wake_word" { return .alwaysWakeWord }
         return OpenClickyVoiceActivationMode(rawValue: rawValue) ?? .pushToTalk
     }
 }
 
 @MainActor
 final class OpenClickyWakeWordManager: NSObject, ObservableObject {
-    static let wakePhraseDisplayText = "Hey Clicky"
+    static let wakePhraseDisplayText = "Hey Klick"
 
     @Published private(set) var isListening = false
     @Published private(set) var isStarting = false
@@ -77,18 +74,18 @@ final class OpenClickyWakeWordManager: NSObject, ObservableObject {
 
         do {
             guard await requestMicrophonePermission() else {
-                throw WakeWordError("Microphone permission is required for Hey Clicky listening.")
+                throw WakeWordError("Microphone permission is required for Hey Klick listening.")
             }
             guard isCurrentStart(nextSessionID) else { return }
             guard await requestSpeechPermission() else {
-                throw WakeWordError("Speech Recognition permission is required for Hey Clicky listening.")
+                throw WakeWordError("Speech Recognition permission is required for Hey Klick listening.")
             }
             guard isCurrentStart(nextSessionID) else { return }
             guard let speechRecognizer = Self.makeBestAvailableSpeechRecognizer() else {
                 throw WakeWordError("On-device wake-word listening is not available on this Mac.")
             }
             guard speechRecognizer.supportsOnDeviceRecognition else {
-                throw WakeWordError("This Mac does not expose on-device Speech recognition for the current locale, so OpenClicky will not run an always-listening remote gate.")
+                throw WakeWordError("This Mac does not expose on-device Speech recognition for the current locale, so Klick will not run an always-listening remote gate.")
             }
             guard isCurrentStart(nextSessionID) else { return }
 
@@ -272,6 +269,10 @@ final class OpenClickyWakeWordManager: NSObject, ObservableObject {
             || normalized.contains("hay clicky")
             || normalized.contains("hey cliquey")
             || normalized.contains("hay cliquey")
+            || normalized.contains("hey klick")
+            || normalized.contains("hay klick")
+            || normalized.contains("hey click")
+            || normalized.contains("hay click")
     }
 
     private func requestMicrophonePermission() async -> Bool {

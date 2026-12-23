@@ -4,6 +4,7 @@ import SwiftUI
 struct OpenClickyNotchHeroCard<Content: View>: View {
     @AppStorage(AppBundleConfiguration.userAppFontDefaultsKey) private var appFontRawValue = OpenClickyResponseCaptionFont.fallback.rawValue
     @AppStorage(AppBundleConfiguration.userAppBoldTextDefaultsKey) private var appBoldTextEnabled = false
+    @AppStorage(AppBundleConfiguration.userInterfaceTextSizeDefaultsKey) private var interfaceTextSizeRawValue = OpenClickyInterfaceTextSize.fallback.rawValue
     @AppStorage(AppBundleConfiguration.userAppTitleFontSizeDefaultsKey) private var appTitleFontSize = 26.0
     @AppStorage(AppBundleConfiguration.userAppBodyFontSizeDefaultsKey) private var appBodyFontSize = 13.0
     @AppStorage(AppBundleConfiguration.userAppSubtextFontSizeDefaultsKey) private var appSubtextFontSize = 11.0
@@ -12,6 +13,7 @@ struct OpenClickyNotchHeroCard<Content: View>: View {
         OpenClickyPanelTypography(
             fontRawValue: appFontRawValue,
             boldTextEnabled: appBoldTextEnabled,
+            interfaceTextSizeRawValue: interfaceTextSizeRawValue,
             titleFontSize: CGFloat(appTitleFontSize),
             bodyFontSize: CGFloat(appBodyFontSize),
             subtextFontSize: CGFloat(appSubtextFontSize)
@@ -53,7 +55,7 @@ struct OpenClickyNotchHeroCard<Content: View>: View {
             RoundedRectangle(cornerRadius: 20, style: .continuous)
                 .fill(
                     LinearGradient(
-                        colors: [accent.opacity(0.12), Color.white.opacity(0.045)],
+                        colors: [accent.opacity(0.12), Color.primary.opacity(0.06)],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     )
@@ -61,7 +63,7 @@ struct OpenClickyNotchHeroCard<Content: View>: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .stroke(Color.white.opacity(0.08), lineWidth: 1)
+                .stroke(Color.primary.opacity(0.14), lineWidth: 1)
         )
     }
 }
@@ -69,6 +71,7 @@ struct OpenClickyNotchHeroCard<Content: View>: View {
 struct OpenClickyNotchMetricCard: View {
     @AppStorage(AppBundleConfiguration.userAppFontDefaultsKey) private var appFontRawValue = OpenClickyResponseCaptionFont.fallback.rawValue
     @AppStorage(AppBundleConfiguration.userAppBoldTextDefaultsKey) private var appBoldTextEnabled = false
+    @AppStorage(AppBundleConfiguration.userInterfaceTextSizeDefaultsKey) private var interfaceTextSizeRawValue = OpenClickyInterfaceTextSize.fallback.rawValue
     @AppStorage(AppBundleConfiguration.userAppTitleFontSizeDefaultsKey) private var appTitleFontSize = 26.0
     @AppStorage(AppBundleConfiguration.userAppBodyFontSizeDefaultsKey) private var appBodyFontSize = 13.0
     @AppStorage(AppBundleConfiguration.userAppSubtextFontSizeDefaultsKey) private var appSubtextFontSize = 11.0
@@ -77,6 +80,7 @@ struct OpenClickyNotchMetricCard: View {
         OpenClickyPanelTypography(
             fontRawValue: appFontRawValue,
             boldTextEnabled: appBoldTextEnabled,
+            interfaceTextSizeRawValue: interfaceTextSizeRawValue,
             titleFontSize: CGFloat(appTitleFontSize),
             bodyFontSize: CGFloat(appBodyFontSize),
             subtextFontSize: CGFloat(appSubtextFontSize)
@@ -124,67 +128,12 @@ struct OpenClickyNotchMetricCard: View {
         .padding(.vertical, 8)
         .background(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(isSelected ? color.opacity(0.14) : Color.white.opacity(0.052))
+                .fill(isSelected ? color.opacity(0.14) : Color.primary.opacity(0.06))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .stroke(isSelected ? color.opacity(0.50) : color.opacity(0.18), lineWidth: isSelected ? 1.2 : 1)
         )
-    }
-}
-
-struct OpenClickyPanelDragHandle: NSViewRepresentable {
-    func makeNSView(context: Context) -> OpenClickyPanelDragHandleView {
-        OpenClickyPanelDragHandleView()
-    }
-
-    func updateNSView(_ nsView: OpenClickyPanelDragHandleView, context: Context) {}
-}
-
-final class OpenClickyPanelDragHandleView: NSView {
-    override var isFlipped: Bool { true }
-    override var mouseDownCanMoveWindow: Bool { true }
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        wantsLayer = true
-    }
-
-    required init?(coder: NSCoder) {
-        nil
-    }
-
-    override func resetCursorRects() {
-        addCursorRect(bounds, cursor: .openHand)
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        NSCursor.closedHand.set()
-        window?.performDrag(with: event)
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let rect = bounds.insetBy(dx: 2, dy: 1)
-        let path = NSBezierPath(roundedRect: rect, xRadius: 15, yRadius: 15)
-        NSColor.white.withAlphaComponent(0.055).setFill()
-        path.fill()
-        NSColor.white.withAlphaComponent(0.085).setStroke()
-        path.lineWidth = 1
-        path.stroke()
-
-        let dotColor = NSColor.white.withAlphaComponent(0.38)
-        dotColor.setFill()
-        for xOffset in [-3.6, 3.6] {
-            for yOffset in [-5.0, 0.0, 5.0] {
-                let dotRect = NSRect(
-                    x: rect.midX + xOffset - 1.5,
-                    y: rect.midY + yOffset - 1.5,
-                    width: 3,
-                    height: 3
-                )
-                NSBezierPath(ovalIn: dotRect).fill()
-            }
-        }
     }
 }
 
@@ -243,6 +192,7 @@ struct OpenClickyRunningAgentIndicator: View {
 struct OpenClickyNotchEmptyState: View {
     @AppStorage(AppBundleConfiguration.userAppFontDefaultsKey) private var appFontRawValue = OpenClickyResponseCaptionFont.fallback.rawValue
     @AppStorage(AppBundleConfiguration.userAppBoldTextDefaultsKey) private var appBoldTextEnabled = false
+    @AppStorage(AppBundleConfiguration.userInterfaceTextSizeDefaultsKey) private var interfaceTextSizeRawValue = OpenClickyInterfaceTextSize.fallback.rawValue
     @AppStorage(AppBundleConfiguration.userAppTitleFontSizeDefaultsKey) private var appTitleFontSize = 26.0
     @AppStorage(AppBundleConfiguration.userAppBodyFontSizeDefaultsKey) private var appBodyFontSize = 13.0
     @AppStorage(AppBundleConfiguration.userAppSubtextFontSizeDefaultsKey) private var appSubtextFontSize = 11.0
@@ -252,6 +202,7 @@ struct OpenClickyNotchEmptyState: View {
         OpenClickyPanelTypography(
             fontRawValue: appFontRawValue,
             boldTextEnabled: appBoldTextEnabled,
+            interfaceTextSizeRawValue: interfaceTextSizeRawValue,
             titleFontSize: CGFloat(appTitleFontSize),
             bodyFontSize: CGFloat(appBodyFontSize),
             subtextFontSize: CGFloat(appSubtextFontSize)
@@ -278,5 +229,133 @@ struct OpenClickyNotchEmptyState: View {
         }
         .frame(maxWidth: .infinity)
         .padding(16)
+    }
+}
+
+/// Compact context-usage meter: small fill bar + percent, tooltip with tokens.
+struct OpenClickyContextIndicatorView: View {
+    let usage: OpenClickyContextUsage?
+    var textColor: Color = DS.Colors.textSecondary
+
+    var body: some View {
+        if let usage, usage.maxTokens > 0 {
+            HStack(spacing: 8) {
+                Capsule()
+                    .fill(tint(usage.percent).opacity(0.22))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 5)
+                    .overlay(alignment: .leading) {
+                        GeometryReader { geometry in
+                            Capsule()
+                                .fill(tint(usage.percent))
+                                .frame(width: max(2, geometry.size.width * CGFloat(usage.percent) / 100))
+                        }
+                    }
+                Text(usageLabel(usage))
+                    .clickyInterfaceFont(size: 10, weight: .semibold)
+                    .monospacedDigit()
+                    .foregroundStyle(textColor)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .help(helpText(usage))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(helpText(usage))
+        }
+    }
+
+    private func tint(_ percent: Int) -> Color {
+        if percent >= 95 { return .red }
+        if percent > 80 { return .orange }
+        if percent >= 50 { return .yellow }
+        return .green
+    }
+
+    private func usageLabel(_ usage: OpenClickyContextUsage) -> String {
+        let mark = usage.isEstimated ? "~" : ""
+        if usage.percent == 0, usage.usedTokens > 0 { return "\(mark)<1%" }
+        return "\(mark)\(usage.percent)%"
+    }
+
+    private func helpText(_ usage: OpenClickyContextUsage) -> String {
+        let mark = usage.isEstimated ? "~" : ""
+        return "Context: \(mark)\(Self.compactTokens(usage.usedTokens)) / \(Self.compactTokens(usage.maxTokens)) tokens (\(usage.percent)%)"
+    }
+
+    private static func compactTokens(_ tokens: Int) -> String {
+        if tokens >= 1_000_000 { return String(format: "%.1fM", Double(tokens) / 1_000_000) }
+        if tokens >= 1_000 { return String(format: "%.1fk", Double(tokens) / 1_000) }
+        return "\(tokens)"
+    }
+}
+
+/// Decision rules for "stick to bottom" chat auto-scroll.
+enum ChatBottomFollowRule {
+    static let bottomTolerance: CGFloat = 24
+
+    static func isNearBottom(contentHeight: CGFloat, visibleMaxY: CGFloat) -> Bool {
+        contentHeight - visibleMaxY <= bottomTolerance
+    }
+
+    /// `true` when the transcript content grew without visible-rect movement and
+    /// the view was pinned to the bottom before that growth, so the caller
+    /// should scroll to the bottom.
+    static func shouldFollowContentGrowth(
+        oldContentHeight: CGFloat,
+        oldVisibleMaxY: CGFloat,
+        newContentHeight: CGFloat,
+        newVisibleMaxY: CGFloat,
+        isPinnedToBottom: Bool
+    ) -> Bool {
+        guard newContentHeight > oldContentHeight + 0.5 else { return false }
+        guard abs(newVisibleMaxY - oldVisibleMaxY) <= 0.5 else { return false }
+        return isPinnedToBottom
+    }
+}
+
+/// Keeps a chat transcript auto-scrolling only while it is parked at the bottom.
+private struct ChatBottomFollowModifier: ViewModifier {
+    @Binding var isPinnedToBottom: Bool
+    let onFollowBottom: () -> Void
+
+    private struct Snapshot: Equatable {
+        var contentHeight: CGFloat
+        var visibleMaxY: CGFloat
+    }
+
+    func body(content: Content) -> some View {
+        content.onScrollGeometryChange(for: Snapshot.self) { geometry in
+            Snapshot(
+                contentHeight: geometry.contentSize.height,
+                visibleMaxY: geometry.visibleRect.maxY
+            )
+        } action: { old, new in
+            let shouldFollow = ChatBottomFollowRule.shouldFollowContentGrowth(
+                oldContentHeight: old.contentHeight,
+                oldVisibleMaxY: old.visibleMaxY,
+                newContentHeight: new.contentHeight,
+                newVisibleMaxY: new.visibleMaxY,
+                isPinnedToBottom: isPinnedToBottom
+            )
+            if shouldFollow {
+                onFollowBottom()
+                isPinnedToBottom = true
+            } else {
+                isPinnedToBottom = ChatBottomFollowRule.isNearBottom(
+                    contentHeight: new.contentHeight,
+                    visibleMaxY: new.visibleMaxY
+                )
+            }
+        }
+    }
+}
+
+extension View {
+    /// Keeps a chat transcript auto-scrolling only while the view is parked at
+    /// the bottom. While the user reads older messages, new entries no longer
+    /// pull the scroll view back down.
+    func chatBottomFollow(isPinnedToBottom: Binding<Bool>, onFollowBottom: @escaping () -> Void) -> some View {
+        modifier(ChatBottomFollowModifier(isPinnedToBottom: isPinnedToBottom, onFollowBottom: onFollowBottom))
     }
 }

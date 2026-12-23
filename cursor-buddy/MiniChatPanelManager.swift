@@ -30,6 +30,7 @@ enum ChatWorkspaceArchiveStore {
     let createdAt: Date?
     let latestActivityAt: Date?
     let wasRelaunchResumeCandidate: Bool?
+    let wasRenamedByUser: Bool?
   }
 
   private static let key = "openClickyArchivedSessions"
@@ -74,7 +75,8 @@ enum ChatWorkspaceArchiveStore {
       lastSubmittedPrompt: session.lastSubmittedPromptText,
       createdAt: session.createdAt,
       latestActivityAt: session.latestActivityDate,
-      wasRelaunchResumeCandidate: false
+      wasRelaunchResumeCandidate: false,
+      wasRenamedByUser: session.wasRenamedByUser
     )
 
     snapshotPersistenceQueue.async {
@@ -114,7 +116,8 @@ enum ChatWorkspaceArchiveStore {
         lastSubmittedPrompt: session.lastSubmittedPromptText,
         createdAt: session.createdAt,
         latestActivityAt: session.latestActivityDate,
-        wasRelaunchResumeCandidate: session.isRelaunchResumeCandidate
+        wasRelaunchResumeCandidate: session.isRelaunchResumeCandidate,
+        wasRenamedByUser: session.wasRenamedByUser
       )
     }
     try? OpenClickyJSONFileStore.write(snapshots, to: relaunchableSnapshotsFileURL)
@@ -235,6 +238,7 @@ private struct MiniChatPanelView: View {
   @ObservedObject var companion: CompanionManager
   var close: () -> Void
   @State private var draft: String = ""
+  @State private var isPinnedToBottom = true
 
   var body: some View {
     VStack(spacing: 0) {
@@ -256,13 +260,13 @@ private struct MiniChatPanelView: View {
         .fill(DS.Colors.accentText.opacity(0.7))
         .frame(width: 8, height: 8)
       Text(session.title)
-        .font(.system(size: 12, weight: .semibold))
+        .clickyInterfaceFont(size: 12, weight: .semibold)
         .foregroundColor(DS.Colors.textPrimary)
         .lineLimit(1)
       Spacer()
       Button(action: close) {
         Image(systemName: "xmark")
-          .font(.system(size: 10, weight: .semibold))
+          .clickyInterfaceFont(size: 10, weight: .semibold)
           .foregroundColor(DS.Colors.textSecondary)
       }
       .buttonStyle(.plain)
@@ -282,45 +286,57 @@ private struct MiniChatPanelView: View {
         .padding(12)
       }
       .onChange(of: session.entries.count) {
+        guard session.entries.last?.role == .user, let last = session.entries.last else { return }
+        proxy.scrollTo(last.id, anchor: .bottom)
+      }
+      .chatBottomFollow(isPinnedToBottom: $isPinnedToBottom) {
         if let last = session.entries.last { proxy.scrollTo(last.id, anchor: .bottom) }
       }
     }
   }
 
   private var composer: some View {
-    HStack(spacing: 8) {
-      TextField("Reply…", text: $draft, axis: .vertical)
-        .textFieldStyle(.plain)
-        .font(.system(size: 12))
-        .foregroundColor(DS.Colors.textPrimary)
-        .lineLimit(1...4)
-        .fixedSize(horizontal: false, vertical: true)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(
-          RoundedRectangle(cornerRadius: 10, style: .continuous)
-            .fill(Color.white.opacity(0.04))
-        )
-        .overlay(
-          RoundedRectangle(cornerRadius: 10, style: .continuous)
-            .stroke(Color.white.opacity(0.10), lineWidth: 1)
-        )
-        .onSubmit(send)
-        .onKeyPress(.return, phases: .down) { keyPress in
-          if keyPress.modifiers.contains(.shift) {
-            return .ignored
+    VStack(alignment: .leading, spacing: 4) {
+      HStack(spacing: 8) {
+        TextField("Reply…", text: $draft, axis: .vertical)
+          .textFieldStyle(.plain)
+          .clickyInterfaceFont(size: 12)
+          .foregroundColor(DS.Colors.textPrimary)
+          .lineLimit(1...8)
+          .fixedSize(horizontal: false, vertical: true)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(.horizontal, 10)
+          .padding(.vertical, 8)
+          .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+              .fill(Color.white.opacity(0.04))
+          )
+          .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+              .stroke(Color.white.opacity(0.10), lineWidth: 1)
+          )
+          .onSubmit(send)
+          .onKeyPress(.return, phases: .down) { keyPress in
+            if keyPress.modifiers.contains(.shift) {
+              draft.append("\n")
+              return .handled
+            }
+            send()
+            return .handled
           }
-          send()
-          return .handled
+        Button(action: send) {
+          Image(systemName: "arrow.up.circle.fill")
+            .clickyInterfaceFont(size: 20)
+            .foregroundColor(DS.Colors.accentText)
         }
-      Button(action: send) {
-        Image(systemName: "arrow.up.circle.fill")
-          .font(.system(size: 20))
-          .foregroundColor(DS.Colors.accentText)
+        .buttonStyle(.plain)
+        .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
       }
-      .buttonStyle(.plain)
-      .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+      Text("Shift + Enter: new line")
+        .clickyInterfaceFont(size: 10, weight: .medium)
+        .foregroundColor(DS.Colors.textSecondary)
+        .allowsHitTesting(false)
     }
     .padding(.horizontal, 10)
     .padding(.vertical, 10)
@@ -341,7 +357,7 @@ private struct MiniChatBubble: View {
     HStack {
       if entry.role == .user { Spacer(minLength: 24) }
       Text(entry.text)
-        .font(.system(size: 12))
+        .clickyInterfaceFont(size: 12)
         .foregroundColor(DS.Colors.textPrimary)
         .padding(.horizontal, 10)
         .padding(.vertical, 8)

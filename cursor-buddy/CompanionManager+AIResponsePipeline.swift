@@ -113,14 +113,14 @@ extension CompanionManager {
                 // this PTT hold, always attach visual context (crop + full screen).
                 let circleHandoff = await self.consumePendingCircleSelectHandoff(instruction: transcript)
 
-                // Only attach screenshots when the utterance actually needs
-                // visual context. Text-only turns should not pay the capture,
-                // base64, upload, and vision-processing latency tax.
+                // The screen is sent with every question so the answer can see the
+                // user's context; text-only turns simply capture again instead of
+                // reusing a prewarmed image.
                 let captureStartedAt = Date()
-                let shouldAttachScreenContext = circleHandoff != nil || Self.shouldAttachScreenContext(
-                    to: transcript,
-                    recentConversationHistory: historyForAPI
-                )
+                // Always attach the screen: the answer must see what the user is
+                // looking at. If macOS screen recording permission is missing the
+                // capture returns nothing and the prompt falls back to text-only.
+                let shouldAttachScreenContext = true
                 let screenCaptures: [CompanionScreenCapture]
                 if shouldAttachScreenContext {
                     screenCaptures = try await captureAllScreensForVoiceResponseIfAvailable()
@@ -163,10 +163,10 @@ extension CompanionManager {
                     let rect = circleHandoff.selection.captureRect
                     labeledImages.append((
                         data: circleHandoff.imageData,
-                        label: "selected region (primary focus; \(Int(rect.width))x\(Int(rect.height)) pt) - the user outlined this area"
+                        label: "primary focus - selected region the user outlined (\(Int(rect.width))x\(Int(rect.height)) pt). The question is about THIS area; answer about it first."
                     ))
                 }
-                let screenLabelPrefix = circleHandoff != nil ? "background: " : ""
+                let screenLabelPrefix = circleHandoff != nil ? "background only, not the question's target - " : ""
                 labeledImages.append(contentsOf: screenCaptures.map { capture in
                     let dimensionInfo = " (image dimensions: \(capture.screenshotWidthInPixels)x\(capture.screenshotHeightInPixels) pixels)"
                     return (data: capture.imageData, label: screenLabelPrefix + capture.label + dimensionInfo)
@@ -187,10 +187,10 @@ extension CompanionManager {
                         promptLines.append(comment)
                     }
                     promptLines.append(
-                        "Focus: the user outlined a region on screen and the question is about that region. The first image is that region - read it first and base the answer on it. The following images show the rest of the screen as background only; use them only when the answer needs the surrounding context."
+                        "Focus: the FIRST image is the screen region the user outlined, and your answer must be about that region. The following images show the rest of the screen as background only — do not answer about them and do not switch to another app or window that merely appears there. Use the background only if the content of the outlined region cannot be understood without it."
                     )
                     if !ambientSummary.isEmpty {
-                        promptLines.append("Screen context: \(ambientSummary)")
+                        promptLines.append("Background context (not the focus): \(ambientSummary)")
                     }
                     userPromptForClaude = promptLines.joined(separator: "\n")
                 } else if !screenCaptures.isEmpty {
@@ -304,7 +304,7 @@ extension CompanionManager {
                     transcript: transcript,
                     screenContextNeeded: hasVisualContext,
                     modelProvider: OpenClickyModelCatalog.voiceResponseModel(withID: visualAnalysisModelID).provider,
-                    ttsProvider: self.selectedTTSProvider
+                    ttsProvider: self.effectiveTTSProvider
                 )
                 let chosenFiller = shouldUseFiller
                     ? FillerPhraseLibrary.shared.contextualFiller(
@@ -515,111 +515,6 @@ extension CompanionManager {
                     return
                 }
 
-                // Handle element pointing if Claude returned coordinates.
-                // Switch to idle BEFORE setting the location so the triangle
-                // becomes visible and can fly to the target. Without this, the
-                // spinner hides the triangle and the flight animation is invisible.
-                let hasVisualGuidance = parseResult.coordinate != nil || parseResult.visualOverlay != nil
-                if hasVisualGuidance {
-                    self.voiceState = .idle
-                }
-
-                // Pick the screen capture for the buddy to point on.
-                //
-                // Resolution order:
-                //   1. If Claude returned a screenNumber tag, trust it —
-                //      that's a deliberate signal that the element lives on
-                //      that specific screen. Honor it even when the cursor
-                //      is on a different display (the user may have looked
-                //      at screen 2 while the cursor stayed on screen 1).
-                //   2. If no screenNumber, use the cursor's current screen
-                //      (re-read live, not the stale `isCursorScreen` flag
-                //      from capture time — Claude can take several seconds
-                //      to respond and the user may have moved in that window).
-                //   3. Last resort: the captured `isCursorScreen` flag.
-                //
-                // Earlier versions of this logic preferred the cursor screen
-                // even when Claude returned screenNumber, which broke the
-                // common "Claude correctly identified an element on the
-                // other screen" case. The current logic keeps the live-cursor
-                // benefit when Claude *didn't* tag a screen, and trusts
-                // Claude when it did.
-                let liveMouseLocation = NSEvent.mouseLocation
-                let liveCursorCapture = screenCaptures.first { capture in
-                    capture.displayFrame.contains(liveMouseLocation)
-                }
-                let targetScreenCapture: CompanionScreenCapture? = {
-                    if let screenNumber = parseResult.screenNumber,
-                       screenNumber >= 1 && screenNumber <= screenCaptures.count {
-                        return screenCaptures[screenNumber - 1]
-                    }
-                    return liveCursorCapture
-                        ?? screenCaptures.first(where: { $0.isCursorScreen })
-                }()
-
-                if let pointCoordinate = parseResult.coordinate,
-                   let targetScreenCapture {
-                    // Claude's coordinates are in the screenshot's pixel space
-                    // (top-left origin, e.g. 1280x831). Scale to the display's
-                    // point space (e.g. 1512x982), then convert to AppKit global coords.
-                    let screenshotWidth = CGFloat(targetScreenCapture.screenshotWidthInPixels)
-                    let screenshotHeight = CGFloat(targetScreenCapture.screenshotHeightInPixels)
-                    let displayWidth = CGFloat(targetScreenCapture.displayWidthInPoints)
-                    let displayHeight = CGFloat(targetScreenCapture.displayHeightInPoints)
-                    let displayFrame = targetScreenCapture.displayFrame
-
-                    // Clamp to screenshot coordinate space
-                    let clampedX = max(0, min(pointCoordinate.x, screenshotWidth))
-                    let clampedY = max(0, min(pointCoordinate.y, screenshotHeight))
-
-                    // Scale from screenshot pixels to display points
-                    let displayLocalX = clampedX * (displayWidth / screenshotWidth)
-                    let displayLocalY = clampedY * (displayHeight / screenshotHeight)
-
-                    // Convert from top-left origin (screenshot) to bottom-left origin (AppKit)
-                    let appKitY = displayHeight - displayLocalY
-
-                    // Convert display-local coords to global screen coords
-                    let calibrationOffset = Self.visualGuidanceCalibrationOffset(for: displayFrame)
-                    let globalLocation = CGPoint(
-                        x: displayLocalX + displayFrame.origin.x,
-                        y: appKitY + displayFrame.origin.y
-                    ).applying(
-                        CGAffineTransform(
-                            translationX: calibrationOffset.width,
-                            y: calibrationOffset.height
-                        )
-                    )
-
-                    detectedElementScreenLocation = globalLocation
-                    detectedElementDisplayFrame = displayFrame
-                    detectedElementBubbleText = Self.pointingBubbleText(for: parseResult.elementLabel)
-                    rememberPointedElement(
-                        at: globalLocation,
-                        displayFrame: displayFrame,
-                        label: parseResult.elementLabel
-                    )
-                    ClickyAnalytics.trackElementPointed(elementLabel: parseResult.elementLabel)
-                    print("🎯 Element pointing: (\(Int(pointCoordinate.x)), \(Int(pointCoordinate.y))) → \"\(parseResult.elementLabel ?? "element")\"")
-                } else if let visualOverlay = parseResult.visualOverlay,
-                          let targetScreenCapture {
-                    self.showVisualGuidanceOverlay(
-                        self.globalVisualGuidanceOverlay(
-                            fromScreenshotOverlay: visualOverlay,
-                            in: targetScreenCapture
-                        ),
-                        sourceCapture: targetScreenCapture
-                    )
-                    print("🎯 Visual guidance overlay: \(visualOverlay.kind.rawValue) → \"\(parseResult.elementLabel ?? "overlay")\"")
-                } else {
-                    print("🎯 Element pointing: \(parseResult.elementLabel ?? "no element")")
-                    await attemptProactiveElementPointingIfUseful(
-                        transcript: transcript,
-                        spokenText: spokenText,
-                        screenCaptures: screenCaptures
-                    )
-                }
-
                 // Save this exchange to conversation history (with the point tag
                 // stripped so it doesn't confuse future context)
                 self.rememberVoiceExchange(
@@ -644,7 +539,25 @@ extension CompanionManager {
                     rawText: spokenText,
                     contextTitle: transcript
                 )
-                self.updateVoiceResponseCaption(spokenText)
+                // Unconditional: a caption that depends on a streaming update having
+                // happened can stay empty, which the user reads as "no answer".
+                self.updateVoiceResponseCaption(spokenText, force: true)
+                let didApplyPoint = self.applyPointingResult(parseResult, screenCaptures: screenCaptures, source: "voice_response")
+                let pointClickOutcome: VoiceResponsePointClickOutcome
+                if didApplyPoint,
+                   !Task.isCancelled,
+                   let pointedPoint = self.detectedElementScreenLocation {
+                    pointClickOutcome = await self.executeVoiceResponsePointClickIfNeeded(
+                        parseResult: parseResult,
+                        pointedPoint: pointedPoint,
+                        transcript: transcript,
+                        assistantResponse: spokenText,
+                        source: "voice_response",
+                        timing: timing
+                    )
+                } else {
+                    pointClickOutcome = .notAttempted
+                }
                 self.scheduleWidgetSnapshotPublish()
 
                 // If Haiku just offered to spin up an agent, remember
@@ -783,6 +696,10 @@ extension CompanionManager {
                 )
                 completionFields["spokenTextLength"] = spokenText.count
                 completionFields["pointed"] = parseResult.coordinate != nil
+                self.mergeVoiceResponsePointClickCompletionFields(
+                    from: pointClickOutcome,
+                    into: &completionFields
+                )
                 let audioPlaybackState = shouldSpeak
                     ? Self.voiceResponseCompletionAudioPlaybackState(
                         spokenText: spokenText,
@@ -808,8 +725,11 @@ extension CompanionManager {
                         rawText: spokenText,
                         contextTitle: transcript
                     )
-                    self.updateVoiceResponseCaption(spokenText, force: true)
                 }
+                // Unconditional: a caption that depends on a streaming update having
+                // happened can stay empty, which the user reads as "no answer".
+                // The caption is set once here and stays; no delayed re-assert.
+                self.updateVoiceResponseCaption(spokenText, force: true)
                 await completeRequest(extra: completionFields)
             } catch is CancellationError {
                 // User spoke again — response was interrupted
@@ -832,10 +752,44 @@ extension CompanionManager {
                     ]
                 )
                 speakResponseFailureFallback(error)
+                let visibleFailure = "Error: \(error.localizedDescription)"
+                self.latestVoiceResponseCard = ClickyResponseCard(
+                    source: .voice,
+                    rawText: visibleFailure,
+                    contextTitle: transcript
+                )
+                self.updateVoiceResponseCaption(visibleFailure, force: true)
+                OpenClickyMessageLogStore.shared.append(
+                    lane: "voice",
+                    direction: "internal",
+                    event: "voice.response.failure_shown",
+                    fields: ["textLength": visibleFailure.count]
+                )
                 await completeRequest(
                     status: "failed",
                     extra: [
                         "error": error.localizedDescription
+                    ]
+                )
+                let hadDetectedElement = self.detectedElementScreenLocation != nil
+                self.voiceState = .idle
+                if hadDetectedElement {
+                    self.clearDetectedElementLocation()
+                }
+                if self.isClickyCursorEnabled {
+                    self.showCursorOverlayIfAvailable()
+                }
+                OpenClickyMessageLogStore.shared.append(
+                    lane: "voice",
+                    direction: "internal",
+                    event: "voice.response.state_reset",
+                    fields: [
+                        "error": error.localizedDescription,
+                        "voiceState": "idle",
+                        "isOverlayVisible": self.isOverlayVisible,
+                        "isClickyCursorEnabled": self.isClickyCursorEnabled,
+                        "hadDetectedElement": hadDetectedElement,
+                        "requestID": timing?.requestID ?? "none"
                     ]
                 )
             }
@@ -848,137 +802,28 @@ extension CompanionManager {
         }
     }
 
-    func startTutorIdleObservation() {
-        userActivityIdleDetector.start()
-        bindTutorIdleObservation()
-    }
-
-    func stopTutorIdleObservation() {
-        tutorIdleCancellable?.cancel()
-        tutorIdleCancellable = nil
-        userActivityIdleDetector.stop()
-        tutorTargetClickTracker.disarm()
-        isTutorObservationInFlight = false
-    }
-
-    private func bindTutorIdleObservation() {
-        tutorIdleCancellable?.cancel()
-        tutorIdleCancellable = userActivityIdleDetector.$isUserIdle
-            .filter { $0 }
-            .sink { [weak self] _ in
-                guard let self,
-                      self.isTutorModeEnabled,
-                      self.voiceState == .idle,
-                      !self.isAnyTTSPlaying,
-                      !self.isTutorObservationInFlight,
-                      Date().timeIntervalSince(self.lastVoiceInteractionCompletedAt) >= Self.tutorObservationVoiceCooldown else { return }
-
-                self.isTutorObservationInFlight = true
-                Task {
-                    await self.performTutorObservation()
-                    self.userActivityIdleDetector.observationDidComplete()
-                    self.isTutorObservationInFlight = false
-                }
-            }
-    }
-
-    private func performTutorObservation() async {
-        do {
-            tutorTargetClickTracker.disarm()
-            ensureCursorOverlayVisibleForAgentTask()
-            voiceState = .processing
-
-            let screenCaptures = try await CompanionScreenCaptureUtility.captureFocusedWindowAsJPEG()
-            let labeledImages = screenCaptures.map { capture in
-                let dimensionInfo = " (image dimensions: \(capture.screenshotWidthInPixels)x\(capture.screenshotHeightInPixels) pixels)"
-                return (data: capture.imageData, label: capture.label + dimensionInfo)
-            }
-            let historyForAPI = voiceConversationHistoryForAPI()
-
-            let fullResponseText = try await analyzeVoiceResponse(
-                images: labeledImages,
-                systemPrompt: self.currentTutorModeSystemPrompt(),
-                conversationHistory: historyForAPI,
-                userPrompt: "observe the focused window and guide me to the next useful learning step.",
-                onTextChunk: { _ in }
-            )
-
-            let parseResult = Self.parsePointingCoordinates(from: fullResponseText)
-            let spokenText = parseResult.spokenText
-
-            if let pointCoordinate = parseResult.coordinate,
-               let targetScreenCapture = tutorTargetScreenCapture(from: screenCaptures, screenNumber: parseResult.screenNumber) {
-                let globalLocation = globalPoint(
-                    fromScreenshotPoint: pointCoordinate,
-                    in: targetScreenCapture
+    @discardableResult
+    func applyPointingResult(
+        _ parseResult: PointingParseResult,
+        screenCaptures: [CompanionScreenCapture],
+        source: String
+    ) -> Bool {
+        guard let coordinate = parseResult.coordinate else {
+            if let elementRef = parseResult.elementRef {
+                OpenClickyMessageLogStore.shared.append(
+                    lane: "voice",
+                    direction: "internal",
+                    event: "voice.response.point_ref_unresolved",
+                    fields: [
+                        "source": source,
+                        "label": parseResult.elementLabel ?? "",
+                        "ref": elementRef
+                    ]
                 )
-                voiceState = .idle
-                detectedElementScreenLocation = globalLocation
-                detectedElementDisplayFrame = targetScreenCapture.displayFrame
-                detectedElementBubbleText = Self.pointingBubbleText(for: parseResult.elementLabel)
-                rememberPointedElement(
-                    at: globalLocation,
-                    displayFrame: targetScreenCapture.displayFrame,
-                    label: parseResult.elementLabel
-                )
-                armTutorTargetClickTracking(
-                    at: globalLocation,
-                    displayFrame: targetScreenCapture.displayFrame,
-                    label: parseResult.elementLabel
-                )
-                ClickyAnalytics.trackElementPointed(elementLabel: parseResult.elementLabel)
-                print("Tutor pointing: (\(Int(pointCoordinate.x)), \(Int(pointCoordinate.y)))")
             }
-
-            rememberVoiceExchange(
-                userTranscript: "[tutor observation]",
-                assistantResponse: spokenText,
-                reason: "tutor_observation"
-            )
-
-            if shouldSpeakCurrentResponse,
-               !spokenText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                try await speakTextWithActiveTTS(spokenText) {
-                    self.voiceState = .responding
-                }
-            }
-        } catch is CancellationError {
-            // A normal voice interaction interrupted the tutor observation.
-        } catch where Self.isExpectedCancellation(error) {
-            // A normal voice interaction interrupted the tutor observation.
-        } catch {
-            print("Tutor observation error: \(error)")
+            return false
         }
 
-        voiceState = .idle
-        scheduleTransientHideIfNeeded()
-    }
-
-    private func armTutorTargetClickTracking(at point: CGPoint, displayFrame: CGRect?, label: String?) {
-        guard isTutorModeEnabled else { return }
-        tutorTargetClickTracker.arm(targetPoint: point, targetRect: nil) { [weak self] clickPoint in
-            guard let self else { return }
-            self.lastVoiceInteractionCompletedAt = .distantPast
-            self.userActivityIdleDetector.recordTutorStepCompleted()
-            OpenClickyMessageLogStore.shared.append(
-                lane: "voice",
-                direction: "incoming",
-                event: "tutor.target_clicked",
-                fields: [
-                    "label": label ?? "",
-                    "targetX": Int(point.x),
-                    "targetY": Int(point.y),
-                    "clickX": Int(clickPoint.x),
-                    "clickY": Int(clickPoint.y),
-                    "displayFrame": displayFrame.map { frame in
-                        "\(Int(frame.origin.x)),\(Int(frame.origin.y)),\(Int(frame.width)),\(Int(frame.height))"
-                    } ?? ""
-                ]
-            )
-        }
-    }
-
-    private func tutorTargetScreenCapture(from screenCaptures: [CompanionScreenCapture], screenNumber: Int?) -> CompanionScreenCapture? {
         // Resolution order:
         //   1. If Claude returned a screenNumber tag, trust it — that's a
         //      deliberate signal about which screen the element lives on.
@@ -986,18 +831,307 @@ extension CompanionManager {
         //      (re-read so we don't use a stale `isCursorScreen` flag from
         //      capture time).
         //   3. Last resort: the captured `isCursorScreen` flag.
-        if let screenNumber,
+        let resolvedCapture: CompanionScreenCapture?
+        if let screenNumber = parseResult.screenNumber,
            screenNumber >= 1,
            screenNumber <= screenCaptures.count {
-            return screenCaptures[screenNumber - 1]
+            resolvedCapture = screenCaptures[screenNumber - 1]
+        } else {
+            let liveMouseLocation = NSEvent.mouseLocation
+            resolvedCapture = screenCaptures.first { $0.displayFrame.contains(liveMouseLocation) }
+                ?? screenCaptures.first(where: { $0.isCursorScreen })
+                ?? screenCaptures.first
         }
 
-        let liveMouseLocation = NSEvent.mouseLocation
-        let liveCursorCapture = screenCaptures.first { $0.displayFrame.contains(liveMouseLocation) }
+        guard let capture = resolvedCapture else {
+            OpenClickyMessageLogStore.shared.append(
+                lane: "voice",
+                direction: "internal",
+                event: "voice.response.point_without_capture",
+                fields: [
+                    "source": source,
+                    "label": parseResult.elementLabel ?? "",
+                    "x": Int(coordinate.x),
+                    "y": Int(coordinate.y)
+                ]
+            )
+            return false
+        }
 
-        return liveCursorCapture
-            ?? screenCaptures.first(where: { $0.isCursorScreen })
-            ?? screenCaptures.first
+        let globalLocation = globalPoint(fromScreenshotPoint: coordinate, in: capture)
+        detectedElementDisplayFrame = capture.displayFrame
+        detectedElementBubbleText = Self.pointingBubbleText(for: parseResult.elementLabel)
+        detectedElementScreenLocation = globalLocation
+        rememberPointedElement(
+            at: globalLocation,
+            displayFrame: capture.displayFrame,
+            label: parseResult.elementLabel
+        )
+        ClickyAnalytics.trackElementPointed(elementLabel: parseResult.elementLabel)
+        showCursorOverlayIfAvailable()
+        OpenClickyMessageLogStore.shared.append(
+            lane: "voice",
+            direction: "internal",
+            event: "voice.response.point_applied",
+            fields: [
+                "source": source,
+                "label": parseResult.elementLabel ?? "",
+                "screenNumber": parseResult.screenNumber ?? 0,
+                "x": Int(globalLocation.x),
+                "y": Int(globalLocation.y)
+            ]
+        )
+        return true
+    }
+
+    struct VoiceResponsePointClickOutcome {
+        let attempted: Bool
+        let succeeded: Bool
+        let reason: String?
+        let point: CGPoint?
+        let label: String?
+        let targetAppName: String?
+        let targetWindowTitle: String?
+        let executionMethod: String?
+        let error: String?
+
+        static let notAttempted = VoiceResponsePointClickOutcome(
+            attempted: false,
+            succeeded: false,
+            reason: nil,
+            point: nil,
+            label: nil,
+            targetAppName: nil,
+            targetWindowTitle: nil,
+            executionMethod: nil,
+            error: nil
+        )
+    }
+
+    /// Returns a reason string when a voice turn with a resolved `[POINT:...]`
+    /// represents an actionable click request (tolerant of STT errors), or `nil`
+    /// for pure questions / informational answers.
+    static func voiceResponseClickIntentReason(
+        transcript: String,
+        assistantResponse: String
+    ) -> String? {
+        let normalizedTranscript = transcript
+            .precomposedStringWithCanonicalMapping
+            .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+            .lowercased()
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: ".,:;!?\"'„“‚‘()[]"))
+
+        guard !normalizedTranscript.isEmpty else { return nil }
+
+        // Pure location / explanation questions must only point, never click.
+        let questionPrefixes = [
+            "wo ist", "wo sind", "wo finde", "wo befindet", "wo liegt",
+            "was ist", "was sind", "was macht", "was machen", "was tut", "was bedeutet", "was passiert",
+            "wie heisst", "wie funktioniert", "wie kann ich", "wie mache ich",
+            "warum ", "wieso ", "weshalb ",
+            "welcher ", "welche ", "welches ",
+            "zeig mir", "zeige mir", "kannst du mir zeigen", "konntest du mir zeigen",
+            "where is", "where are", "where's", "wheres",
+            "what is", "what are", "what's", "whats", "what does", "what do", "what happens",
+            "how does", "how do", "how can i", "how to ",
+            "why ", "which ",
+            "show me", "point to", "point at", "can you show me", "could you show me",
+            "где ", "что такое", "что делает", "покажи",
+            "де ", "що робить", "що таке"
+        ]
+        if questionPrefixes.contains(where: { normalizedTranscript.hasPrefix($0) }) {
+            return nil
+        }
+
+        let transcriptClickPatterns = [
+            // German verb forms ("klicke", "klickt", "klickst", "klicken") — avoids matching app wake word "Klick".
+            #"(?:^|\s)klick(?:e|t|st|en)\b"#,
+            // Bare "klick" only when followed by an action target/preposition, never "Klick, ..." wake word.
+            #"(?:^|\s)klick\s+(?:auf|an|drauf|darauf|da\s+drauf|in|im|den|die|das|dem|der|bitte|mal)\b"#,
+            // German infinitive at end: "X anklicken", "Reiter/Tab X anklicken".
+            #"(?:^|\s)anklicken\b"#,
+            // German "drücke auf X", "drück drauf", "Reiter/Tab/Button X drücken".
+            #"(?:^|\s)druck(?:e|t|st)?\s+(?:bitte\s+|mal\s+|da\s+)?(?:auf|an|drauf|darauf)\b"#,
+            #"(?:^|\s)(?:reiter|tab|button|knopf|schaltflache)\s+.+\s+drucken\b"#,
+            // German "tippe auf X", "X antippen".
+            #"(?:^|\s)tipp(?:e|t|st)?\s+(?:bitte\s+|mal\s+|da\s+)?(?:auf|an|drauf|darauf)\b"#,
+            #"(?:^|\s)antippen\b"#,
+            // English "click X", "click on X", "tap X", "tap on X" (including STT past-tense slips).
+            #"(?:^|\s)(?:click|clicked|tap|tapped)\s+(?:on\s+)?\S+"#
+        ]
+        let transcriptRange = NSRange(normalizedTranscript.startIndex..<normalizedTranscript.endIndex, in: normalizedTranscript)
+        for pattern in transcriptClickPatterns {
+            if let regex = try? NSRegularExpression(pattern: pattern),
+               regex.firstMatch(in: normalizedTranscript, range: transcriptRange) != nil {
+                return "transcript_click_intent"
+            }
+        }
+
+        let normalizedResponse = assistantResponse
+            .precomposedStringWithCanonicalMapping
+            .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+            .lowercased()
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        guard !normalizedResponse.isEmpty else { return nil }
+
+        let assistantConfirmationPattern =
+            #"^(?:(?:klar|alles klar|gerne|ja|jawohl|ok|okay|gut|verstanden|mach ich|mache ich|naturlich|sicher|sure|yes|yeah|alright|all right|got it|of course|certainly|no problem)[\s,!.:\-]+)*(?:ich\s+(?:klicke|drucke|tippe)\b|i['’]ll\s+(?:click|tap)\b|i\s+will\s+(?:click|tap)\b|i['’]m\s+(?:clicking|tapping)\b|i\s+am\s+(?:clicking|tapping)\b|(?:clicking|tapping)\s+)"#
+        let responseRange = NSRange(normalizedResponse.startIndex..<normalizedResponse.endIndex, in: normalizedResponse)
+        if let regex = try? NSRegularExpression(pattern: assistantConfirmationPattern),
+           regex.firstMatch(in: normalizedResponse, range: responseRange) != nil {
+            return "assistant_click_confirmation"
+        }
+
+        return nil
+    }
+
+    func executeVoiceResponsePointClickIfNeeded(
+        parseResult: PointingParseResult,
+        pointedPoint: CGPoint,
+        transcript: String,
+        assistantResponse: String,
+        source: String,
+        timing: OpenClickyRequestTiming?
+    ) async -> VoiceResponsePointClickOutcome {
+        if let requestID = timing?.requestID,
+           requestID == lastDirectComputerUseHandledRequestID {
+            OpenClickyMessageLogStore.shared.append(
+                lane: "computer-use",
+                direction: "internal",
+                event: "voice.response.point_click_skipped_duplicate",
+                fields: [
+                    "source": source,
+                    "requestID": requestID,
+                    "x": Int(pointedPoint.x),
+                    "y": Int(pointedPoint.y),
+                    "label": parseResult.elementLabel ?? ""
+                ]
+            )
+            return .notAttempted
+        }
+
+        guard let intentReason = Self.voiceResponseClickIntentReason(
+            transcript: transcript,
+            assistantResponse: assistantResponse
+        ) else {
+            return .notAttempted
+        }
+
+        // Return focus to the previously active target app (or keep Klick's own
+        // window when Klick is the intended target via frontmostTargetWindow).
+        let previousFrontmostPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        OpenClickyInputFocusReturn.restorePreviousAppIfNeeded()
+        let targetWindow = OpenClickyComputerUseWindowEnumerator.frontmostTargetWindow()
+        if let targetWindow,
+           let targetApp = NSRunningApplication(processIdentifier: targetWindow.pid),
+           targetApp.processIdentifier != NSWorkspace.shared.frontmostApplication?.processIdentifier {
+            targetApp.activate(options: [.activateIgnoringOtherApps])
+        }
+        let activePIDAfterRestore = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let didSwitchFocus = previousFrontmostPID != activePIDAfterRestore
+            || (targetWindow != nil && previousFrontmostPID != targetWindow?.pid)
+        if didSwitchFocus {
+            try? await Task.sleep(nanoseconds: 60_000_000)
+        }
+        guard !Task.isCancelled else {
+            return .notAttempted
+        }
+
+        let targetAppName = targetWindow?.owner ?? OpenClickyInputFocusReturn.contextApp.name
+        let targetWindowTitle = targetWindow?.name
+        let executionMethod = "OpenClickyNativeComputerUseController.click"
+
+        do {
+            try nativeComputerUseController.click(at: pointedPoint)
+            OpenClickyMessageLogStore.shared.append(
+                lane: "computer-use",
+                direction: "outgoing",
+                event: "voice.response.point_click",
+                fields: [
+                    "source": source,
+                    "executor": "native_cua",
+                    "executionMethod": executionMethod,
+                    "controller": "OpenClickyNativeComputerUseController",
+                    "intentReason": intentReason,
+                    "outcome": "clicked",
+                    "label": parseResult.elementLabel ?? "",
+                    "targetApp": targetAppName ?? "",
+                    "targetWindow": targetWindowTitle ?? "",
+                    "x": Int(pointedPoint.x),
+                    "y": Int(pointedPoint.y),
+                    "requestID": timing?.requestID ?? "none"
+                ]
+            )
+            return VoiceResponsePointClickOutcome(
+                attempted: true,
+                succeeded: true,
+                reason: intentReason,
+                point: pointedPoint,
+                label: parseResult.elementLabel,
+                targetAppName: targetAppName,
+                targetWindowTitle: targetWindowTitle,
+                executionMethod: executionMethod,
+                error: nil
+            )
+        } catch {
+            OpenClickyMessageLogStore.shared.append(
+                lane: "computer-use",
+                direction: "error",
+                event: "voice.response.point_click",
+                fields: [
+                    "source": source,
+                    "executor": "native_cua",
+                    "executionMethod": executionMethod,
+                    "controller": "OpenClickyNativeComputerUseController",
+                    "intentReason": intentReason,
+                    "outcome": "failed",
+                    "label": parseResult.elementLabel ?? "",
+                    "targetApp": targetAppName ?? "",
+                    "targetWindow": targetWindowTitle ?? "",
+                    "x": Int(pointedPoint.x),
+                    "y": Int(pointedPoint.y),
+                    "error": error.localizedDescription,
+                    "requestID": timing?.requestID ?? "none"
+                ]
+            )
+            return VoiceResponsePointClickOutcome(
+                attempted: true,
+                succeeded: false,
+                reason: intentReason,
+                point: pointedPoint,
+                label: parseResult.elementLabel,
+                targetAppName: targetAppName,
+                targetWindowTitle: targetWindowTitle,
+                executionMethod: executionMethod,
+                error: error.localizedDescription
+            )
+        }
+    }
+
+    func mergeVoiceResponsePointClickCompletionFields(
+        from outcome: VoiceResponsePointClickOutcome,
+        into fields: inout [String: Any]
+    ) {
+        guard outcome.attempted else { return }
+        fields["executor"] = "voice_response+native_cua"
+        fields["clickExecuted"] = outcome.succeeded
+        fields["clickOutcome"] = outcome.succeeded ? "clicked" : "failed"
+        fields["clickIntentReason"] = outcome.reason ?? ""
+        if let executionMethod = outcome.executionMethod {
+            fields["clickExecutionMethod"] = executionMethod
+        }
+        if let point = outcome.point {
+            fields["clickX"] = Int(point.x)
+            fields["clickY"] = Int(point.y)
+        }
+        if let targetAppName = outcome.targetAppName, !targetAppName.isEmpty {
+            fields["clickTargetApp"] = targetAppName
+        }
+        if let error = outcome.error {
+            fields["clickError"] = error
+        }
     }
 
     func globalPoint(
@@ -1042,39 +1176,6 @@ extension CompanionManager {
         )
     }
 
-    private func globalVisualGuidanceOverlay(
-        fromScreenshotOverlay overlay: OpenClickyVisualGuidanceOverlay,
-        in capture: CompanionScreenCapture
-    ) -> OpenClickyVisualGuidanceOverlay {
-        switch overlay.kind {
-        case .scribble:
-            return OpenClickyVisualGuidanceOverlay.scribble(
-                points: overlay.points.map { globalPoint(fromScreenshotPoint: $0.cgPoint, in: capture) },
-                accentHex: overlay.style.accentHex,
-                lineWidth: overlay.style.lineWidth,
-                caption: overlay.style.caption,
-                duration: overlay.duration
-            )
-        case .rectangle:
-            guard let rect = overlay.rect else {
-                return overlay
-            }
-            let isCalibrationAnchor = Self.isVisualGuidanceCalibrationCaption(overlay.style.caption)
-            return OpenClickyVisualGuidanceOverlay.rectangle(
-                rect: globalRect(
-                    fromScreenshotRect: rect.cgRect,
-                    in: capture,
-                    applyingCalibration: !isCalibrationAnchor
-                ),
-                accentHex: overlay.style.accentHex,
-                lineWidth: overlay.style.lineWidth,
-                fillOpacity: overlay.style.fillOpacity,
-                caption: overlay.style.caption,
-                duration: overlay.duration
-            )
-        }
-    }
-
     func analyzeVisualWorkspace(
         images: [(data: Data, label: String)],
         userPrompt: String,
@@ -1106,6 +1207,8 @@ extension CompanionManager {
         - call out uncertainty, ambiguous visual evidence, and what detail would verify an identification.
 
         Output style:
+        - always answer in the language the user just used — german input gets a german answer, russian gets russian, ukrainian gets ukrainian, english gets english. never answer in english when the user wrote or spoke another language.
+        - the user only reads or hears your words, never coordinates. never write pixel positions, screen points, x/y pairs or numbers like "49,84" in an answer, and never describe where something is by a coordinate. the user does not know and does not understand coordinates. name the element and say where it sits in words, for example "the small icon at the left end of the chat header" or "the sidebar toggle next to the window title".
         - concise markdown is allowed.
         - no [POINT] tags, no hidden routing syntax, no spoken-TTS constraints.
         - prioritize details that help the user act now.
@@ -1129,13 +1232,40 @@ extension CompanionManager {
         conversationHistory: [(userPlaceholder: String, assistantResponse: String)] = [],
         userPrompt: String,
         assistantPrefill: String? = nil,
-        onTextChunk: @MainActor @Sendable @escaping (String) -> Void
+        onTextChunk: @MainActor @Sendable @escaping (String) -> Void,
+        recordContextUsage: Bool = true
     ) async throws -> String {
         let requestedModelID = modelID ?? selectedModel
         let selectedVoiceResponseModel = OpenClickyModelCatalog.isSpeechModelID(requestedModelID)
             ? OpenClickyModelCatalog.voiceAnalysisModel(withID: requestedModelID)
             : OpenClickyModelCatalog.voiceResponseModel(withID: requestedModelID)
         applyVoiceResponseModelSettings(selectedVoiceResponseModel)
+        let contextWindow = OpenClickyModelCatalog.contextWindowTokens(forModelID: selectedVoiceResponseModel.id)
+        if recordContextUsage {
+            let historyCharacters = conversationHistory.reduce(0) {
+                $0 + $1.userPlaceholder.count + $1.assistantResponse.count
+            }
+            let imageLabelCharacters = images.reduce(0) { $0 + $1.label.count }
+            OpenClickyContextUsageStore.shared.ask = OpenClickyContextUsage.estimated(
+                textCharacters: systemPrompt.count + userPrompt.count + historyCharacters + imageLabelCharacters,
+                imageCount: images.count,
+                maxTokens: contextWindow
+            )
+        }
+        // Provider-reported token counts replace the estimate once a response
+        // arrives. reportedWindow is 0 when the backend did not state a
+        // context window; the catalog value is used then.
+        let storeReportedUsage: @Sendable (_ usedTokens: Int, _ reportedWindow: Int) -> Void = { usedTokens, reportedWindow in
+            guard recordContextUsage, usedTokens > 0 else { return }
+            let maxTokens = reportedWindow > 0 ? reportedWindow : contextWindow
+            Task { @MainActor in
+                OpenClickyContextUsageStore.shared.ask = OpenClickyContextUsage(
+                    usedTokens: usedTokens,
+                    maxTokens: maxTokens,
+                    isEstimated: reportedWindow <= 0
+                )
+            }
+        }
 
         switch selectedVoiceResponseModel.provider {
         case .apple:
@@ -1144,6 +1274,7 @@ extension CompanionManager {
                 systemPrompt: systemPrompt,
                 conversationHistory: conversationHistory,
                 userPrompt: userPrompt,
+                expectedLanguageHint: currentUtteranceLanguageHint,
                 onTextChunk: onTextChunk
             )
         case .anthropic:
@@ -1154,7 +1285,8 @@ extension CompanionManager {
                 conversationHistory: conversationHistory,
                 userPrompt: userPrompt,
                 assistantPrefill: assistantPrefill,
-                onTextChunk: onTextChunk
+                onTextChunk: onTextChunk,
+                onUsage: storeReportedUsage
             )
         case .openAI:
             // OpenAI Responses API uses a different shape — assistant
@@ -1166,7 +1298,8 @@ extension CompanionManager {
                 systemPrompt: systemPrompt,
                 conversationHistory: conversationHistory,
                 userPrompt: userPrompt,
-                onTextChunk: onTextChunk
+                onTextChunk: onTextChunk,
+                onUsage: storeReportedUsage
             )
         case .deepgram:
             throw NSError(
@@ -1181,7 +1314,8 @@ extension CompanionManager {
                 systemPrompt: systemPrompt,
                 conversationHistory: conversationHistory,
                 userPrompt: userPrompt,
-                onTextChunk: onTextChunk
+                onTextChunk: onTextChunk,
+                onUsage: storeReportedUsage
             )
         }
     }
@@ -1193,7 +1327,8 @@ extension CompanionManager {
         conversationHistory: [(userPlaceholder: String, assistantResponse: String)] = [],
         userPrompt: String,
         assistantPrefill: String? = nil,
-        onTextChunk: @MainActor @Sendable @escaping (String) -> Void
+        onTextChunk: @MainActor @Sendable @escaping (String) -> Void,
+        onUsage: (@Sendable (_ usedTokens: Int, _ reportedWindow: Int) -> Void)? = nil
     ) async throws -> String {
         // Inference routing rule: Claude Agent SDK FIRST (uses the local
         // Claude Code sign-in the user already pays for), direct ClaudeAPI
@@ -1250,7 +1385,8 @@ extension CompanionManager {
                 conversationHistory: conversationHistory,
                 userPrompt: userPrompt,
                 assistantPrefill: assistantPrefill,
-                onTextChunk: onTextChunk
+                onTextChunk: onTextChunk,
+                onUsage: onUsage
             )
             return text
         }
@@ -1269,12 +1405,21 @@ extension CompanionManager {
         systemPrompt: String,
         conversationHistory: [(userPlaceholder: String, assistantResponse: String)] = [],
         userPrompt: String,
-        onTextChunk: @MainActor @Sendable @escaping (String) -> Void
+        onTextChunk: @MainActor @Sendable @escaping (String) -> Void,
+        onUsage: (@Sendable (_ usedTokens: Int, _ reportedWindow: Int) -> Void)? = nil
     ) async throws -> String {
         let modelOption = OpenClickyModelCatalog.voiceAnalysisModel(withID: model)
         let endpoint = OpenAIEndpointResolver.resolve(modelID: modelOption.id)
         let resolvedModelID = endpoint.modelID
-        if !OpenClickyModelCatalog.isSpeechModelID(modelOption.id) {
+        if !OpenClickyModelCatalog.isSpeechModelID(modelOption.id),
+           !CodexRuntimeLocator.isRuntimeAvailable() {
+            OpenClickyMessageLogStore.shared.append(
+                lane: "computer-use",
+                direction: "internal",
+                event: "codex_runtime_missing.skipped",
+                fields: ["caller": "CompanionManager.analyzeOpenAIOrCodexVoiceResponse"]
+            )
+        } else if !OpenClickyModelCatalog.isSpeechModelID(modelOption.id) {
             do {
                 return try await analyzeCodexVoiceResponse(
                     images: images,
@@ -1282,12 +1427,13 @@ extension CompanionManager {
                     systemPrompt: systemPrompt,
                     conversationHistory: conversationHistory,
                     userPrompt: userPrompt,
-                    onTextChunk: onTextChunk
+                    onTextChunk: onTextChunk,
+                    onUsage: onUsage
                 )
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
-                guard AppBundleConfiguration.openAIAPIKey() != nil else { throw error }
+                guard AppBundleConfiguration.openAIAPIKey() != nil || ClickyCodexBackend.isLoopbackBaseURL(endpoint.baseURL) else { throw error }
                 OpenClickyMessageLogStore.shared.append(
                     lane: "voice",
                     direction: "error",
@@ -1306,7 +1452,7 @@ extension CompanionManager {
             }
         }
 
-        guard AppBundleConfiguration.openAIAPIKey() != nil else {
+        guard AppBundleConfiguration.openAIAPIKey() != nil || ClickyCodexBackend.isLoopbackBaseURL(endpoint.baseURL) else {
             throw NSError(
                 domain: "OpenAIAPI",
                 code: -1,
@@ -1316,12 +1462,14 @@ extension CompanionManager {
 
         openAIAPI.model = resolvedModelID
         openAIAPI.maxOutputTokens = modelOption.maxOutputTokens
+        openAIAPI.reasoningEffort = cachedHTTPReasoningEffort(for: endpoint)
         let (text, _) = try await openAIAPI.analyzeImageStreaming(
             images: images,
             systemPrompt: systemPrompt,
             conversationHistory: conversationHistory,
             userPrompt: userPrompt,
-            onTextChunk: onTextChunk
+            onTextChunk: onTextChunk,
+            onUsage: onUsage
         )
         return text
     }
@@ -1332,7 +1480,8 @@ extension CompanionManager {
         systemPrompt: String,
         conversationHistory: [(userPlaceholder: String, assistantResponse: String)] = [],
         userPrompt: String,
-        onTextChunk: @MainActor @Sendable @escaping (String) -> Void
+        onTextChunk: @MainActor @Sendable @escaping (String) -> Void,
+        onUsage: (@Sendable (_ usedTokens: Int, _ reportedWindow: Int) -> Void)? = nil
     ) async throws -> String {
         let modelOption = OpenClickyModelCatalog.codexVoiceSessionModel(withID: model)
         codexVoiceSession.model = ClickyCodexBackend.resolvedModelID(for: modelOption.id)
@@ -1343,6 +1492,9 @@ extension CompanionManager {
             userPrompt: userPrompt,
             onTextChunk: onTextChunk
         )
+        if let reported = codexVoiceSession.latestTokenUsage {
+            onUsage?(reported.usedTokens, reported.windowTokens)
+        }
         return text
     }
 
@@ -1380,7 +1532,7 @@ extension CompanionManager {
 
         // Speech-to-speech Realtime already provides its own immediate
         // audio path; adding cached TTS filler would create a double voice.
-        if ttsProvider == .openAIRealtime {
+        if ttsProvider == .openAIRealtime || ttsProvider == .localEndpoint || ttsProvider == .mainModel || ttsProvider == .cloud {
             return false
         }
 
@@ -1401,7 +1553,7 @@ extension CompanionManager {
         switch ttsProvider {
         case .cartesia, .elevenLabs, .microsoftEdge, .deepgram:
             return wordCount >= 6
-        case .openAIRealtime, .localMLXAudio:
+        case .openAIRealtime, .localMLXAudio, .localEndpoint, .mainModel, .cloud:
             return false
         }
     }
@@ -1692,19 +1844,86 @@ extension CompanionManager {
                 onTextChunk: onTextChunk
             )
         case .codexCLI:
+            guard CodexRuntimeLocator.isRuntimeAvailable() else {
+                OpenClickyMessageLogStore.shared.append(
+                    lane: "computer-use",
+                    direction: "internal",
+                    event: "codex_runtime_missing.skipped",
+                    fields: ["caller": "CompanionManager.analyzeComputerUsePointingResponse"]
+                )
+                return ""
+            }
+            let fallbackToOpenAI: @MainActor (String, Error?) async throws -> String? = { reason, error in
+                guard OpenAIEndpointResolver.usesCustomBaseURL() || AppBundleConfiguration.openAIAPIKey() != nil else {
+                    return nil
+                }
+                let endpoint = OpenAIEndpointResolver.resolve(modelID: selectedPointingModel.id)
+                var fields: [String: Any] = [
+                    "reason": reason,
+                    "model": selectedPointingModel.id,
+                    "resolvedModel": endpoint.modelID
+                ]
+                if let error {
+                    fields["error"] = error.localizedDescription
+                }
+                OpenClickyMessageLogStore.shared.append(
+                    lane: "computer-use",
+                    direction: "internal",
+                    event: "native_cua.pointing.codex_fallback",
+                    fields: fields
+                )
+                self.openAIAPI.model = endpoint.modelID
+                self.openAIAPI.reasoningEffort = self.cachedHTTPReasoningEffort(for: endpoint)
+                let (text, _) = try await self.openAIAPI.analyzeImage(
+                    images: [image],
+                    systemPrompt: systemPrompt,
+                    userPrompt: userPrompt
+                )
+                onTextChunk(text)
+                return text
+            }
             let detector = CodexPointDetector(model: ClickyCodexBackend.resolvedModelID(for: selectedPointingModel.id))
-            let text = try await detector.detectPointTag(
-                screenshotData: image.data,
-                screenshotLabel: image.label,
-                userQuestion: userPrompt,
-                systemPrompt: systemPrompt,
-                displayWidthInPixels: capture.screenshotWidthInPixels,
-                displayHeightInPixels: capture.screenshotHeightInPixels
-            )
+            let text: String
+            do {
+                text = try await detector.detectPointTag(
+                    screenshotData: image.data,
+                    screenshotLabel: image.label,
+                    userQuestion: userPrompt,
+                    systemPrompt: systemPrompt,
+                    displayWidthInPixels: capture.screenshotWidthInPixels,
+                    displayHeightInPixels: capture.screenshotHeightInPixels
+                )
+            } catch {
+                if let fallbackText = try? await fallbackToOpenAI("error", error) {
+                    return fallbackText
+                }
+                throw error
+            }
+            if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                if let fallbackText = try? await fallbackToOpenAI("empty_response", nil) {
+                    return fallbackText
+                }
+            } else if !text.contains("[POINT:") && !text.contains("[REF:") {
+                if let fallbackText = try? await fallbackToOpenAI("no_tag", nil) {
+                    return fallbackText
+                }
+            }
             onTextChunk(text)
             return text
         case .openAIResponses:
-            openAIAPI.model = OpenAIEndpointResolver.resolve(modelID: selectedPointingModel.id).modelID
+            let pointingEndpoint = OpenAIEndpointResolver.resolve(modelID: selectedPointingModel.id)
+            OpenClickyMessageLogStore.shared.append(
+                lane: "computer-use",
+                direction: "outgoing",
+                event: "native_cua.pointing.openai_request",
+                fields: [
+                    "model": selectedPointingModel.id,
+                    "resolvedModel": pointingEndpoint.modelID,
+                    "codexRuntimeAvailable": CodexRuntimeLocator.isRuntimeAvailable()
+                ]
+            )
+            openAIAPI.model = pointingEndpoint.modelID
+            openAIAPI.reasoningEffort = cachedHTTPReasoningEffort(for: pointingEndpoint)
             let (text, _) = try await openAIAPI.analyzeImage(
                 images: [image],
                 systemPrompt: systemPrompt,
@@ -1735,6 +1954,10 @@ extension CompanionManager {
         case .anthropic:
             return .anthropicAPI
         case .codex:
+            if !CodexRuntimeLocator.isRuntimeAvailable(),
+               OpenAIEndpointResolver.usesCustomBaseURL() || AppBundleConfiguration.openAIAPIKey() != nil {
+                return .openAIResponses
+            }
             return .codexCLI
         case .openAI:
             return .openAIResponses
@@ -1746,131 +1969,10 @@ extension CompanionManager {
     static let nativeClickPointingSystemPrompt = """
     You are OpenClicky's visual click target resolver. The user wants OpenClicky to actually click in the visible app, not merely point or explain.
 
-    Identify the single clickable UI element only when it visibly and directly matches the user's request. Do not choose unrelated, nearby, generic, decorative, or merely available controls. Return exactly one short phrase followed by one [POINT:x,y:label] tag. Use screenshot pixel coordinates with origin at the top-left. If there is no safe directly relevant matching target, return [POINT:none].
+    Identify the single clickable UI element ONLY when (a) the user asks to show, find, locate, or target it, (b) the user asks about a visible element (where it is, what it does, or which one it is) and that exact element answers the question, or (c) the answer refers to a visible element the user needs to see to follow it. Do not choose unrelated, nearby, generic, decorative, or merely available controls. Return exactly one short phrase followed by one [POINT:x,y:label] tag. Use screenshot pixel coordinates with origin at the top-left. If there is no safe directly relevant matching target, return [POINT:none].
+
+    The user prompt may list accessibility elements with refs (for example r1, r2). Prefer returning [REF:rN:short label] when one of those listed elements directly matches the request, and answer with [POINT:x,y:label] only when no listed ref matches.
     """
-
-    private func attemptProactiveElementPointingIfUseful(
-        transcript: String,
-        spokenText: String,
-        screenCaptures: [CompanionScreenCapture]
-    ) async {
-        guard Self.shouldAttemptProactivePointing(for: transcript) else { return }
-        guard let targetScreenCapture = screenCaptures.first(where: { $0.isCursorScreen }) ?? screenCaptures.first else { return }
-
-        let selectedPointingModel = OpenClickyModelCatalog.computerUseModel(withID: selectedComputerUseModel)
-        let userQuestion = "\(transcript)\n\nOpenClicky's answer: \(spokenText)"
-        let displayLocalLocation: CGPoint?
-
-        switch selectedPointingModel.provider {
-        case .anthropic:
-            guard let anthropicAPIKey = AppBundleConfiguration.anthropicAPIKey() else { return }
-            let detector = ElementLocationDetector(apiKey: anthropicAPIKey, model: selectedPointingModel.id)
-            displayLocalLocation = await detector.detectElementLocation(
-                screenshotData: targetScreenCapture.imageData,
-                userQuestion: userQuestion,
-                displayWidthInPoints: targetScreenCapture.displayWidthInPoints,
-                displayHeightInPoints: targetScreenCapture.displayHeightInPoints
-            )
-        case .codex:
-            let detector = CodexPointDetector(model: ClickyCodexBackend.resolvedModelID(for: selectedPointingModel.id))
-            displayLocalLocation = await detector.detectDisplayLocalPoint(
-                screenshotData: targetScreenCapture.imageData,
-                screenshotLabel: targetScreenCapture.label,
-                userQuestion: userQuestion,
-                displayWidthInPixels: targetScreenCapture.screenshotWidthInPixels,
-                displayHeightInPixels: targetScreenCapture.screenshotHeightInPixels,
-                displayWidthInPoints: targetScreenCapture.displayWidthInPoints,
-                displayHeightInPoints: targetScreenCapture.displayHeightInPoints
-            )
-        case .apple, .openAI, .deepgram:
-            return
-        }
-
-        guard let displayLocalLocation else { return }
-
-        let displayFrame = targetScreenCapture.displayFrame
-        let globalLocation = CGPoint(
-            x: displayLocalLocation.x + displayFrame.origin.x,
-            y: displayLocalLocation.y + displayFrame.origin.y
-        )
-
-        voiceState = .idle
-        detectedElementBubbleText = Self.shortPointingCaption(from: spokenText)
-        detectedElementDisplayFrame = displayFrame
-        detectedElementScreenLocation = globalLocation
-        rememberPointedElement(at: globalLocation, displayFrame: displayFrame, label: "proactive")
-        ClickyAnalytics.trackElementPointed(elementLabel: "proactive")
-        print("🎯 Proactive element pointing: (\(Int(displayLocalLocation.x)), \(Int(displayLocalLocation.y)))")
-    }
-
-    private static func shouldAttemptProactivePointing(for transcript: String) -> Bool {
-        let normalizedTranscript = transcript.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
-            .lowercased()
-        let normalizedCommandText = SpokenText.normalizedSpokenCommandText(transcript)
-
-        let voiceStatusPhrases = [
-            "can you hear",
-            "hear me",
-            "mic",
-            "microphone",
-            "not speaking",
-            "speaking",
-            "voice",
-            "audio",
-            "responding",
-            "response",
-            "slow",
-            "taking so long",
-            "lag"
-        ]
-        if voiceStatusPhrases.contains(where: { normalizedCommandText.contains($0) }) {
-            return false
-        }
-
-        let screenRelatedPhrases = [
-            "screen",
-            "window",
-            "button",
-            "menu",
-            "setting",
-            "permission",
-            "file",
-            "folder",
-            "tab",
-            "click",
-            "open",
-            "where",
-            "how do i",
-            "what is this",
-            "what's this",
-            "this screen",
-            "this window",
-            "this button",
-            "this menu",
-            "this file",
-            "this folder",
-            "this tab",
-            "this setting",
-            "that screen",
-            "that window",
-            "that button",
-            "that menu",
-            "that file",
-            "that folder",
-            "that tab",
-            "that setting",
-            "right here",
-            "over here",
-            "up here",
-            "down here",
-            "what am i looking at",
-            "show me",
-            "point",
-            "cursor"
-        ]
-
-        return screenRelatedPhrases.contains { normalizedTranscript.contains($0) }
-    }
 
     static func pointingBubbleText(for elementLabel: String?) -> String {
         let trimmedLabel = elementLabel?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -1878,24 +1980,6 @@ extension CompanionManager {
             return "right here"
         }
         return "right here: \(trimmedLabel)"
-    }
-
-    private static func shortPointingCaption(from spokenText: String) -> String {
-        let flattenedText = spokenText
-            .components(separatedBy: .whitespacesAndNewlines)
-            .filter { !$0.isEmpty }
-            .joined(separator: " ")
-
-        guard flattenedText.count > 76 else {
-            return flattenedText.isEmpty ? "right here" : flattenedText
-        }
-
-        let endIndex = flattenedText.index(flattenedText.startIndex, offsetBy: 76)
-        let prefix = String(flattenedText[..<endIndex])
-        if let lastSpace = prefix.lastIndex(of: " ") {
-            return String(prefix[..<lastSpace]) + "..."
-        }
-        return prefix + "..."
     }
 
     /// If the cursor is in transient mode (user toggled "Show OpenClicky" off),

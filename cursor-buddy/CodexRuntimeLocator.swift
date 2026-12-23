@@ -31,9 +31,13 @@ nonisolated enum CodexRuntimeLocator {
         var errorDescription: String? {
             switch self {
             case .codexExecutableNotFound:
-                return "OpenClicky could not find its bundled Codex executable."
+                return "Klick could not find its bundled Codex executable."
             }
         }
+    }
+
+    static func isRuntimeAvailable(bundle: Bundle = .main, fileManager: FileManager = .default) -> Bool {
+        !codexExecutableCandidates(bundle: bundle, fileManager: fileManager).isEmpty
     }
 
     static func codexExecutableURL(bundle: Bundle = .main, fileManager: FileManager = .default) throws -> URL {

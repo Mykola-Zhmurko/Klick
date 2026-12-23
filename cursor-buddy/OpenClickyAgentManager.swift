@@ -165,7 +165,7 @@ final class OpenClickyAgentManager: ObservableObject {
 
     func installService() throws {
         guard let binary = locateBinary() else {
-            throw NSError(domain: "OpenClickyAgent", code: 1, userInfo: [NSLocalizedDescriptionKey: "openclicky-agent binary not found"])
+            throw NSError(domain: "OpenClickyAgent", code: 1, userInfo: [NSLocalizedDescriptionKey: "Klick agent binary not found"])
         }
 
         // Make sure provider keys from OpenClicky settings are in the daemon
@@ -192,7 +192,7 @@ final class OpenClickyAgentManager: ObservableObject {
             throw NSError(
                 domain: "OpenClickyAgent",
                 code: 9,
-                userInfo: [NSLocalizedDescriptionKey: "Refusing to install an untrusted openclicky-agent executable. Bundle the runtime with OpenClicky, or use the explicit debug-only development override."]
+                userInfo: [NSLocalizedDescriptionKey: "Refusing to install an untrusted Klick agent executable. Bundle the runtime with Klick, or use the explicit debug-only development override."]
             )
         }
         installLog.info("performInstall: writing plist to \(plistPath, privacy: .public)")
@@ -460,7 +460,7 @@ final class OpenClickyAgentManager: ObservableObject {
                 throw NSError(
                     domain: "OpenClickyAgent",
                     code: 6,
-                    userInfo: [NSLocalizedDescriptionKey: "openclicky-agent did not produce a response within \(Int(limit)) seconds."]
+                    userInfo: [NSLocalizedDescriptionKey: "The Klick agent did not produce a response within \(Int(limit)) seconds."]
                 )
             }
             if chunk.isEmpty { break }
@@ -490,10 +490,10 @@ final class OpenClickyAgentManager: ObservableObject {
         }
 
         if receivedPayload {
-            throw NSError(domain: "OpenClickyAgent", code: 7, userInfo: [NSLocalizedDescriptionKey: "openclicky-agent closed the IPC stream before sending a completion marker."])
+            throw NSError(domain: "OpenClickyAgent", code: 7, userInfo: [NSLocalizedDescriptionKey: "The Klick agent closed the IPC stream before sending a completion marker."])
         }
 
-        throw NSError(domain: "OpenClickyAgent", code: 8, userInfo: [NSLocalizedDescriptionKey: "openclicky-agent accepted the request but returned no response."])
+        throw NSError(domain: "OpenClickyAgent", code: 8, userInfo: [NSLocalizedDescriptionKey: "The Klick agent accepted the request but returned no response."])
     }
 
     nonisolated private static func handleStreamLine(
@@ -516,7 +516,7 @@ final class OpenClickyAgentManager: ObservableObject {
                 return true
             }
             if type == "error" {
-                let message = json["error"] as? String ?? json["message"] as? String ?? "openclicky-agent stream failed"
+                let message = json["error"] as? String ?? json["message"] as? String ?? "Klick agent stream failed"
                 throw NSError(domain: "OpenClickyAgent", code: 4, userInfo: [NSLocalizedDescriptionKey: message])
             }
         }
@@ -535,7 +535,7 @@ final class OpenClickyAgentManager: ObservableObject {
 
         if let status = json["status"] as? String,
            status.lowercased() != "ok" && status.lowercased() != "success" {
-            throw NSError(domain: "OpenClickyAgent", code: 4, userInfo: [NSLocalizedDescriptionKey: "openclicky-agent returned status: \(status)"])
+            throw NSError(domain: "OpenClickyAgent", code: 4, userInfo: [NSLocalizedDescriptionKey: "Klick agent returned status: \(status)"])
         }
 
         return false
@@ -550,7 +550,7 @@ final class OpenClickyAgentManager: ObservableObject {
             if pollResult == 0 { return nil }
             if pollResult < 0 {
                 if errno == EINTR { continue }
-                throw posixSocketError("Could not read openclicky-agent IPC socket")
+                throw posixSocketError("Could not read the Klick agent IPC socket")
             }
             if pollDescriptor.revents & Int16(POLLIN) == 0,
                pollDescriptor.revents & Int16(POLLHUP | POLLERR | POLLNVAL) != 0 {
@@ -562,7 +562,7 @@ final class OpenClickyAgentManager: ObservableObject {
             if readCount == 0 { return Data() }
             if readCount < 0 {
                 if errno == EINTR { continue }
-                throw posixSocketError("Could not read openclicky-agent IPC socket")
+                throw posixSocketError("Could not read the Klick agent IPC socket")
             }
             return Data(bytes.prefix(readCount))
         }
@@ -602,7 +602,7 @@ final class OpenClickyAgentManager: ObservableObject {
         }
 
         guard connectResult == 0 else {
-            let error = Self.posixSocketError("Could not connect to openclicky-agent IPC socket")
+            let error = Self.posixSocketError("Could not connect to the Klick agent IPC socket")
             Darwin.close(fd)
             throw error
         }
@@ -642,7 +642,7 @@ final class OpenClickyAgentManager: ObservableObject {
                 throw NSError(
                     domain: "OpenClickyAgent",
                     code: 6,
-                    userInfo: [NSLocalizedDescriptionKey: "openclicky-agent did not produce a response within \(Int(streamReadIdleTimeout)) seconds."]
+                    userInfo: [NSLocalizedDescriptionKey: "The Klick agent did not produce a response within \(Int(streamReadIdleTimeout)) seconds."]
                 )
             }
             if chunk.isEmpty { break }
@@ -652,7 +652,7 @@ final class OpenClickyAgentManager: ObservableObject {
             }
         }
         guard !buffer.isEmpty else {
-            throw NSError(domain: "OpenClickyAgent", code: 8, userInfo: [NSLocalizedDescriptionKey: "openclicky-agent accepted the request but returned no response."])
+            throw NSError(domain: "OpenClickyAgent", code: 8, userInfo: [NSLocalizedDescriptionKey: "The Klick agent accepted the request but returned no response."])
         }
         return buffer
     }
@@ -685,7 +685,7 @@ final class OpenClickyAgentManager: ObservableObject {
 
         guard let binary = locateBinary() else {
             logger.error("ensureRunning: trusted bundled openclicky-agent binary not found")
-            throw NSError(domain: "OpenClickyAgent", code: 1, userInfo: [NSLocalizedDescriptionKey: "OpenClicky needs a bundled openclicky-agent runtime. It will not install a runtime from PATH or a user-writable location."])
+            throw NSError(domain: "OpenClickyAgent", code: 1, userInfo: [NSLocalizedDescriptionKey: "Klick needs a bundled agent runtime. It will not install a runtime from PATH or a user-writable location."])
         }
 
         let binaryPath = binary.path
@@ -725,7 +725,7 @@ final class OpenClickyAgentManager: ObservableObject {
             log.info("ensureRunning.work: plistMatchesExpectedBinary=\(plistMatchesExpectedBinary, privacy: .public)")
 
             if plistMatchesExpectedBinary {
-                report("Kickstarting openclicky-agent via launchctl")
+                report("Starting Klick agent via launchctl")
                 let kickstart = (try? Self.runLaunchctlStatic(["kickstart", "-k", "gui/\(getuid())/com.jkneen.openclicky.agent"])) ?? -1
                 let startCmd = (try? Self.runLaunchctlStatic(["start", "com.jkneen.openclicky.agent"])) ?? -1
                 log.info("ensureRunning.work: launchctl kickstart=\(kickstart, privacy: .public) start=\(startCmd, privacy: .public)")
@@ -740,7 +740,7 @@ final class OpenClickyAgentManager: ObservableObject {
             // unload a matching but failed service before replacing its plist.
             Self.unloadAndRemoveLaunchAgent(plistPath: plistPath)
 
-            report("Installing openclicky-agent launch service")
+            report("Installing Klick agent launch service")
             do {
                 try Self.performInstall(binaryPath: binaryPath, plistPath: plistPath, supportDir: supportDir)
                 log.info("ensureRunning.work: performInstall succeeded")
@@ -749,7 +749,7 @@ final class OpenClickyAgentManager: ObservableObject {
                 throw error
             }
 
-            report("Waiting for openclicky-agent IPC socket")
+            report("Waiting for Klick agent IPC socket")
             if Self.waitForRunningSocketStatic(path: socketPath, timeout: 5.0) {
                 log.info("ensureRunning.work: socket live after install")
                 return
@@ -759,7 +759,7 @@ final class OpenClickyAgentManager: ObservableObject {
             throw NSError(
                 domain: "OpenClickyAgent",
                 code: 5,
-                userInfo: [NSLocalizedDescriptionKey: "openclicky-agent service started but its IPC socket did not become available."]
+                userInfo: [NSLocalizedDescriptionKey: "Klick agent service started but its IPC socket did not become available."]
             )
         }.value
 
@@ -771,7 +771,7 @@ final class OpenClickyAgentManager: ObservableObject {
         logger.warning("Restarting openclicky-agent service: \(reason, privacy: .public)")
 
         guard let binary = locateBinary() else {
-            status = .error("openclicky-agent binary not found")
+            status = .error("Klick agent binary not found")
             return
         }
 
@@ -793,7 +793,7 @@ final class OpenClickyAgentManager: ObservableObject {
                 if Self.waitForRunningSocketStatic(path: socketPath, timeout: 5.0) {
                     return .running
                 } else {
-                    return .error("openclicky-agent restart did not expose its IPC socket.")
+                    return .error("Klick agent restart did not expose its IPC socket.")
                 }
             } catch {
                 return .error(error.localizedDescription)

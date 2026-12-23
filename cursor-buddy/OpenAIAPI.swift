@@ -7,9 +7,17 @@ import Foundation
 
 /// OpenAI API helper for screen-aware responses through the Responses API.
 class OpenAIAPI {
+    private static let answerRequestTimeout: TimeInterval = 20
+    /// A streamed answer stops after this many seconds; what already arrived is kept.
+    private static let answerStreamDeadline: TimeInterval = 20
+
     private var apiKey: String?
     var model: String
     var maxOutputTokens: Int
+    /// Optional validated reasoning effort. Included in the Responses API body as
+    /// `"reasoning": ["effort": ...]` ONLY when non-nil and non-empty (set from
+    /// cached HTTP `/v1/models` discovery).
+    var reasoningEffort: String?
     private let session: URLSession
     private let endpointResolver: (String) -> OpenAIEndpointResolver.ResolvedEndpoint
 
@@ -17,6 +25,7 @@ class OpenAIAPI {
         apiKey: String?,
         model: String = "gpt-5.6-sol",
         maxOutputTokens: Int = 128_000,
+        reasoningEffort: String? = nil,
         endpointResolver: @escaping (String) -> OpenAIEndpointResolver.ResolvedEndpoint = {
             OpenAIEndpointResolver.resolve(modelID: $0)
         }
@@ -24,10 +33,11 @@ class OpenAIAPI {
         self.apiKey = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.model = model
         self.maxOutputTokens = maxOutputTokens
+        self.reasoningEffort = reasoningEffort
         self.endpointResolver = endpointResolver
 
         let config = URLSessionConfiguration.default
-        config.timeoutIntervalForRequest = 120
+        config.timeoutIntervalForRequest = Self.answerRequestTimeout
         config.timeoutIntervalForResource = 300
         config.waitsForConnectivity = true
         config.urlCache = nil
@@ -61,7 +71,9 @@ class OpenAIAPI {
     ) async throws -> (text: String, duration: TimeInterval) {
         let startTime = Date()
 
-        guard let apiKey, !apiKey.isEmpty else {
+        let endpoint = resolvedEndpoint
+        let hasAPIKey = apiKey.map { !$0.isEmpty } ?? false
+        guard hasAPIKey || ClickyCodexBackend.isLoopbackBaseURL(endpoint.baseURL) else {
             throw NSError(
                 domain: "OpenAIAPI",
                 code: -1000,
@@ -69,14 +81,15 @@ class OpenAIAPI {
             )
         }
 
-        let endpoint = resolvedEndpoint
         let requestURL = endpoint.responsesURL
         let resolvedModel = endpoint.modelID
 
         var request = URLRequest(url: requestURL)
         request.httpMethod = "POST"
-        request.timeoutInterval = 120
-        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        request.timeoutInterval = Self.answerRequestTimeout
+        if let apiKey, !apiKey.isEmpty {
+            request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        }
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
 
         var input: [[String: Any]] = []
@@ -113,7 +126,7 @@ class OpenAIAPI {
             "text": userPrompt
         ])
 
-        let body: [String: Any] = [
+        var body: [String: Any] = [
             "model": resolvedModel,
             "instructions": systemPrompt,
             "max_output_tokens": maxOutputTokens,
@@ -122,6 +135,9 @@ class OpenAIAPI {
                 "content": contentBlocks
             ]]
         ]
+        if let effort = normalizedReasoningEffort {
+            body["reasoning"] = ["effort": effort]
+        }
 
         let bodyData = try JSONSerialization.data(withJSONObject: body)
         request.httpBody = bodyData
@@ -177,11 +193,14 @@ class OpenAIAPI {
         systemPrompt: String,
         conversationHistory: [(userPlaceholder: String, assistantResponse: String)] = [],
         userPrompt: String,
-        onTextChunk: @MainActor @Sendable (String) -> Void
+        onTextChunk: @MainActor @Sendable (String) -> Void,
+        onUsage: (@Sendable (_ usedTokens: Int, _ reportedWindow: Int) -> Void)? = nil
     ) async throws -> (text: String, duration: TimeInterval) {
         let startTime = Date()
 
-        guard let apiKey, !apiKey.isEmpty else {
+        let endpoint = resolvedEndpoint
+        let hasAPIKey = apiKey.map { !$0.isEmpty } ?? false
+        guard hasAPIKey || ClickyCodexBackend.isLoopbackBaseURL(endpoint.baseURL) else {
             throw NSError(
                 domain: "OpenAIAPI",
                 code: -1000,
@@ -189,14 +208,15 @@ class OpenAIAPI {
             )
         }
 
-        let endpoint = resolvedEndpoint
         let requestURL = endpoint.responsesURL
         let resolvedModel = endpoint.modelID
 
         var request = URLRequest(url: requestURL)
         request.httpMethod = "POST"
-        request.timeoutInterval = 120
-        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        request.timeoutInterval = Self.answerRequestTimeout
+        if let apiKey, !apiKey.isEmpty {
+            request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        }
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
 
@@ -286,8 +306,24 @@ class OpenAIAPI {
         var accumulatedResponseText = ""
         var textDeltaCount = 0
         var firstTextDeltaAt: Date?
+        var reportedInputTokens = 0
+        var reportedOutputTokens = 0
 
         for try await line in byteStream.lines {
+            if Date().timeIntervalSince(startTime) > Self.answerStreamDeadline,
+               !accumulatedResponseText.isEmpty {
+                OpenClickyMessageLogStore.shared.append(
+                    lane: "voice",
+                    direction: "incoming",
+                    event: "openai.streaming.deadline_reached",
+                    fields: [
+                        "model": resolvedModel,
+                        "partialLength": accumulatedResponseText.count,
+                        "deadlineSeconds": Int(Self.answerStreamDeadline)
+                    ]
+                )
+                break
+            }
             guard line.hasPrefix("data:") else { continue }
             var jsonString = String(line.dropFirst(5))
             if jsonString.hasPrefix(" ") {
@@ -331,6 +367,15 @@ class OpenAIAPI {
                 accumulatedResponseText = text
                 await MainActor.run {
                     onTextChunk(text)
+                }
+            } else if eventType == "response.completed" || eventType == "response.incomplete",
+                      let response = eventPayload["response"] as? [String: Any],
+                      let usage = response["usage"] as? [String: Any] {
+                let inputTokens = (usage["input_tokens"] as? Int) ?? 0
+                let outputTokens = (usage["output_tokens"] as? Int) ?? 0
+                if inputTokens > 0 || outputTokens > 0 {
+                    reportedInputTokens = inputTokens
+                    reportedOutputTokens = outputTokens
                 }
             } else if eventType == "error" {
                 let message = Self.extractErrorMessage(from: eventPayload)
@@ -377,6 +422,9 @@ class OpenAIAPI {
                 "text": accumulatedResponseText
             ]
         )
+        if reportedInputTokens > 0 || reportedOutputTokens > 0 {
+            onUsage?(reportedInputTokens + reportedOutputTokens, 0)
+        }
         return (text: accumulatedResponseText, duration: duration)
     }
 
@@ -444,7 +492,7 @@ class OpenAIAPI {
             "text": userPrompt
         ])
 
-        return [
+        var body: [String: Any] = [
             "model": model,
             "instructions": systemPrompt,
             "max_output_tokens": maxOutputTokens,
@@ -454,6 +502,18 @@ class OpenAIAPI {
                 "content": contentBlocks
             ]]
         ]
+        if let effort = normalizedReasoningEffort {
+            body["reasoning"] = ["effort": effort]
+        }
+        return body
+    }
+
+    private var normalizedReasoningEffort: String? {
+        guard let effort = reasoningEffort?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !effort.isEmpty else {
+            return nil
+        }
+        return effort
     }
 
     private static func extractErrorMessage(from eventPayload: [String: Any]) -> String {

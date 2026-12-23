@@ -68,7 +68,7 @@ struct ClickyPetSpriteView: View {
                     // No frames decoded — render a faint placeholder so we
                     // don't silently disappear.
                     Image(systemName: "pawprint.fill")
-                        .font(.system(size: 22, weight: .semibold))
+                        .clickyInterfaceFont(size: 22, weight: .semibold)
                         .foregroundStyle(.secondary)
                 }
             }

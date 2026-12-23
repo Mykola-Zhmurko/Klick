@@ -27,9 +27,7 @@ extension CompanionManager {
         if let ttsProvider = OpenClickyTTSProvider(rawValue: profile.ttsProvider) {
             setTTSProvider(ttsProvider)
         }
-        if let activationMode = OpenClickyVoiceActivationMode(rawValue: profile.activationMode) {
-            setVoiceActivationMode(activationMode)
-        }
+        setVoiceActivationMode(OpenClickyVoiceActivationMode.resolved(rawValue: profile.activationMode))
 
         if let agentModelID = profile.agentModelID {
             UserDefaults.standard.set(agentModelID, forKey: "clickyCodexModel")

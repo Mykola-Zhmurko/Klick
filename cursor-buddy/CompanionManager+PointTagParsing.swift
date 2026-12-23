@@ -34,6 +34,24 @@ extension CompanionManager {
         let screenNumber: Int?
         /// Optional temporary visual overlay parsed from a voice-lane draw/highlight tag.
         let visualOverlay: OpenClickyVisualGuidanceOverlay?
+        /// Optional accessibility element reference parsed from a [REF:...] tag (e.g. "r12").
+        let elementRef: String?
+
+        init(
+            spokenText: String,
+            coordinate: CGPoint?,
+            elementLabel: String?,
+            screenNumber: Int?,
+            visualOverlay: OpenClickyVisualGuidanceOverlay?,
+            elementRef: String? = nil
+        ) {
+            self.spokenText = spokenText
+            self.coordinate = coordinate
+            self.elementLabel = elementLabel
+            self.screenNumber = screenNumber
+            self.visualOverlay = visualOverlay
+            self.elementRef = elementRef
+        }
     }
 
     /// Strips a trailing partial private visual-guidance control tag from a
@@ -48,7 +66,7 @@ extension CompanionManager {
         guard !fragment.contains("]") else { return text }
 
         let upperFragment = fragment.uppercased()
-        let visualPrefixes = ["[POINT", "[RECT", "[SCRIBBLE"]
+        let visualPrefixes = ["[POINT", "[RECT", "[SCRIBBLE", "[REF"]
         let isPartialVisualTag = visualPrefixes.contains { prefix in
             prefix.hasPrefix(upperFragment) || upperFragment.hasPrefix(prefix + ":")
         }
@@ -66,14 +84,105 @@ extension CompanionManager {
         return trimmedPrefill + " " + continuation
     }
 
-    /// Parses a [POINT:x,y:label:screenN] or [POINT:none] tag from the end of Claude's response.
-    /// Returns the spoken text (tag removed) and the optional coordinate + label + screen number.
+    private static let coordinateMentionReplacements: [(regex: NSRegularExpression, template: String)] = {
+        let specs: [(pattern: String, template: String)] = [
+            (#"\(\s*x\s*[:=]\s*\d{1,5}(?:\.\d+)?(?:\s*[,;]\s*|\s+)y\s*[:=]\s*\d{1,5}(?:\.\d+)?\s*\)"#, " "),
+            (#"\[\s*x\s*[:=]\s*\d{1,5}(?:\.\d+)?(?:\s*[,;]\s*|\s+)y\s*[:=]\s*\d{1,5}(?:\.\d+)?\s*\]"#, " "),
+            (#"\(\s*\d{1,5}(?:\.\d+)?\s*[,;]\s*\d{1,5}(?:\.\d+)?\s*\)"#, " "),
+            (#"\[\s*\d{1,5}(?:\.\d+)?\s*[,;]\s*\d{1,5}(?:\.\d+)?\s*\]"#, " "),
+            (#"\bx\s*[:=]\s*\d{1,5}(?:\.\d+)?(?:\s*[,;]\s*|\s+)y\s*[:=]\s*\d{1,5}(?:\.\d+)?(?!\d)(?!\.\d)"#, " "),
+            (#"(?<!\[)\b(?:bei|at|auf|position|koordinaten|koordinate|coordinates|coordinate|punkt|point)(?:\s+|:\s*)\d{1,5}(?:\.\d+)?\s*[,;]\s*\d{1,5}(?:\.\d+)?(?!\d)(?!\.\d)"#, "")
+        ]
+        return specs.compactMap { spec in
+            guard let regex = try? NSRegularExpression(pattern: spec.pattern, options: [.caseInsensitive]) else {
+                return nil
+            }
+            return (regex: regex, template: spec.template)
+        }
+    }()
+
+    private static let coordinateCleanupReplacements: [(regex: NSRegularExpression, template: String)] = {
+        let specs: [(pattern: String, template: String)] = [
+            (#"[ \t]{2,}"#, " "),
+            (#"[ \t]+([.,!?)\]])"#, "$1")
+        ]
+        return specs.compactMap { spec in
+            guard let regex = try? NSRegularExpression(pattern: spec.pattern, options: []) else {
+                return nil
+            }
+            return (regex: regex, template: spec.template)
+        }
+    }()
+
+    // User-facing answers (including German replies) must never contain raw
+    // screen coordinates — the user reads or hears words and cannot act on
+    // pixel numbers like "49,84". This guard strips leaked coordinate mentions
+    // from spoken text while keeping bare numbers (prices, dates, sizes) intact.
+    static func removingCoordinateMentions(from text: String) -> String {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return text
+        }
+
+        var working = text
+        for entry in coordinateMentionReplacements {
+            let range = NSRange(working.startIndex..., in: working)
+            working = entry.regex.stringByReplacingMatches(
+                in: working,
+                options: [],
+                range: range,
+                withTemplate: entry.template
+            )
+        }
+
+        guard working != text else {
+            return text
+        }
+
+        for entry in coordinateCleanupReplacements {
+            let range = NSRange(working.startIndex..., in: working)
+            working = entry.regex.stringByReplacingMatches(
+                in: working,
+                options: [],
+                range: range,
+                withTemplate: entry.template
+            )
+        }
+
+        let cleaned = working.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty, cleaned.contains(where: { $0.isLetter || $0.isNumber }) else {
+            return text
+        }
+        return cleaned
+    }
+
+    /// Parses a [POINT:x,y:label:screenN], [POINT:none], [REF:rN:label], or [REF:none] tag from the end of Claude's response.
+    /// Returns the spoken text (tag and coordinate mentions removed) and the optional coordinate + label + screen number + element ref.
     static func parsePointingCoordinates(from responseText: String) -> PointingParseResult {
+        let raw = parsePointingCoordinatesRaw(from: responseText)
+        let sanitizedSpokenText = removingCoordinateMentions(from: raw.spokenText)
+        if sanitizedSpokenText != raw.spokenText {
+            print("[OpenClicky][Output] coordinate mention removed from user text")
+        }
+        return PointingParseResult(
+            spokenText: sanitizedSpokenText,
+            coordinate: raw.coordinate,
+            elementLabel: raw.elementLabel,
+            screenNumber: raw.screenNumber,
+            visualOverlay: raw.visualOverlay,
+            elementRef: raw.elementRef
+        )
+    }
+
+    /// Raw parser for [POINT:x,y:label:screenN], [POINT:none], [REF:rN:label], or [REF:none] tags before spoken-text coordinate sanitization.
+    static func parsePointingCoordinatesRaw(from responseText: String) -> PointingParseResult {
         if let rectangleResult = parseRectangleGuidance(from: responseText) {
             return rectangleResult
         }
         if let scribbleResult = parseScribbleGuidance(from: responseText) {
             return scribbleResult
+        }
+        if let refResult = parseElementRef(from: responseText) {
+            return refResult
         }
 
         // Match [POINT:none] or [POINT:123,456:label] or [POINT:123,456:label:screen2]
@@ -177,6 +286,41 @@ extension CompanionManager {
             elementLabel: label,
             screenNumber: screenNumber,
             visualOverlay: overlay
+        )
+    }
+
+    private static func parseElementRef(from responseText: String) -> PointingParseResult? {
+        // Match [REF:none], [REF:r12], or [REF:r12:label]
+        let pattern = #"\[REF:(?:none|(r\d+)(?::\s*([^\]]*))?)\]\s*$"#
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: []),
+              let match = regex.firstMatch(in: responseText, range: NSRange(responseText.startIndex..., in: responseText)),
+              let tagRange = Range(match.range, in: responseText) else {
+            return nil
+        }
+
+        let spokenText = String(responseText[..<tagRange.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+
+        guard match.numberOfRanges >= 2,
+              let refRange = Range(match.range(at: 1), in: responseText) else {
+            return PointingParseResult(
+                spokenText: spokenText,
+                coordinate: nil,
+                elementLabel: "none",
+                screenNumber: nil,
+                visualOverlay: nil,
+                elementRef: nil
+            )
+        }
+
+        let elementRef = String(responseText[refRange])
+        let elementLabel = guidanceLabel(from: responseText, match: match, index: 2)
+        return PointingParseResult(
+            spokenText: spokenText,
+            coordinate: nil,
+            elementLabel: elementLabel,
+            screenNumber: nil,
+            visualOverlay: nil,
+            elementRef: elementRef
         )
     }
 

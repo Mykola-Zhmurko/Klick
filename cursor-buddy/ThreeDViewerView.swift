@@ -47,7 +47,7 @@ struct ThreeDViewerView: View {
             } else if let error = loadError {
                 VStack(spacing: 6) {
                     Image(systemName: "cube.transparent")
-                        .font(.system(size: 28))
+                        .clickyInterfaceFont(size: 28)
                         .foregroundStyle(.secondary)
                     Text("Couldn't open 3D model")
                         .font(.callout)

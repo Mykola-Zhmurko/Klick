@@ -48,6 +48,10 @@ final class CodexVoiceSession {
     private var pendingTurn: PendingTurn?
     private var isWarmUpInFlight = false
     private var didWarmUpCurrentThread = false
+    /// Latest context occupancy reported by the Codex app-server for this
+    /// voice thread (`thread/tokenUsage/updated`). `windowTokens` is 0 when
+    /// Codex did not state a model context window.
+    private(set) var latestTokenUsage: (usedTokens: Int, windowTokens: Int)?
 
     init(
         model: String,
@@ -76,6 +80,15 @@ final class CodexVoiceSession {
 
     func warmUp(systemPrompt: String) {
         guard !isWarmUpInFlight, !didWarmUpCurrentThread, pendingTurn == nil else { return }
+        guard CodexRuntimeLocator.isRuntimeAvailable() else {
+            OpenClickyMessageLogStore.shared.append(
+                lane: "computer-use",
+                direction: "internal",
+                event: "codex_runtime_missing.skipped",
+                fields: ["caller": "CodexVoiceSession.warmUp"]
+            )
+            return
+        }
         isWarmUpInFlight = true
 
         Task { @MainActor [weak self] in
@@ -164,6 +177,7 @@ final class CodexVoiceSession {
         }
         processManager.stop()
         activeThreadID = nil
+        latestTokenUsage = nil
         hasInitializedProcess = false
         isWarmUpInFlight = false
         didWarmUpCurrentThread = false
@@ -182,6 +196,15 @@ final class CodexVoiceSession {
         }
 
         try Task.checkCancellation()
+        guard CodexRuntimeLocator.isRuntimeAvailable() else {
+            OpenClickyMessageLogStore.shared.append(
+                lane: "computer-use",
+                direction: "internal",
+                event: "codex_runtime_missing.skipped",
+                fields: ["caller": "CodexVoiceSession.sendTurn"]
+            )
+            return ("", 0)
+        }
         try await ensureThread()
         guard let activeThreadID else {
             throw CodexRPCError(message: "Codex app-server did not start a voice thread.")
@@ -283,6 +306,16 @@ final class CodexVoiceSession {
             return
         }
 
+        guard CodexRuntimeLocator.isRuntimeAvailable() else {
+            OpenClickyMessageLogStore.shared.append(
+                lane: "computer-use",
+                direction: "internal",
+                event: "codex_runtime_missing.skipped",
+                fields: ["caller": "CodexVoiceSession.ensureThread"]
+            )
+            return
+        }
+
         homeManager.workerBaseURL = ClickyCodexBackend.configuredWorkerBaseURL()
         let effectiveModel = resolvedModel
         homeManager.model = effectiveModel
@@ -304,11 +337,11 @@ final class CodexVoiceSession {
 
         Stay fast, concise, and voice-first. Each turn includes the current OpenClicky voice policy, recent conversation, memory context, and any screenshots as localImage input items. Inspect attached localImage inputs directly when screen context matters.
 
-        This voice-response session is not Agent Mode. Do not spawn agents, assign background tasks, or ask for agent confirmation. Simple computer-control requests are handled by OpenClicky's native CUA router before they reach you; clear file, code, log, settings, current-research, and other tool-heavy work should be routed by OpenClicky to Agent Mode automatically. When you do receive a voice-response turn, answer briefly. Include OpenClicky's [POINT:x,y:label] tag only when the target is visibly present and directly relevant to the user's current question or task. Do not point at generic, nearby, or merely available UI. If relevance is uncertain, answer in text instead of pointing.
+        This voice-response session is not Agent Mode. Do not spawn agents, assign background tasks, or ask for agent confirmation. Simple computer-control requests are handled by OpenClicky's native CUA router before they reach you; clear file, code, log, settings, current-research, and other tool-heavy work should be routed by OpenClicky to Agent Mode automatically. When you do receive a voice-response turn, answer briefly. Include OpenClicky's [POINT:x,y:label] tag ONLY when (a) the user asks to show, point, highlight, find, or locate something, (b) the user asks about a visible element (where it is, what it does, or which one it is) and that exact element answers the question, or (c) your answer refers to a visible element the user needs to see to follow the answer. Do not point at generic, nearby, or merely available UI. If relevance is uncertain, answer in text instead of pointing.
 
         Do not run shell commands, Python, find, ls, or other terminal tools from this voice-response session to inspect local files or folders. If the user asks to view, find, inspect, clean up, or open a local file or folder and the request was not handled before it reaches you, do not ask for a special agent phrase; give a short handoff-style acknowledgement that OpenClicky will take care of it in the background.
 
-        Voice response style: answer like a capable coworker over the user's shoulder. Use one or two natural spoken sentences by default. Do not use bullets, markdown, headings, tables, or code blocks unless the user explicitly asks.
+        Voice response style: answer like a capable coworker over the user's shoulder. Use one or two natural spoken sentences by default. Do not use bullets, markdown, headings, tables, or code blocks unless the user explicitly asks. The user only reads or hears your words, never coordinates. Never write pixel positions, screen points, x/y pairs or numbers like "49,84" in an answer, and never describe where something is by a coordinate. The user does not know and does not understand coordinates. Name the element and say where it sits in words, for example "the small icon at the left end of the chat header" or "the sidebar toggle next to the window title".
 
         Keep the Codex app-server process warm. Treat API keys as fallback; prefer this local Codex session when it is available.
         """
@@ -367,7 +400,7 @@ final class CodexVoiceSession {
                 event: "codex_voice.auth.login_missing_api_fallback",
                 fields: logFields()
             )
-            throw CodexRPCError(message: "Codex ChatGPT login is not available. OpenClicky is falling back to the OpenAI API key.")
+            throw CodexRPCError(message: "Codex ChatGPT login is not available. Klick is falling back to the OpenAI API key.")
         }
 
         let loginStart = try await processManager.sendRequest(method: "account/login/start", params: [
@@ -385,7 +418,7 @@ final class CodexVoiceSession {
             event: "codex_voice.auth.login_required",
             fields: logFields()
         )
-        throw CodexRPCError(message: "OpenClicky found no Codex ChatGPT login. Finish the Codex sign-in that just opened, then try again.")
+        throw CodexRPCError(message: "Klick found no Codex ChatGPT login. Finish the Codex sign-in that just opened, then try again.")
     }
 
     private func codexConfigPrefersAPIKeyAuth() -> Bool {
@@ -403,6 +436,7 @@ final class CodexVoiceSession {
             if let thread = CodexJSON.dictionary(params["thread"]),
                let threadID = CodexJSON.string(thread["id"]) {
                 activeThreadID = threadID
+                latestTokenUsage = nil
             }
         case "item/agentMessage/delta":
             handleAssistantDelta(params)
@@ -413,9 +447,23 @@ final class CodexVoiceSession {
         case "error":
             let text = Self.notificationErrorMessage(from: params) ?? "Codex app-server emitted an error."
             failPendingTurn(CodexRPCError(message: text), event: "codex_voice.query.error")
+        case "thread/tokenUsage/updated":
+            applyTokenUsageNotification(params)
         default:
             break
         }
+    }
+
+    private func applyTokenUsageNotification(_ params: [String: Any]) {
+        guard let tokenUsage = CodexJSON.dictionary(params["tokenUsage"]),
+              let last = CodexJSON.dictionary(tokenUsage["last"]) else { return }
+        let usedTokens = CodexJSON.int(last["totalTokens"])
+            ?? ((CodexJSON.int(last["inputTokens"]) ?? 0) + (CodexJSON.int(last["outputTokens"]) ?? 0))
+        guard usedTokens > 0 else { return }
+        latestTokenUsage = (
+            usedTokens: usedTokens,
+            windowTokens: CodexJSON.int(tokenUsage["modelContextWindow"]) ?? 0
+        )
     }
 
     private func handleAssistantDelta(_ params: [String: Any]) {

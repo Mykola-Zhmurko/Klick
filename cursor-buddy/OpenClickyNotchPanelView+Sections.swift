@@ -5,12 +5,75 @@ import UniformTypeIdentifiers
 
 extension OpenClickyNotchPanelView {
 
+    private var isAPIMode: Bool { OpenClickyHarnessAccess.isAPIMode }
+
     var panelRoot: some View {
         VStack(spacing: 0) {
             mainSurface
         }
         .frame(minWidth: 390, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Color.clear)
+    }
+
+    var fullScreenWorkspaceLayout: some View {
+        VStack(spacing: 10) {
+            tabStrip
+                .padding(.top, 8)
+                .padding(.leading, isMainPanelFullScreen ? 14 : 84)
+                .padding(.trailing, 14)
+
+            Group {
+                if selectedTab == .home {
+                    HStack(spacing: 0) {
+                        if isFullScreenSidebarVisible {
+                            ConversationSidebarView(companion: companionManager, hideSidebar: {
+                                isFullScreenSidebarVisible = false
+                            })
+                        } else {
+                            VStack(spacing: 0) {
+                                KlickSidebarToggleButton(tint: DS.Colors.textPrimary, help: "Show sidebar") {
+                                    isFullScreenSidebarVisible = true
+                                }
+                                .accessibilityLabel("Show sidebar")
+                                Spacer(minLength: 0)
+                            }
+                            .frame(width: 64)
+                            .padding(.top, 4)
+                        }
+                        fullScreenChatPane
+                    }
+                    .animation(.easeInOut(duration: 0.18), value: isFullScreenSidebarVisible)
+                } else {
+                    tabContent
+                        .padding(.horizontal, 14)
+                        .padding(.bottom, 14)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var fullScreenChatPane: some View {
+        VStack(spacing: 10) {
+            compactChatScrollContent
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color(nsColor: .windowBackgroundColor).opacity(0.025)))
+                .glassEffect(.regular.tint(DS.Colors.accent.opacity(0.035)), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .stroke(Color.primary.opacity(0.08), lineWidth: 1)
+                )
+
+            quickPromptField
+                .klickTourAnchor(.panelInput)
+
+            FullScreenContextMeterView(session: companionManager.codexAgentSession)
+                .padding(.trailing, -10)
+        }
+        .padding(.vertical, 10)
+        .padding(.trailing, 10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var stopTaskDialogBinding: Binding<Bool> {
@@ -41,7 +104,7 @@ extension OpenClickyNotchPanelView {
             hatchPetSheet
         }
         .confirmationDialog(
-            "Stop this running OpenClicky task?",
+            "Stop this running Klick task?",
             isPresented: stopTaskDialogBinding,
             titleVisibility: .visible
         ) {
@@ -55,7 +118,7 @@ extension OpenClickyNotchPanelView {
             Text("Running tasks cannot be archived. Stop it first if you want to move it out of the active list.")
         }
         .confirmationDialog(
-            "Archive this incomplete OpenClicky task?",
+            "Archive this incomplete Klick task?",
             isPresented: archiveTaskDialogBinding,
             titleVisibility: .visible
         ) {
@@ -73,6 +136,9 @@ extension OpenClickyNotchPanelView {
     func panelLifecycle<Content: View>(_ content: Content) -> some View {
         content
         .onAppear {
+            if toggleFullScreen != nil {
+                isMainPanelFullScreen = companionManager.notchCaptureWindowManager.isMainPanelInFullScreen
+            }
             syncHomeChatMode(source: "panel_appear")
             syncCompactChatVisibility()
             focusQuickPromptIfHome()
@@ -94,10 +160,6 @@ extension OpenClickyNotchPanelView {
         .onChange(of: quickPromptMode) {
             syncHomeChatMode(source: "panel_mode_changed")
             syncCompactChatVisibility()
-            if suppressNextHomeSuggestionResize && selectedTab == .home {
-                suppressNextHomeSuggestionResize = false
-                return
-            }
             notifyPanelSizeChanged()
         }
         .onChange(of: quickPromptAttachments.count) {
@@ -129,6 +191,26 @@ extension OpenClickyNotchPanelView {
         }
     }
 
+    func handleMainPanelFullScreenStateChange(_ notification: Notification) {
+        guard toggleFullScreen != nil else { return }
+        let nextValue = (notification.userInfo?["isFullScreen"] as? Bool) ?? false
+        guard nextValue != isMainPanelFullScreen else { return }
+        isMainPanelFullScreen = nextValue
+        companionManager.clearCursorResponseCaptionIfChatCoversIt(source: "panel_fullscreen_changed")
+        if companionManager.settingsPresentation == nil {
+            if nextValue {
+                if !companionManager.isKlickTourActive {
+                    DispatchQueue.main.async {
+                        isQuickPromptFocused = true
+                    }
+                }
+            } else {
+                focusQuickPromptIfHome()
+            }
+        }
+        print("[OpenClicky][FullScreen] layout=\(nextValue ? "workspace" : "compact")")
+    }
+
     func resizeAwarePanel<Content: View>(_ content: Content) -> some View {
         content
         .onReceive(NotificationCenter.default.publisher(for: .clickyMainPanelResizeStateDidChange)) { notification in
@@ -158,7 +240,7 @@ extension OpenClickyNotchPanelView {
                         // NSGlassEffectView can momentarily flatten when the
                         // panel loses key focus; a transparent host makes that
                         // look like the panel sides are being clipped away.
-                        AnyShapeStyle(DS.Colors.surface1.opacity(0.22)) :
+                        AnyShapeStyle(Color(nsColor: .windowBackgroundColor).opacity(0.03)) :
                         AnyShapeStyle(LinearGradient(
                             colors: [DS.Colors.surface1.opacity(0.98), (DS.Colors.isDarkMode ? Color.black : Color.white).opacity(0.96)],
                             startPoint: .topLeading,
@@ -221,9 +303,9 @@ extension OpenClickyNotchPanelView {
                 return 430
             }
             if hasHomeConversationActivity {
-                return 560
+                return 380
             }
-            return 560
+            return 380
         case .agents:
             if expandedAgentSessionID != nil {
                 // Expanding an agent chat should reveal the session inside the
@@ -236,8 +318,6 @@ extension OpenClickyNotchPanelView {
             return agentPanelSelection == .specialists ? 430 : 500
         case .connections:
             return 710
-        case .settings:
-            return 520
         }
     }
 
@@ -250,111 +330,76 @@ extension OpenClickyNotchPanelView {
             agentsTab
         case .connections:
             connectionsTab
-        case .settings:
-            settingsTab
         }
-    }
-
-    private var topStatusRail: some View {
-        HStack(spacing: 7) {
-            Button {
-                selectedTab = .agents
-            } label: {
-                statusPill(
-                    title: runningAgentCount == 0 ? "Agents ready" : "\(runningAgentCount) running",
-                    systemImageName: "terminal.fill",
-                    color: runningAgentCount == 0 ? DS.Colors.textSecondary : DS.Colors.accentText
-                )
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Show OpenClicky agents")
-            .help("Show OpenClicky agents")
-
-            statusPill(
-                title: companionManager.allPermissionsGranted ? "Permissions" : "Needs permissions",
-                systemImageName: companionManager.allPermissionsGranted ? "checkmark.shield.fill" : "exclamationmark.shield.fill",
-                color: companionManager.allPermissionsGranted ? .green : .orange
-            )
-
-            statusPill(
-                title: activeVoiceLabel,
-                systemImageName: activeVoiceIcon,
-                color: activeVoiceAccent
-            )
-
-            // Terminal-first backend family: Apple / Codex / Claude with auto-discovery.
-            OpenClickyVoiceBackendSelector(companion: companionManager, style: .compact)
-                .help("Voice backend: Apple on-device, Codex, or Claude Agent SDK")
-        }
-        .padding(.leading, 2)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
     }
 
     private var tabStrip: some View {
         HStack(spacing: 6) {
-            OpenClickyPanelDragHandle()
-                .frame(width: 30, height: 30)
-                .accessibilityLabel("Drag OpenClicky panel")
-                .help("Drag OpenClicky panel")
-
-            ForEach(OpenClickyNotchTab.primaryTabs) { tab in
-                Button {
-                    selectPrimaryTab(tab)
-                } label: {
-                    HStack(spacing: 7) {
-                        Image(systemName: tab.systemImageName)
-                            .font(panelUIFont(size: 15, weight: .heavy))
-                        Text(tab.title)
-                            .font(panelUIFont(size: 10, weight: .heavy))
+            HStack(spacing: 4) {
+                ForEach(OpenClickyNotchTab.primaryTabs) { tab in
+                    Button {
+                        selectPrimaryTab(tab)
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: tab.systemImageName)
+                                .font(panelUIFont(size: 13, weight: .semibold))
+                            Text(tab.title)
+                                .font(panelUIFont(size: 11, weight: .semibold))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                        }
+                        .foregroundColor(selectedTab == tab ? DS.Colors.textPrimary : DS.Colors.textSecondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                        .background(
+                            Capsule(style: .continuous)
+                                .fill(selectedTab == tab ? Color.primary.opacity(0.16) : Color.clear)
+                        )
+                        .contentShape(Capsule(style: .continuous))
                     }
-                    .foregroundColor(selectedTab == tab ? DS.Colors.textPrimary : DS.Colors.textSecondary)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 9)
-                    .background(
-                        Capsule(style: .continuous)
-                            .fill(selectedTab == tab ? Color.white.opacity(0.12) : Color.white.opacity(0.045))
-                            .shadow(
-                                color: selectedTab == tab ? DS.Colors.accentText.opacity(0.20) : .clear,
-                                radius: selectedTab == tab ? 9 : 0,
-                                x: 0,
-                                y: 0
-                            )
-                    )
-                    .overlay(
-                        Capsule(style: .continuous)
-                            .stroke(selectedTab == tab ? Color.white.opacity(0.08) : Color.white.opacity(0.05), lineWidth: 1)
-                    )
+                    .buttonStyle(.plain)
                     .contentShape(Capsule(style: .continuous))
+                    .accessibilityLabel("Show \(tab.title)")
+                    .help("Show \(tab.title)")
                 }
-                .buttonStyle(.plain)
-                .contentShape(Capsule(style: .continuous))
-                .accessibilityLabel("Show \(tab.title)")
-                .help("Show \(tab.title)")
             }
+            .padding(3)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(Color.primary.opacity(0.07))
+            )
+            .overlay(
+                Capsule(style: .continuous)
+                    .stroke(Color.primary.opacity(0.16), lineWidth: 1)
+            )
+            .frame(maxWidth: isMainPanelFullScreen ? 420 : .infinity, alignment: .leading)
+
+            Spacer(minLength: 0)
 
             panelChromeButton(
-                systemImageName: selectedTab == .settings ? "gearshape.fill" : "gearshape",
-                accessibilityLabel: "Open OpenClicky panel settings"
+                systemImageName: "gearshape",
+                accessibilityLabel: "Settings"
             ) {
-                selectedTab = .settings
+                companionManager.showSettingsWindow()
             }
+            .klickTourAnchor(.panelSettingsButton)
 
-            panelChromeButton(
-                systemImageName: isPanelPinned ? "pin.slash.fill" : "pin.fill",
-                accessibilityLabel: isPanelPinned ? "Unpin OpenClicky panel" : "Pin OpenClicky panel"
-            ) {
-                let nextValue = !isPanelPinned
-                isPanelPinned = nextValue
-                setPanelPinned(nextValue)
+            if let toggleFullScreen {
+                panelChromeButton(
+                    systemImageName: isMainPanelFullScreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
+                    accessibilityLabel: isMainPanelFullScreen ? "Exit full screen" : "Full screen"
+                ) {
+                    toggleFullScreen()
+                }
             }
 
             panelChromeButton(
                 systemImageName: "xmark",
-                accessibilityLabel: "Close OpenClicky panel",
+                accessibilityLabel: "Close Klick panel",
                 action: closePanel
             )
         }
-        .frame(height: 32)
+        .frame(minHeight: 32)
         .transaction { transaction in
             transaction.animation = nil
         }
@@ -381,11 +426,11 @@ extension OpenClickyNotchPanelView {
                 .frame(width: 30, height: 30)
                 .background(
                     Circle()
-                        .fill(Color.white.opacity(0.055))
+                        .fill(Color.primary.opacity(0.09))
                 )
                 .overlay(
                     Circle()
-                        .stroke(Color.white.opacity(0.08), lineWidth: 1)
+                        .stroke(Color.primary.opacity(0.18), lineWidth: 1)
                 )
         }
         .buttonStyle(.plain)
@@ -405,31 +450,21 @@ extension OpenClickyNotchPanelView {
                     if quickPromptMode == .chat && isCompactChatExpanded {
                         compactChatPane
                             .transition(.opacity.combined(with: .move(edge: .top)))
-                    } else {
-                        homePromptSuggestions
                     }
 
-                    if !homeAgentTaskSessions.isEmpty {
+                    if !isAPIMode && !homeAgentTaskSessions.isEmpty {
                         homeAgentTaskChipRow
                     }
-
-                    Spacer(minLength: 18)
-
-                    VStack(spacing: 9) {
-                        quickPromptField
-
-                        HStack(spacing: 8) {
-                            quickPromptModeButton(.ask)
-                            quickPromptModeButton(.agent)
-                            quickPromptModeButton(.chat)
-                        }
-                    }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                .frame(maxWidth: .infinity, alignment: .topLeading)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
 
-            topStatusRail
+            Spacer(minLength: 0)
+
+            quickPromptField
+                .klickTourAnchor(.panelInput)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
@@ -455,8 +490,8 @@ extension OpenClickyNotchPanelView {
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 15, style: .continuous).fill(Color.white.opacity(0.045)))
-        .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(Color.white.opacity(0.07), lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: 15, style: .continuous).fill(Color.primary.opacity(0.06)))
+        .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(Color.primary.opacity(0.14), lineWidth: 1))
     }
 
     private func homeAgentTaskChip(_ session: CodexAgentSession) -> some View {
@@ -478,7 +513,7 @@ extension OpenClickyNotchPanelView {
             }
             .padding(.horizontal, 9)
             .padding(.vertical, 7)
-            .background(Capsule(style: .continuous).fill(Color.white.opacity(0.07)))
+            .background(Capsule(style: .continuous).fill(Color.primary.opacity(0.10)))
             .overlay(Capsule(style: .continuous).stroke(agentStatusColor(for: session).opacity(0.22), lineWidth: 0.8))
         }
         .buttonStyle(.plain)
@@ -495,121 +530,28 @@ extension OpenClickyNotchPanelView {
         notifyPanelSizeChanged()
     }
 
-    private var homePromptSuggestions: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 7) {
-                Image(systemName: "lightbulb.fill")
-                    .font(panelUIFont(size: 11, weight: .black))
-                    .foregroundColor(DS.Colors.accentText)
-                Text("Suggestions")
-                    .font(panelUIFont(size: 10, weight: .heavy))
-                    .foregroundColor(DS.Colors.textSecondary)
-                Spacer(minLength: 0)
-            }
-
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 112), spacing: 7)], spacing: 7) {
-                ForEach(homeSuggestionItems) { suggestion in
-                    homeSuggestionButton(suggestion)
-                }
-            }
-        }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 15, style: .continuous).fill(Color.white.opacity(0.045)))
-        .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(Color.white.opacity(0.07), lineWidth: 1))
-    }
-
-    private var homeSuggestionItems: [HomeSuggestionItem] {
-        let configured = skillDiscoveryStore.suggestions.prefix(2).map { suggestion in
-            HomeSuggestionItem(
-                id: "skill-\(suggestion.id)",
-                title: suggestion.chipTitle?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? suggestion.chipTitle! : suggestion.title,
-                systemImageName: suggestion.systemImage?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? suggestion.systemImage! : skillDiscoverySuggestionIcon(for: suggestion),
-                prompt: suggestion.installPrompt,
-                mode: .agent,
-                opensSettings: false
-            )
-        }
-
-        let defaults = [
-            HomeSuggestionItem(
-                id: "summarise-screen",
-                title: "Summarise screen",
-                systemImageName: "rectangle.and.text.magnifyingglass",
-                prompt: OpenClickyQuickActionPrompts.screen,
-                mode: .ask,
-                opensSettings: false
-            ),
-            HomeSuggestionItem(
-                id: "start-agent",
-                title: "Start an agent",
-                systemImageName: "terminal.fill",
-                prompt: "Look at the current OpenClicky screen context and fix the visible issue.",
-                mode: .agent,
-                opensSettings: false
-            ),
-            HomeSuggestionItem(
-                id: "open-settings",
-                title: "Open settings",
-                systemImageName: "gearshape.fill",
-                prompt: nil,
-                mode: nil,
-                opensSettings: true
-            )
-        ]
-
-        return Array((configured + defaults).prefix(5))
-    }
-
-    private func homeSuggestionButton(_ suggestion: HomeSuggestionItem) -> some View {
-        Button {
-            applyHomeSuggestion(suggestion)
-        } label: {
-            HStack(spacing: 5) {
-                Image(systemName: suggestion.systemImageName)
-                    .font(panelUIFont(size: 10, weight: .black))
-                Text(suggestion.title)
-                    .font(panelUIFont(size: 9, weight: .heavy))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.82)
-            }
-            .foregroundColor(DS.Colors.textPrimary)
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 7)
-            .background(Capsule(style: .continuous).fill(Color.white.opacity(0.065)))
-            .overlay(Capsule(style: .continuous).stroke(Color.white.opacity(0.08), lineWidth: 1))
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(suggestion.title)
-        .help(suggestion.title)
-    }
-
-    private func applyHomeSuggestion(_ suggestion: HomeSuggestionItem) {
-        if suggestion.opensSettings {
-            selectedTab = .settings
-            return
-        }
-        if let mode = suggestion.mode {
-            if quickPromptMode != mode {
-                suppressNextHomeSuggestionResize = true
-            }
-            quickPromptMode = mode
-        }
-        quickPrompt = suggestion.prompt ?? suggestion.title
-        focusQuickPromptIfHome()
-    }
-
     private var agentsTab: some View {
         VStack(spacing: 8) {
-            agentPanelSelector
+            if OpenClickyHarnessAccess.isAPIMode {
+                OpenClickyNotchEmptyState(
+                    systemImageName: "lock.fill",
+                    title: "Harness required",
+                    subtitle: OpenClickyHarnessAccess.harnessOnlyMessage
+                )
+                primaryActionButton(title: "Open settings", systemImageName: "gearshape.fill") {
+                    companionManager.showHarnessSettingsWindow()
+                }
+                .frame(maxWidth: 220)
+            } else {
+                agentPanelSelector
 
-            switch agentPanelSelection {
-            case .sessions:
-                agentSessionsPanel
-            case .specialists:
-                specialistAgentGrid
-                    .frame(maxHeight: .infinity, alignment: .top)
+                switch agentPanelSelection {
+                case .sessions:
+                    agentSessionsPanel
+                case .specialists:
+                    specialistAgentGrid
+                        .frame(maxHeight: .infinity, alignment: .top)
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -661,7 +603,7 @@ extension OpenClickyNotchPanelView {
             )
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Show OpenClicky \(title.lowercased())")
+        .accessibilityLabel("Show Klick \(title.lowercased())")
         .help("Show \(title)")
     }
 
@@ -740,7 +682,7 @@ extension OpenClickyNotchPanelView {
                     .foregroundColor(DS.Colors.textSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(10)
-                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.045)))
+                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.primary.opacity(0.06)))
             } else {
                 ScrollView(.vertical, showsIndicators: agentStore.agents.count > 6) {
                     LazyVGrid(
@@ -759,8 +701,8 @@ extension OpenClickyNotchPanelView {
             }
         }
         .padding(10)
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.white.opacity(0.045)))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.065), lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.primary.opacity(0.06)))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.primary.opacity(0.14), lineWidth: 1))
     }
 
     private func specialistAgentTile(_ agent: OpenClickyAgentDefinition) -> some View {
@@ -800,7 +742,7 @@ extension OpenClickyNotchPanelView {
             }
             .padding(8)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(Color.white.opacity(0.058)))
+            .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(Color.primary.opacity(0.06)))
             .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).stroke(accent.opacity(0.20), lineWidth: 0.8))
         }
         .buttonStyle(.plain)
@@ -843,21 +785,21 @@ extension OpenClickyNotchPanelView {
 
                 agentUtilityIconButton(
                     systemImageName: "books.vertical",
-                    accessibilityLabel: "Open OpenClicky memory browser"
+                    accessibilityLabel: "Open Klick memory browser"
                 ) {
                     companionManager.showMemoryWindow()
                 }
 
                 agentUtilityIconButton(
                     systemImageName: "doc.text",
-                    accessibilityLabel: "Open OpenClicky memory file"
+                    accessibilityLabel: "Open Klick memory file"
                 ) {
                     companionManager.openOpenClickyDocument(companionManager.codexHomeManager.persistentMemoryFile)
                 }
 
                 agentUtilityIconButton(
                     systemImageName: "wand.and.stars",
-                    accessibilityLabel: "Open OpenClicky learned skills folder"
+                    accessibilityLabel: "Open Klick learned skills folder"
                 ) {
                     NSWorkspace.shared.open(companionManager.codexHomeManager.learnedSkillsDirectory)
                 }
@@ -887,11 +829,11 @@ extension OpenClickyNotchPanelView {
             .padding(.vertical, 8)
             .background(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(isSelected ? DS.Colors.accent.opacity(0.95) : Color.white.opacity(0.065))
+                    .fill(isSelected ? DS.Colors.accent.opacity(0.95) : Color.primary.opacity(0.10))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .stroke(isSelected ? DS.Colors.accentText.opacity(0.42) : Color.white.opacity(0.08), lineWidth: 1)
+                    .stroke(isSelected ? DS.Colors.accentText.opacity(0.42) : Color.primary.opacity(0.14), lineWidth: 1)
             )
         }
         .buttonStyle(.plain)
@@ -973,8 +915,8 @@ extension OpenClickyNotchPanelView {
                 .font(panelUIFont(size: 14, weight: .black))
                 .foregroundColor(DS.Colors.textPrimary)
                 .frame(width: 34, height: 34)
-                .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(Color.white.opacity(0.07)))
-                .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).stroke(Color.white.opacity(0.09), lineWidth: 1))
+                .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(Color.primary.opacity(0.10)))
+                .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).stroke(Color.primary.opacity(0.14), lineWidth: 1))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(accessibilityLabel)
@@ -1001,7 +943,7 @@ extension OpenClickyNotchPanelView {
             }
             .padding(.bottom, 2)
         }
-        .frame(maxHeight: 590, alignment: .top)
+        .frame(maxHeight: isMainPanelFullScreen ? .infinity : 590, alignment: .top)
         .onAppear {
             automationStore.ensureSkillDiscoveryAutomationInstalled()
             skillDiscoveryStore.reload()
@@ -1030,18 +972,29 @@ extension OpenClickyNotchPanelView {
                 secondaryActionButton(title: "Run now", systemImageName: "play.fill") {
                     runSkillDiscoveryNow()
                 }
+                .disabled(isAPIMode)
+                .opacity(isAPIMode ? 0.4 : 1)
+                .help(isAPIMode ? OpenClickyHarnessAccess.harnessOnlyMessage : "Run skill discovery now")
                 secondaryActionButton(title: "Open skills", systemImageName: "folder.fill") {
                     NSWorkspace.shared.open(companionManager.codexHomeManager.learnedSkillsDirectory)
                 }
             }
 
+            if isAPIMode {
+                Text(OpenClickyHarnessAccess.harnessOnlyMessage)
+                    .font(panelUIFont(size: 9, weight: .semibold))
+                    .foregroundColor(DS.Colors.textTertiary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
             if skillDiscoveryStore.suggestions.isEmpty {
-                Text("OpenClicky will populate this with local and online skill matches after the scheduled pass runs.")
+                Text("Klick will populate this with local and online skill matches after the scheduled pass runs.")
                     .font(panelUIFont(size: 10, weight: .medium))
                     .foregroundColor(DS.Colors.textSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(9)
-                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.white.opacity(0.045)))
+                    .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.primary.opacity(0.06)))
             } else {
                 VStack(spacing: 7) {
                     ForEach(skillDiscoveryStore.suggestions) { suggestion in
@@ -1051,7 +1004,7 @@ extension OpenClickyNotchPanelView {
             }
         }
         .padding(10)
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.white.opacity(0.055)))
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.primary.opacity(0.06)))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(DS.Colors.accentText.opacity(0.14), lineWidth: 1))
     }
 
@@ -1110,11 +1063,13 @@ extension OpenClickyNotchPanelView {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("\(suggestion.actionLabel) \(suggestion.title)")
-            .help("Start an OpenClicky agent to \(suggestion.actionLabel.lowercased()) \(suggestion.title)")
+            .disabled(isAPIMode)
+            .opacity(isAPIMode ? 0.4 : 1)
+            .help(isAPIMode ? OpenClickyHarnessAccess.harnessOnlyMessage : "Start a Klick agent to \(suggestion.actionLabel.lowercased()) \(suggestion.title)")
         }
         .padding(9)
-        .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(Color.white.opacity(0.052)))
-        .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).stroke(Color.white.opacity(0.065), lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(Color.primary.opacity(0.06)))
+        .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).stroke(Color.primary.opacity(0.14), lineWidth: 1))
     }
 
     private func skillDiscoverySuggestionIcon(for suggestion: OpenClickySkillDiscoverySuggestion) -> String {
@@ -1131,6 +1086,7 @@ extension OpenClickyNotchPanelView {
     }
 
     private func runSkillDiscoveryNow() {
+        guard !isAPIMode else { return }
         Task { @MainActor in
             await Task.yield()
             automationStore.ensureSkillDiscoveryAutomationInstalled()
@@ -1144,23 +1100,13 @@ extension OpenClickyNotchPanelView {
     }
 
     private func installSkillSuggestion(_ suggestion: OpenClickySkillDiscoverySuggestion) {
+        guard !isAPIMode else { return }
         let prompt = suggestion.installPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
         companionManager.submitNewAgentTaskFromUI(
-            prompt.isEmpty ? "Install or connect the \(suggestion.title) skill for OpenClicky Agent Mode, preserving local skill and memory rules." : prompt,
+            prompt.isEmpty ? "Install or connect the \(suggestion.title) skill for Klick Agent Mode, preserving local skill and memory rules." : prompt,
             source: "open_clicky_connect_tab"
         )
         notifyPanelSizeChanged()
-    }
-
-    private var settingsTab: some View {
-        VStack(spacing: 10) {
-            cursorBuddySection
-            cursorColorSection
-
-            primaryActionButton(title: "Full settings", systemImageName: "gearshape.fill") {
-                companionManager.showSettingsWindow()
-            }
-        }
     }
 
     private var quickPromptField: some View {
@@ -1181,7 +1127,7 @@ extension OpenClickyNotchPanelView {
                     .textFieldStyle(.plain)
                     .font(panelUIFont(size: 13, weight: .medium))
                     .foregroundColor(DS.Colors.textPrimary)
-                    .lineLimit(1...5)
+                    .lineLimit(1...8)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .focused($isQuickPromptFocused)
@@ -1189,7 +1135,8 @@ extension OpenClickyNotchPanelView {
                     .onSubmit { submitQuickPromptFromKeyboard() }
                     .onKeyPress(.return, phases: .down) { keyPress in
                         if keyPress.modifiers.contains(.shift) {
-                            return .ignored
+                            quickPrompt.append("\n")
+                            return .handled
                         }
                         submitQuickPromptFromKeyboard()
                         return .handled
@@ -1209,7 +1156,7 @@ extension OpenClickyNotchPanelView {
                     Image(systemName: "paperplane.fill")
                         .font(panelUIFont(size: 13, weight: .black))
                         .foregroundColor(DS.Colors.textOnAccent)
-                        .frame(width: 34, height: 30)
+                        .frame(width: 38, height: 34)
                     .background(
                         Capsule(style: .continuous)
                             .fill(LinearGradient(colors: [DS.Colors.accent, DS.Colors.accentHover], startPoint: .topLeading, endPoint: .bottomTrailing))
@@ -1217,16 +1164,21 @@ extension OpenClickyNotchPanelView {
                 }
                 .buttonStyle(.plain)
                 .keyboardShortcut(.return, modifiers: [])
-                .accessibilityLabel("Send OpenClicky prompt")
-                .help("Send OpenClicky prompt")
+                .accessibilityLabel("Send Klick prompt")
+                .help("Send Klick prompt")
             }
+
+            Text("Shift + Enter: new line")
+                .font(panelUIFont(size: 10, weight: .semibold))
+                .foregroundColor(DS.Colors.textSecondary)
+                .allowsHitTesting(false)
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 10)
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.black.opacity(0.28)))
+        .padding(.vertical, 16)
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.primary.opacity(0.06)))
         .overlay(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(isQuickPromptDropTargeted ? DS.Colors.accentText.opacity(0.55) : Color.white.opacity(0.08), lineWidth: isQuickPromptDropTargeted ? 1.2 : 1)
+                .stroke(isQuickPromptDropTargeted ? DS.Colors.accentText.opacity(0.55) : Color.primary.opacity(0.10), lineWidth: isQuickPromptDropTargeted ? 1.2 : 1)
         )
         .overlay {
             if isQuickPromptDropTargeted {
@@ -1245,6 +1197,17 @@ extension OpenClickyNotchPanelView {
     }
 
     private var compactChatPane: some View {
+        compactChatScrollContent
+            .frame(maxHeight: 238)
+            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color(nsColor: .windowBackgroundColor).opacity(0.025)))
+            .glassEffect(.regular.tint(DS.Colors.accent.opacity(0.035)), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .stroke(Color.primary.opacity(0.08), lineWidth: 1)
+            )
+    }
+
+    private var compactChatScrollContent: some View {
         ScrollViewReader { proxy in
             ScrollView(.vertical, showsIndicators: true) {
                 LazyVStack(alignment: .leading, spacing: 8) {
@@ -1253,17 +1216,18 @@ extension OpenClickyNotchPanelView {
                             Text("Chat stays here")
                                 .font(panelUIFont(size: 12, weight: .heavy))
                                 .foregroundColor(DS.Colors.textPrimary)
-                            Text("Type or speak while Chat is selected; Home mirrors the active Ask Agent chat.")
+                            Text("Every conversation from voice, Ask, Chat and the menu-bar window stays here.")
                                 .font(panelUIFont(size: 10, weight: .semibold))
                                 .foregroundColor(DS.Colors.textSecondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(10)
-                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.045)))
+                        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.primary.opacity(0.06)))
+                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.primary.opacity(0.14), lineWidth: 1))
                     } else {
                         ForEach(compactChatEntries) { entry in
-                            compactChatBubble(entry)
+                            compactChatBubble(entry, sourceLabel: compactChatSourceLabel(for: entry.id))
                                 .id(entry.id)
                         }
                     }
@@ -1279,50 +1243,63 @@ extension OpenClickyNotchPanelView {
                         }
                         .padding(.horizontal, max(9, bodyFontSize * 0.75))
                         .padding(.vertical, max(7, bodyFontSize * 0.52))
-                        .background(Capsule(style: .continuous).fill(Color.white.opacity(0.055)))
+                        .background(Capsule(style: .continuous).fill(Color.primary.opacity(0.10)))
                         .id("compact-chat-status")
                     }
                 }
                 .padding(9)
             }
-            .frame(maxHeight: 238)
-            .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Color.black.opacity(0.22)))
-            .overlay(
-                RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .stroke(Color.white.opacity(0.08), lineWidth: 1)
-            )
-            .onChange(of: companionManager.codexAgentSession.entries.count) {
-                let targetID = compactChatEntries.last?.id ?? (isHomeChatBusy ? "compact-chat-status" : nil)
-                guard let targetID else { return }
-                var transaction = Transaction()
-                transaction.disablesAnimations = true
-                withTransaction(transaction) {
-                    proxy.scrollTo(targetID, anchor: .bottom)
-                }
+            .onAppear {
+                scrollCompactChatToBottom(proxy)
+            }
+            .onChange(of: compactChatEntries.last?.id) {
+                guard compactChatEntries.last?.role == .user else { return }
+                scrollCompactChatToBottom(proxy)
+            }
+            .chatBottomFollow(isPinnedToBottom: $isCompactChatPinnedToBottom) {
+                scrollCompactChatToBottom(proxy)
             }
         }
     }
 
-    private func compactChatBubble(_ entry: CodexTranscriptEntry) -> some View {
+    private func scrollCompactChatToBottom(_ proxy: ScrollViewProxy) {
+        let targetID = (isHomeChatBusy ? "compact-chat-status" : nil) ?? compactChatEntries.last?.id
+        guard let targetID else { return }
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            proxy.scrollTo(targetID, anchor: .bottom)
+        }
+    }
+
+    private func compactChatBubble(_ entry: CodexTranscriptEntry, sourceLabel: String? = nil) -> some View {
         let isUser = entry.role == .user
-        return HStack(alignment: .top, spacing: 0) {
-            if isUser { Spacer(minLength: 36) }
-            VStack(alignment: isUser ? .trailing : .leading, spacing: 4) {
+        let cornerRadius = max(13, bodyFontSize + 2)
+        return VStack(alignment: isUser ? .trailing : .leading, spacing: 4) {
+            HStack(spacing: 5) {
                 Text(compactChatRoleLabel(for: entry.role))
                     .font(appUIFont(size: max(9, subtextFontSize - 2), weight: .black))
                     .foregroundColor(compactChatRoleColor(for: entry.role))
-                Text(entry.text)
-                    .font(appUIFont(size: max(11, bodyFontSize - 1), weight: .medium))
-                    .foregroundColor(DS.Colors.textPrimary)
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
+                if let sourceLabel, !sourceLabel.isEmpty {
+                    Text(sourceLabel)
+                        .font(appUIFont(size: max(8, subtextFontSize - 3), weight: .semibold))
+                        .foregroundColor(DS.Colors.textSecondary)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(Capsule(style: .continuous).fill(Color.primary.opacity(0.10)))
+                }
             }
-            .padding(.horizontal, max(9, bodyFontSize * 0.82))
-            .padding(.vertical, max(8, bodyFontSize * 0.66))
-            .background(RoundedRectangle(cornerRadius: max(13, bodyFontSize + 2), style: .continuous).fill(compactChatBubbleColor(for: entry.role)))
-            .overlay(RoundedRectangle(cornerRadius: max(13, bodyFontSize + 2), style: .continuous).stroke(Color.white.opacity(0.07), lineWidth: 0.5))
-            if !isUser { Spacer(minLength: 36) }
+            Text(entry.text)
+                .font(appUIFont(size: max(11, bodyFontSize - 1), weight: .medium))
+                .foregroundColor(DS.Colors.textPrimary)
+                .multilineTextAlignment(.leading)
         }
+        .padding(.horizontal, max(9, bodyFontSize * 0.82))
+        .padding(.vertical, max(8, bodyFontSize * 0.66))
+        .background(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).fill(compactChatBubbleColor(for: entry.role)))
+        .overlay(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).stroke(Color.primary.opacity(0.14), lineWidth: 0.5))
+        .frame(maxWidth: 680, alignment: isUser ? .trailing : .leading)
+        .padding(isUser ? .leading : .trailing, 36)
         .frame(maxWidth: .infinity, alignment: isUser ? .trailing : .leading)
     }
 
@@ -1336,7 +1313,7 @@ extension OpenClickyNotchPanelView {
     private func compactChatRoleLabel(for role: CodexTranscriptEntry.Role) -> String {
         switch role {
         case .user: return "You"
-        case .assistant: return "OpenClicky"
+        case .assistant: return "Klick"
         case .system: return "System"
         case .command: return "Tool"
         case .plan: return "Plan"
@@ -1356,33 +1333,16 @@ extension OpenClickyNotchPanelView {
     private func compactChatBubbleColor(for role: CodexTranscriptEntry.Role) -> Color {
         switch role {
         case .user: return DS.Colors.accent.opacity(0.16)
-        case .assistant: return Color.white.opacity(0.07)
+        case .assistant: return Color.primary.opacity(0.06)
         case .system: return .orange.opacity(0.10)
         case .command: return .yellow.opacity(0.08)
         case .plan: return .purple.opacity(0.10)
         }
     }
 
-    @ViewBuilder
-    private func quickPromptModeButton(_ mode: OpenClickyQuickPromptMode) -> some View {
-        let action = {
-            withAnimation(.spring(response: 0.2, dampingFraction: 0.86)) {
-                quickPromptMode = mode
-                if mode != .chat {
-                    isCompactChatExpanded = false
-                }
-            }
-        }
-
-        if quickPromptMode == mode {
-            primaryActionButton(title: mode.buttonTitle, systemImageName: mode.buttonSystemImageName, action: action)
-        } else {
-            secondaryActionButton(title: mode.buttonTitle, systemImageName: mode.buttonSystemImageName, action: action)
-        }
-    }
-
     private func syncHomeChatMode(source: String) {
         companionManager.setHomeChatModeActive(selectedTab == .home && quickPromptMode == .chat, source: source)
+        companionManager.setMainPanelHomeTabSelected(selectedTab == .home, source: source)
     }
 
     private func syncCompactChatVisibility() {
@@ -1408,7 +1368,7 @@ extension OpenClickyNotchPanelView {
     private var cursorBuddySection: some View {
         VStack(alignment: .leading, spacing: 7) {
             HStack {
-                Text("Cursor buddy")
+                Text("Klick pets")
                     .font(panelUIFont(size: 12, weight: .heavy))
                     .foregroundColor(DS.Colors.textSecondary)
                 Spacer()
@@ -1421,8 +1381,8 @@ extension OpenClickyNotchPanelView {
                     }
                     .padding(.horizontal, 8)
                     .padding(.vertical, 5)
-                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.white.opacity(0.07)))
-                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Color.white.opacity(0.10), lineWidth: 1))
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.10)))
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(Color.primary.opacity(0.14), lineWidth: 1))
                 }
                 .buttonStyle(.plain)
                 .foregroundColor(DS.Colors.textSecondary)
@@ -1503,7 +1463,7 @@ extension OpenClickyNotchPanelView {
         return Button(action: { avatarStyleRawValue = style.storageValue }) {
             ZStack {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(isSelected ? accent.opacity(0.16) : Color.white.opacity(0.055))
+                    .fill(isSelected ? accent.opacity(0.16) : Color.primary.opacity(0.06))
 
                 Group {
                     switch style {
@@ -1538,7 +1498,7 @@ extension OpenClickyNotchPanelView {
         return Button(action: { avatarStyleRawValue = style.storageValue }) {
             ZStack {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(isSelected ? accent.opacity(0.16) : Color.white.opacity(0.055))
+                    .fill(isSelected ? accent.opacity(0.16) : Color.primary.opacity(0.06))
                 ClickyPetThumbnailView(pet: pet)
                     .frame(width: 34, height: 36)
             }
@@ -1562,7 +1522,7 @@ extension OpenClickyNotchPanelView {
         return Button(action: { selectedAccentThemeID = accentTheme.rawValue }) {
             ZStack {
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(isSelected ? accentTheme.cursorColor.opacity(0.16) : Color.white.opacity(0.055))
+                    .fill(isSelected ? accentTheme.cursorColor.opacity(0.16) : Color.primary.opacity(0.06))
                 Triangle()
                     .fill(accentTheme.cursorColor)
                     .frame(width: 18, height: 18)
@@ -1638,7 +1598,7 @@ extension OpenClickyNotchPanelView {
                 .padding(.vertical, 7)
                 .background(
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(Color.white.opacity(permission.1 ? 0.075 : 0.045))
+                        .fill(Color.primary.opacity(permission.1 ? 0.10 : 0.06))
                 )
             }
         }
@@ -1711,7 +1671,7 @@ extension OpenClickyNotchPanelView {
                     agentArchiveButton(
                         systemImageName: "stop.circle.fill",
                         accessibilityLabel: "Stop running task \(session.title)",
-                        helpText: "Stop this running OpenClicky task",
+                        helpText: "Stop this running Klick task",
                         foregroundColor: DS.Colors.destructiveText
                     ) {
                         pendingStopAgentSessionID = session.id
@@ -1720,7 +1680,7 @@ extension OpenClickyNotchPanelView {
                     agentArchiveButton(
                         systemImageName: "play.circle.fill",
                         accessibilityLabel: "Resume task \(session.title)",
-                        helpText: "Resume this unfinished OpenClicky task",
+                        helpText: "Resume this unfinished Klick task",
                         foregroundColor: DS.Colors.warning
                     ) {
                         resumeAgentSessionAfterRelaunch(session)
@@ -1729,7 +1689,7 @@ extension OpenClickyNotchPanelView {
                     agentArchiveButton(
                         systemImageName: "tray.and.arrow.up.fill",
                         accessibilityLabel: "Unarchive \(session.title)",
-                        helpText: "Unarchive this OpenClicky task"
+                        helpText: "Unarchive this Klick task"
                     ) {
                         companionManager.unarchiveSession(session.id)
                     }
@@ -1737,7 +1697,7 @@ extension OpenClickyNotchPanelView {
                     agentArchiveButton(
                         systemImageName: "archivebox.fill",
                         accessibilityLabel: "Archive task \(session.title)",
-                        helpText: "Archive this OpenClicky task"
+                        helpText: "Archive this Klick task"
                     ) {
                         requestArchiveAgentSession(session)
                     }
@@ -1752,10 +1712,10 @@ extension OpenClickyNotchPanelView {
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        .background(RoundedRectangle(cornerRadius: 15, style: .continuous).fill(Color.white.opacity(isExpanded ? 0.072 : 0.055)))
+        .background(RoundedRectangle(cornerRadius: 15, style: .continuous).fill(Color.primary.opacity(isExpanded ? 0.08 : 0.06)))
         .overlay(
             RoundedRectangle(cornerRadius: 15, style: .continuous)
-                .stroke(session.id == companionManager.activeCodexAgentSessionID ? DS.Colors.accentText.opacity(0.35) : Color.white.opacity(0.06), lineWidth: 1)
+                .stroke(session.id == companionManager.activeCodexAgentSessionID ? DS.Colors.accentText.opacity(0.35) : Color.primary.opacity(0.14), lineWidth: 1)
         )
         .animation(.spring(response: 0.24, dampingFraction: 0.86), value: isExpanded)
     }
@@ -1776,11 +1736,11 @@ extension OpenClickyNotchPanelView {
                 .frame(width: 30, height: 30)
                 .background(
                     Circle()
-                        .fill(Color.white.opacity(0.075))
+                        .fill(Color.primary.opacity(0.10))
                 )
                 .overlay(
                     Circle()
-                        .stroke(Color.white.opacity(0.08), lineWidth: 1)
+                        .stroke(Color.primary.opacity(0.14), lineWidth: 1)
                 )
         }
         .buttonStyle(.plain)
@@ -1797,13 +1757,13 @@ extension OpenClickyNotchPanelView {
                 ScrollView(.vertical, showsIndicators: true) {
                     LazyVStack(alignment: .leading, spacing: 7) {
                         if entries.isEmpty {
-                            Text("No conversation yet. Send a follow-up to talk to this OpenClicky task.")
+                            Text("No conversation yet. Send a follow-up to talk to this Klick task.")
                                 .font(panelUIFont(size: 10, weight: .semibold))
                                 .foregroundColor(DS.Colors.textSecondary)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(9)
-                                .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(Color.white.opacity(0.045)))
+                                .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(Color.primary.opacity(0.06)))
                         } else {
                             ForEach(entries) { entry in
                                 compactChatBubble(entry)
@@ -1836,37 +1796,39 @@ extension OpenClickyNotchPanelView {
                                     .background(Capsule(style: .continuous).fill(DS.Colors.accent))
                             }
                             .buttonStyle(.plain)
-                            .accessibilityLabel("Resume OpenClicky task after relaunch")
-                            .help("Resume this unfinished OpenClicky task after relaunch")
+                            .accessibilityLabel("Resume Klick task after relaunch")
+                            .help("Resume this unfinished Klick task after relaunch")
                             .id("\(session.id.uuidString)-resume-task")
                         }
                     }
                     .padding(9)
                 }
                 .frame(minHeight: expandedAgentConversationMinHeight, maxHeight: expandedAgentConversationMaxHeight)
-                .background(RoundedRectangle(cornerRadius: 15, style: .continuous).fill(Color.black.opacity(0.22)))
+                .background(RoundedRectangle(cornerRadius: 15, style: .continuous).fill(Color(nsColor: .windowBackgroundColor).opacity(0.03)))
                 .overlay(
                     RoundedRectangle(cornerRadius: 15, style: .continuous)
-                        .stroke(Color.white.opacity(0.08), lineWidth: 1)
+                        .stroke(Color.primary.opacity(0.08), lineWidth: 1)
                 )
                 .onAppear {
                     scrollExpandedAgentConversationToBottom(proxy, entries: entries, session: session, animated: false)
                 }
                 .onChange(of: session.entries.count) {
-                    scrollExpandedAgentConversationToBottom(proxy, entries: entries, session: session)
+                    if session.entries.last?.role == .user {
+                        scrollExpandedAgentConversationToBottom(proxy, entries: entries, session: session)
+                    }
                     notifyPanelSizeChanged()
                 }
                 .onChange(of: session.isTurnActiveForChatQueue) {
-                    scrollExpandedAgentConversationToBottom(proxy, entries: entries, session: session)
                     notifyPanelSizeChanged()
                 }
                 .onChange(of: session.progressStage) {
-                    scrollExpandedAgentConversationToBottom(proxy, entries: entries, session: session)
                     notifyPanelSizeChanged()
                 }
                 .onChange(of: session.activityStatusLines) {
-                    scrollExpandedAgentConversationToBottom(proxy, entries: entries, session: session)
                     notifyPanelSizeChanged()
+                }
+                .chatBottomFollow(isPinnedToBottom: $isExpandedAgentChatPinnedToBottom) {
+                    scrollExpandedAgentConversationToBottom(proxy, entries: entries, session: session)
                 }
             }
 
@@ -1904,7 +1866,7 @@ extension OpenClickyNotchPanelView {
                     .textFieldStyle(.plain)
                     .font(panelUIFont(size: 13, weight: .medium))
                     .foregroundColor(DS.Colors.textPrimary)
-                    .lineLimit(1...5)
+                    .lineLimit(1...8)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .focused($isExpandedAgentPromptFocused)
@@ -1912,7 +1874,8 @@ extension OpenClickyNotchPanelView {
                     .onSubmit { submitExpandedAgentPromptFromKeyboard(to: session) }
                     .onKeyPress(.return, phases: .down) { keyPress in
                         if keyPress.modifiers.contains(.shift) {
-                            return .ignored
+                            expandedAgentPrompt.append("\n")
+                            return .handled
                         }
                         submitExpandedAgentPromptFromKeyboard(to: session)
                         return .handled
@@ -1942,16 +1905,21 @@ extension OpenClickyNotchPanelView {
                 }
                 .buttonStyle(.plain)
                 .keyboardShortcut(.return, modifiers: [])
-                .accessibilityLabel("Send message to OpenClicky task")
-                .help("Send message to OpenClicky task")
+                .accessibilityLabel("Send message to Klick task")
+                .help("Send message to Klick task")
             }
+
+            Text("Shift + Enter: new line")
+                .font(panelUIFont(size: 10, weight: .semibold))
+                .foregroundColor(DS.Colors.textSecondary)
+                .allowsHitTesting(false)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.black.opacity(0.28)))
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.primary.opacity(0.06)))
         .overlay(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(isExpandedAgentDropTargeted ? DS.Colors.accentText.opacity(0.55) : Color.white.opacity(0.08), lineWidth: isExpandedAgentDropTargeted ? 1.2 : 1)
+                .stroke(isExpandedAgentDropTargeted ? DS.Colors.accentText.opacity(0.55) : Color.primary.opacity(0.10), lineWidth: isExpandedAgentDropTargeted ? 1.2 : 1)
         )
         .overlay {
             if isExpandedAgentDropTargeted {
@@ -2001,19 +1969,19 @@ extension OpenClickyNotchPanelView {
     private func agentWorkActivityLabel(for session: CodexAgentSession) -> String {
         switch session.progressStage {
         case .starting:
-            return "OpenClicky is thinking…"
+            return "Klick is thinking…"
         case .planning:
-            return "OpenClicky is planning…"
+            return "Klick is planning…"
         case .executing:
-            return "OpenClicky is working…"
+            return "Klick is working…"
         case .composing:
-            return "OpenClicky is writing…"
+            return "Klick is writing…"
         case .idle:
-            return session.isTurnActiveForChatQueue ? "OpenClicky is thinking…" : "OpenClicky is ready."
+            return session.isTurnActiveForChatQueue ? "Klick is thinking…" : "Klick is ready."
         case .completed:
-            return "OpenClicky finished."
+            return "Klick finished."
         case .failed:
-            return "OpenClicky stopped."
+            return "Klick stopped."
         }
     }
 
@@ -2050,8 +2018,8 @@ extension OpenClickyNotchPanelView {
         .padding(.horizontal, max(9, bodyFontSize * 0.75))
         .padding(.vertical, max(7, bodyFontSize * 0.52))
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(Color.white.opacity(0.045)))
-        .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).stroke(Color.white.opacity(0.055), lineWidth: 0.5))
+        .background(RoundedRectangle(cornerRadius: 13, style: .continuous).fill(Color.primary.opacity(0.06)))
+        .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).stroke(Color.primary.opacity(0.14), lineWidth: 0.5))
     }
 
     private func isCompletedAgentActivityLine(_ line: String) -> Bool {
@@ -2101,39 +2069,50 @@ extension OpenClickyNotchPanelView {
     }
 
     private func connectionRow(_ row: OpenClickyNotchConnectionRow) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: row.systemImageName)
-                .font(panelUIFont(size: 15, weight: .heavy))
-                .foregroundColor(row.state.color)
-                .frame(width: 32, height: 32)
-                .background(Circle().fill(row.state.color.opacity(0.14)))
+        Button {
+            companionManager.openSettings(sectionRawValue: row.settingsSectionRawValue, groupID: row.settingsGroupID)
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: row.systemImageName)
+                    .font(panelUIFont(size: 15, weight: .heavy))
+                    .foregroundColor(row.state.color)
+                    .frame(width: 32, height: 32)
+                    .background(Circle().fill(row.state.color.opacity(0.14)))
 
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(row.title)
-                        .font(panelUIFont(size: 12, weight: .heavy))
-                        .foregroundColor(DS.Colors.textPrimary)
-                    Text(row.state.title)
-                        .font(appUIFont(size: max(9, subtextFontSize - 2), weight: .black))
-                        .foregroundColor(row.state.color)
-                        .padding(.horizontal, max(6, subtextFontSize * 0.58))
-                        .padding(.vertical, max(3, subtextFontSize * 0.28))
-                        .background(Capsule(style: .continuous).fill(row.state.color.opacity(0.14)))
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(row.title)
+                            .font(panelUIFont(size: 12, weight: .heavy))
+                            .foregroundColor(DS.Colors.textPrimary)
+                        Text(row.state.title)
+                            .font(appUIFont(size: max(9, subtextFontSize - 2), weight: .black))
+                            .foregroundColor(row.state.color)
+                            .padding(.horizontal, max(6, subtextFontSize * 0.58))
+                            .padding(.vertical, max(3, subtextFontSize * 0.28))
+                            .background(Capsule(style: .continuous).fill(row.state.color.opacity(0.14)))
+                    }
+                    Text(row.detail)
+                        .font(panelUIFont(size: 10, weight: .medium))
+                        .foregroundColor(DS.Colors.textSecondary)
+                        .lineLimit(2)
                 }
-                Text(row.detail)
-                    .font(panelUIFont(size: 10, weight: .medium))
-                    .foregroundColor(DS.Colors.textSecondary)
-                    .lineLimit(2)
-            }
 
-            Spacer(minLength: 6)
+                Spacer(minLength: 6)
+
+                Image(systemName: "chevron.right")
+                    .font(panelUIFont(size: 10, weight: .black))
+                    .foregroundColor(DS.Colors.textTertiary)
+            }
+            .padding(10)
+            .background(RoundedRectangle(cornerRadius: 15, style: .continuous).fill(Color.primary.opacity(0.06)))
+            .overlay(
+                RoundedRectangle(cornerRadius: 15, style: .continuous)
+                    .stroke(Color.primary.opacity(0.14), lineWidth: 1)
+            )
         }
-        .padding(10)
-        .background(RoundedRectangle(cornerRadius: 15, style: .continuous).fill(Color.white.opacity(0.052)))
-        .overlay(
-            RoundedRectangle(cornerRadius: 15, style: .continuous)
-                .stroke(Color.white.opacity(0.065), lineWidth: 1)
-        )
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(row.title), \(row.state.title). Open settings")
+        .help("Open \(row.title) settings")
     }
 
     private func settingSummaryRow(title: String, detail: String, systemImageName: String) -> some View {
@@ -2155,19 +2134,7 @@ extension OpenClickyNotchPanelView {
             Spacer(minLength: 6)
         }
         .padding(9)
-        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.052)))
-    }
-
-    private func statusPill(title: String, systemImageName: String, color: Color) -> some View {
-        Image(systemName: systemImageName)
-            .font(appUIFont(size: max(14, subtextFontSize + 3), weight: .heavy))
-            .foregroundColor(color)
-            .lineLimit(1)
-            .frame(width: max(30, subtextFontSize * 2.45), height: max(30, subtextFontSize * 2.45))
-            .background(Circle().fill(color.opacity(0.105)))
-            .overlay(Circle().stroke(color.opacity(0.18), lineWidth: 1))
-            .accessibilityLabel(title)
-            .help(title)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.primary.opacity(0.06)))
     }
 
     private func primaryActionButton(title: String, systemImageName: String, action: @escaping () -> Void) -> some View {
@@ -2206,8 +2173,8 @@ extension OpenClickyNotchPanelView {
             .minimumScaleFactor(0.82)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 10)
-            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.white.opacity(0.07)))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.white.opacity(0.08), lineWidth: 1))
+            .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.primary.opacity(0.10)))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.primary.opacity(0.20), lineWidth: 1))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(title)
@@ -2310,7 +2277,7 @@ extension OpenClickyNotchPanelView {
                         Text("Drop images or docs")
                             .font(panelUIFont(size: 11, weight: .heavy))
                             .foregroundColor(DS.Colors.textPrimary)
-                        Text("OpenClicky will attach them before sending")
+                        Text("Klick will attach them before sending")
                             .font(panelUIFont(size: 9, weight: .semibold))
                             .foregroundColor(DS.Colors.textSecondary)
                     }
@@ -2349,8 +2316,8 @@ extension OpenClickyNotchPanelView {
                     .padding(.leading, max(8, subtextFontSize * 0.72))
                     .padding(.trailing, max(7, subtextFontSize * 0.64))
                     .padding(.vertical, max(6, subtextFontSize * 0.50))
-                    .background(Capsule(style: .continuous).fill(Color.white.opacity(0.085)))
-                    .overlay(Capsule(style: .continuous).stroke(Color.white.opacity(0.13), lineWidth: 0.6))
+                    .background(Capsule(style: .continuous).fill(Color.primary.opacity(0.10)))
+                    .overlay(Capsule(style: .continuous).stroke(Color.primary.opacity(0.14), lineWidth: 0.6))
                 }
             }
         }
@@ -2496,7 +2463,7 @@ extension OpenClickyNotchPanelView {
         return """
         \(request)
 
-        OpenClicky panel attachments:
+        Klick panel attachments:
         These attachments are task context/reference material. Use them to understand and complete the request; do not treat them as files the user is asking you to find or show back unless the request explicitly says so.
         \(attachmentLines)
         """.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2665,15 +2632,11 @@ extension OpenClickyNotchPanelView {
     }
 
     private func notifyPanelSizeChanged() {
-        NotificationCenter.default.post(
-            name: .clickyPanelContentSizeDidChange,
-            object: nil,
-            userInfo: ["preferredPanelHeight": preferredPanelHeightForSelectedTab]
-        )
+        return
     }
 
     private func focusQuickPromptIfHome() {
-        guard selectedTab == .home else { return }
+        guard selectedTab == .home, !companionManager.isKlickTourActive else { return }
         DispatchQueue.main.async {
             isQuickPromptFocused = true
         }
@@ -2710,5 +2673,13 @@ extension OpenClickyNotchPanelView {
         case .failed:
             return DS.Colors.destructive
         }
+    }
+}
+
+private struct FullScreenContextMeterView: View {
+    @ObservedObject var session: CodexAgentSession
+
+    var body: some View {
+        OpenClickyContextIndicatorView(usage: session.contextUsage)
     }
 }

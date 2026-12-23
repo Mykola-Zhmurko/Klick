@@ -22,6 +22,7 @@ private final class OpenClickyHUDPanel: NSPanel {
 @MainActor
 final class CodexHUDWindowManager: NSObject, NSWindowDelegate {
     private var panel: NSPanel?
+    private weak var glassBackdrop: OpenClickyLiquidGlassBackdropView?
     private var themeObserver: NSObjectProtocol?
 
     override init() {
@@ -118,7 +119,7 @@ final class CodexHUDWindowManager: NSObject, NSWindowDelegate {
             backing: .buffered,
             defer: false
         )
-        panel.title = "OpenClicky"
+        panel.title = "Klick"
         panel.titleVisibility = .hidden
         panel.titlebarAppearsTransparent = true
         panel.backgroundColor = .clear
@@ -141,6 +142,7 @@ final class CodexHUDWindowManager: NSObject, NSWindowDelegate {
             strength: .expanded
         )
         resizeContainer.addSubview(glassBackdrop)
+        self.glassBackdrop = glassBackdrop
         resizeContainer.addSubview(hostingView)
         panel.contentView = resizeContainer
         panel.delegate = self
@@ -154,7 +156,7 @@ final class CodexHUDWindowManager: NSObject, NSWindowDelegate {
         return result
     }
 
-    private func refreshThemeAppearance() {
+    func refreshThemeAppearance() {
         let theme = ClickyTheme.current
         let appearanceName: NSAppearance.Name?
         switch theme {
@@ -171,6 +173,7 @@ final class CodexHUDWindowManager: NSObject, NSWindowDelegate {
         } else {
             panel?.appearance = nil
         }
+        glassBackdrop?.refreshAppearance()
     }
 
     private func enforceMinimumSize() {
@@ -296,6 +299,7 @@ struct CodexHUDView: View {
     @AppStorage(ClickyAccentTheme.userDefaultsKey) private var selectedAccentThemeID = ClickyAccentTheme.blue.rawValue
     @AppStorage(AppBundleConfiguration.userAppFontDefaultsKey) private var appFontRawValue = OpenClickyResponseCaptionFont.fallback.rawValue
     @AppStorage(AppBundleConfiguration.userAppBoldTextDefaultsKey) private var appBoldTextEnabled = false
+    @AppStorage(AppBundleConfiguration.userInterfaceTextSizeDefaultsKey) private var interfaceTextSizeRawValue = OpenClickyInterfaceTextSize.fallback.rawValue
     @AppStorage(AppBundleConfiguration.userAppLineSpacingDefaultsKey) private var appLineSpacing = 2.0
     @AppStorage(AppBundleConfiguration.userAppTitleFontSizeDefaultsKey) private var appTitleFontSize = 26.0
     @AppStorage(AppBundleConfiguration.userAppBodyFontSizeDefaultsKey) private var appBodyFontSize = 13.0
@@ -309,6 +313,7 @@ struct CodexHUDView: View {
     @State private var droppedAttachments: [HUDDraftAttachment] = []
     @State private var isDropTargeted = false
     @State private var timestampNow = Date()
+    @State private var isTranscriptPinnedToBottom = true
     @State private var pendingStopAgentSessionID: UUID?
 
     private var session: CodexAgentSession {
@@ -333,7 +338,10 @@ struct CodexHUDView: View {
     }
 
     private func appUIFont(size: CGFloat, weight: Font.Weight = .medium) -> Font {
-        appFont.swiftUIFont(size: size, weight: appResolvedWeight(weight))
+        appFont.swiftUIFont(
+            size: OpenClickyInterfaceTextSize.scaled(size, rawValue: interfaceTextSizeRawValue),
+            weight: appResolvedWeight(weight)
+        )
     }
 
     private func appResolvedWeight(_ weight: Font.Weight) -> Font.Weight {
@@ -423,7 +431,7 @@ struct CodexHUDView: View {
             }
         )
         .confirmationDialog(
-            "Stop this running OpenClicky task?",
+            "Stop this running Klick task?",
             isPresented: Binding(
                 get: { pendingStopAgentSessionID != nil },
                 set: { isPresented in
@@ -441,7 +449,7 @@ struct CodexHUDView: View {
                 pendingStopAgentSessionID = nil
             }
         } message: {
-            Text("Running tasks stay active until you stop them, so OpenClicky will not archive or close this task while it is still working.")
+            Text("Running tasks stay active until you stop them, so Klick will not archive or close this task while it is still working.")
         }
         .animation(.none, value: selectedAccentThemeID)
         .animation(.easeOut(duration: DS.Animation.fast), value: isDropTargeted)
@@ -469,7 +477,7 @@ struct CodexHUDView: View {
     private var header: some View {
         HStack(spacing: 10) {
             HStack(spacing: 6) {
-                Text("OpenClicky")
+                Text("Klick")
                     .font(appUIFont(size: max(14, titleFontSize * 0.54), weight: .bold))
                     .foregroundColor(DS.Colors.textPrimary)
 
@@ -497,7 +505,6 @@ struct CodexHUDView: View {
                 color: DS.Colors.textSecondary
             )
             iconButton(systemName: "books.vertical", helpText: "Memory", action: openMemory)
-            iconButton(systemName: "bolt.fill", helpText: "Warm up", action: { session.warmUp() })
             closeDialogButton
         }
         .padding(.horizontal, 14)
@@ -517,8 +524,8 @@ struct CodexHUDView: View {
         .overlay(Circle().stroke(DS.Colors.borderSubtle, lineWidth: 1))
         .fixedSize()
         .layoutPriority(3)
-        .help("Close OpenClicky HUD")
-        .accessibilityLabel("Close OpenClicky HUD")
+        .help("Close Klick HUD")
+        .accessibilityLabel("Close Klick HUD")
     }
 
     private var headerSubtitle: String {
@@ -653,12 +660,22 @@ struct CodexHUDView: View {
                 }
             )
             .onChange(of: session.entries.count) {
-                if let id = session.entries.last?.id {
-                    var transaction = Transaction()
-                    transaction.disablesAnimations = true
-                    withTransaction(transaction) {
-                        proxy.scrollTo(id, anchor: .bottom)
-                    }
+                guard session.entries.last?.role == .user, let id = session.entries.last?.id else { return }
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) {
+                    proxy.scrollTo(id, anchor: .bottom)
+                }
+            }
+            .chatBottomFollow(isPinnedToBottom: $isTranscriptPinnedToBottom) {
+                let targetID = session.isTurnActiveForChatQueue
+                    ? "reasoning-status-\(session.id.uuidString)"
+                    : session.entries.last?.id
+                guard let targetID else { return }
+                var transaction = Transaction()
+                transaction.disablesAnimations = true
+                withTransaction(transaction) {
+                    proxy.scrollTo(targetID, anchor: .bottom)
                 }
             }
         }
@@ -672,7 +689,7 @@ struct CodexHUDView: View {
                 .frame(width: 34, height: 34)
                 .background(Circle().fill(DS.Colors.accentSubtle))
             VStack(alignment: .leading, spacing: 3) {
-                Text("Ask OpenClicky to inspect, edit, explain, or automate something.")
+                Text("Ask Klick to inspect, edit, explain, or automate something.")
                     .font(appUIFont(size: max(13, bodyFontSize), weight: .bold))
                     .foregroundColor(DS.Colors.textPrimary)
                 Text("Agent tasks use the bundled Codex runtime and the coding/actions model selected in settings.")
@@ -882,7 +899,7 @@ struct CodexHUDView: View {
                 VStack(alignment: .leading, spacing: 5) {
                     ForEach(entries) { entry in
                         Text(entry.text)
-                            .font(.system(size: max(10, bodyFontSize - 3), weight: .medium, design: .monospaced))
+                            .clickyInterfaceFont(size: max(10, bodyFontSize - 3), weight: .medium, design: .monospaced)
                             .foregroundColor(DS.Colors.textSecondary)
                             .textSelection(.enabled)
                             .lineSpacing(appTextLineSpacing)
@@ -1012,7 +1029,7 @@ struct CodexHUDView: View {
 
             HStack(alignment: .bottom, spacing: 8) {
                 TextField(droppedAttachments.isEmpty ? "Ask Chat..." : "Ask Chat about the attachment...", text: $prompt, axis: .vertical)
-                    .lineLimit(1...4)
+                    .lineLimit(1...8)
                     .textFieldStyle(.plain)
                     .font(appUIFont(size: max(12, bodyFontSize - 1), weight: .medium))
                     .foregroundColor(DS.Colors.textPrimary)
@@ -1028,7 +1045,8 @@ struct CodexHUDView: View {
                     .onSubmit(send)
                     .onKeyPress(.return, phases: .down) { keyPress in
                         if keyPress.modifiers.contains(.shift) {
-                            return .ignored
+                            prompt.append("\n")
+                            return .handled
                         }
                         send()
                         return .handled
@@ -1048,6 +1066,11 @@ struct CodexHUDView: View {
                     stop: stopCurrentSession
                 )
             }
+
+            Text("Shift + Enter: new line")
+                .font(appUIFont(size: max(10, subtextFontSize), weight: .medium))
+                .foregroundColor(DS.Colors.textSecondary)
+                .allowsHitTesting(false)
         }
         .padding(10)
         .padding(.horizontal, 14)
@@ -1103,7 +1126,7 @@ struct CodexHUDView: View {
                     Image(systemName: "plus.rectangle.on.folder")
                         .font(appUIFont(size: max(22, bodyFontSize + 9), weight: .bold))
                         .foregroundColor(DS.Colors.accentText)
-                    Text("Drop images or docs into OpenClicky")
+                    Text("Drop images or docs into Klick")
                         .font(appUIFont(size: max(12, bodyFontSize - 1), weight: .bold))
                         .foregroundColor(DS.Colors.textPrimary)
                     Text("They’ll attach as chips before sending")
@@ -1181,7 +1204,7 @@ struct CodexHUDView: View {
         return """
         \(request)
 
-        OpenClicky chat attachments:
+        Klick chat attachments:
         \(attachmentLines)
         """.trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -1256,7 +1279,7 @@ struct CodexHUDView: View {
     private func label(for role: CodexTranscriptEntry.Role) -> String {
         switch role {
         case .user: return "YOU"
-        case .assistant: return "CLICKY"
+        case .assistant: return "KLICK"
         case .system: return "SYSTEM"
         case .command: return "COMMAND"
         case .plan: return "PLAN"
@@ -1402,6 +1425,7 @@ private struct HUDHeaderPill: View {
     let color: Color
     @AppStorage(AppBundleConfiguration.userAppFontDefaultsKey) private var appFontRawValue = OpenClickyResponseCaptionFont.fallback.rawValue
     @AppStorage(AppBundleConfiguration.userAppBoldTextDefaultsKey) private var appBoldTextEnabled = false
+    @AppStorage(AppBundleConfiguration.userInterfaceTextSizeDefaultsKey) private var interfaceTextSizeRawValue = OpenClickyInterfaceTextSize.fallback.rawValue
     @AppStorage(AppBundleConfiguration.userAppSubtextFontSizeDefaultsKey) private var appSubtextFontSize = 11.0
 
     private var appFont: OpenClickyResponseCaptionFont {
@@ -1411,7 +1435,10 @@ private struct HUDHeaderPill: View {
     private var subtextFontSize: CGFloat { CGFloat(appSubtextFontSize) }
 
     private func appUIFont(size: CGFloat, weight: Font.Weight = .medium) -> Font {
-        appFont.swiftUIFont(size: size, weight: appResolvedWeight(weight))
+        appFont.swiftUIFont(
+            size: OpenClickyInterfaceTextSize.scaled(size, rawValue: interfaceTextSizeRawValue),
+            weight: appResolvedWeight(weight)
+        )
     }
 
     private func appResolvedWeight(_ weight: Font.Weight) -> Font.Weight {
@@ -1450,6 +1477,7 @@ private struct HUDFloatingAgentButton: View {
     @State private var isHovered = false
     @AppStorage(AppBundleConfiguration.userAppFontDefaultsKey) private var appFontRawValue = OpenClickyResponseCaptionFont.fallback.rawValue
     @AppStorage(AppBundleConfiguration.userAppBoldTextDefaultsKey) private var appBoldTextEnabled = false
+    @AppStorage(AppBundleConfiguration.userInterfaceTextSizeDefaultsKey) private var interfaceTextSizeRawValue = OpenClickyInterfaceTextSize.fallback.rawValue
     @AppStorage(AppBundleConfiguration.userAppBodyFontSizeDefaultsKey) private var appBodyFontSize = 13.0
     @AppStorage(AppBundleConfiguration.userAppSubtextFontSizeDefaultsKey) private var appSubtextFontSize = 11.0
 
@@ -1461,7 +1489,10 @@ private struct HUDFloatingAgentButton: View {
     private var subtextFontSize: CGFloat { CGFloat(appSubtextFontSize) }
 
     private func appUIFont(size: CGFloat, weight: Font.Weight = .medium) -> Font {
-        appFont.swiftUIFont(size: size, weight: appResolvedWeight(weight))
+        appFont.swiftUIFont(
+            size: OpenClickyInterfaceTextSize.scaled(size, rawValue: interfaceTextSizeRawValue),
+            weight: appResolvedWeight(weight)
+        )
     }
 
     private func appResolvedWeight(_ weight: Font.Weight) -> Font.Weight {
@@ -1675,6 +1706,7 @@ private struct HUDRunButton: View {
     @State private var isHovered = false
     @AppStorage(AppBundleConfiguration.userAppFontDefaultsKey) private var appFontRawValue = OpenClickyResponseCaptionFont.fallback.rawValue
     @AppStorage(AppBundleConfiguration.userAppBoldTextDefaultsKey) private var appBoldTextEnabled = false
+    @AppStorage(AppBundleConfiguration.userInterfaceTextSizeDefaultsKey) private var interfaceTextSizeRawValue = OpenClickyInterfaceTextSize.fallback.rawValue
     @AppStorage(AppBundleConfiguration.userAppBodyFontSizeDefaultsKey) private var appBodyFontSize = 13.0
 
     private var appFont: OpenClickyResponseCaptionFont {
@@ -1684,7 +1716,10 @@ private struct HUDRunButton: View {
     private var bodyFontSize: CGFloat { CGFloat(appBodyFontSize) }
 
     private func appUIFont(size: CGFloat, weight: Font.Weight = .medium) -> Font {
-        appFont.swiftUIFont(size: size, weight: appResolvedWeight(weight))
+        appFont.swiftUIFont(
+            size: OpenClickyInterfaceTextSize.scaled(size, rawValue: interfaceTextSizeRawValue),
+            weight: appResolvedWeight(weight)
+        )
     }
 
     private func appResolvedWeight(_ weight: Font.Weight) -> Font.Weight {

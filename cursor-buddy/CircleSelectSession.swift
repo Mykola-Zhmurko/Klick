@@ -8,6 +8,7 @@
 //
 
 import AppKit
+import CoreGraphics
 import OCComputerUseCore
 import Foundation
 
@@ -397,6 +398,9 @@ final class CircleSelectSession {
     }
 
     private func handlePrimaryDown(at location: CGPoint) {
+        // Without click-to-draw the button is not part of the gesture: a click
+        // must never wipe the trail or the snapped region the mouse produced.
+        guard requireClick else { return }
         // A new drag after a locked snap starts a fresh circle.
         if lockedSnap != nil {
             livePoints = []
@@ -427,9 +431,29 @@ final class CircleSelectSession {
         attemptSnap(reason: "mouse_up")
     }
 
-    /// CGEvent.location is Quartz global (bottom-left origin) — same space as NSEvent.mouseLocation.
+    /// `CGEvent.location` arrives in global display space (origin at the top-left
+    /// of the main display, y down). Everything the session feeds — the visible
+    /// trail, the snap candidates and the captured region — lives in AppKit
+    /// space (bottom-left, y up). Without this flip the trail and the screenshot
+    /// come out mirrored. Mirrors `OpenClickyComputerUseMouseInput.quartzPoint`.
     private nonisolated static func appKitLocation(from event: CGEvent) -> CGPoint {
-        event.location
+        let quartzPoint = event.location
+        for screen in NSScreen.screens {
+            guard let displayID = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID else {
+                continue
+            }
+            let quartzFrame = CGDisplayBounds(displayID)
+            guard quartzFrame.contains(quartzPoint) else { continue }
+            let localX = quartzPoint.x - quartzFrame.origin.x
+            let localYFromBottom = quartzFrame.maxY - quartzPoint.y
+            return CGPoint(
+                x: screen.frame.origin.x + localX,
+                y: screen.frame.origin.y + localYFromBottom
+            )
+        }
+        // Pointer outside every known display: flip over the menu-bar display.
+        let menuBarScreenMaxY = NSScreen.screens.first?.frame.maxY ?? 0
+        return CGPoint(x: quartzPoint.x, y: menuBarScreenMaxY - quartzPoint.y)
     }
 
     private func append(point: CGPoint, force: Bool) {

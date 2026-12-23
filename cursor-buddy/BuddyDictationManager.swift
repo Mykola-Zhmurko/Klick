@@ -343,6 +343,7 @@ final class BuddyDictationManager: NSObject, ObservableObject {
 
     private func refreshAutomaticTranscriptionProviderIfNeeded() {
         guard transcriptionProviderID == BuddyTranscriptionProviderID.automatic.rawValue
+            || transcriptionProviderID == BuddyTranscriptionProviderID.mainModel.rawValue
             || !transcriptionProvider.isConfigured else { return }
         let selection = BuddyTranscriptionProviderFactory.providerSelection(
             preferredProviderID: transcriptionProviderID
@@ -1074,8 +1075,8 @@ final class BuddyDictationManager: NSObject, ObservableObject {
     }
 
     private func startShortcutSessionWatchdog() {
-        shortcutSessionWatchdogTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
-            Task { @MainActor in
+        shortcutSessionWatchdogTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { _ in
+            Task { @MainActor [weak self] in
                 self?.clearStaleShortcutSessionIfNeeded()
             }
         }

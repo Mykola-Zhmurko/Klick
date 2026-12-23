@@ -12,8 +12,6 @@ struct CodexAgentModePanelSection: View {
     var setVoiceTranscriptionProvider: (String) -> Void
     var isClickyCursorEnabled: Bool
     var setClickyCursorEnabled: (Bool) -> Void
-    var isTutorModeEnabled: Bool
-    var setTutorModeEnabled: (Bool) -> Void
     var isAdvancedModeEnabled: Bool
     var setAdvancedModeEnabled: (Bool) -> Void
     var selectedCompanionModelID: String
@@ -48,27 +46,27 @@ struct CodexAgentModePanelSection: View {
                     .shadow(color: statusColor.opacity(0.55), radius: 4)
 
                 Text("Ask Agent")
-                    .font(.system(size: 12, weight: .semibold))
+                    .clickyInterfaceFont(size: 12, weight: .semibold)
                     .foregroundColor(DS.Colors.textPrimary)
 
                 Spacer()
 
                 Text(session.status.label)
-                    .font(.system(size: 10, weight: .medium))
+                    .clickyInterfaceFont(size: 10, weight: .medium)
                     .foregroundColor(DS.Colors.textTertiary)
             }
 
             Text(summaryText)
-                .font(.system(size: 11))
+                .clickyInterfaceFont(size: 11)
                 .foregroundColor(DS.Colors.textTertiary)
                 .fixedSize(horizontal: false, vertical: true)
 
             stageStatusRow
 
-            TextField("Ask OpenClicky to do something...", text: $prompt, axis: .vertical)
-                .lineLimit(1...3)
+            TextField("Ask Klick to do something...", text: $prompt, axis: .vertical)
+                .lineLimit(1...8)
                 .textFieldStyle(.plain)
-                .font(.system(size: 12))
+                .clickyInterfaceFont(size: 12)
                 .foregroundColor(DS.Colors.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -85,15 +83,21 @@ struct CodexAgentModePanelSection: View {
                 .onSubmit(runPrompt)
                 .onKeyPress(.return, phases: .down) { keyPress in
                     if keyPress.modifiers.contains(.shift) {
-                        return .ignored
+                        prompt.append("\n")
+                        return .handled
                     }
                     runPrompt()
                     return .handled
                 }
 
+            Text("Shift + Enter: new line")
+                .clickyInterfaceFont(size: 10, weight: .medium)
+                .foregroundColor(DS.Colors.textSecondary)
+                .allowsHitTesting(false)
+
             if let error = visibleInlineErrorMessage {
                 Text(error)
-                    .font(.system(size: 10))
+                    .clickyInterfaceFont(size: 10)
                     .foregroundColor(DS.Colors.destructiveText)
                     .lineLimit(3)
                     .fixedSize(horizontal: false, vertical: true)
@@ -110,7 +114,7 @@ struct CodexAgentModePanelSection: View {
             HStack(spacing: 8) {
                 Button(action: openHUD) {
                     Label("Chat", systemImage: "message")
-                        .font(.system(size: 11, weight: .semibold))
+                        .clickyInterfaceFont(size: 11, weight: .semibold)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 6)
                 }
@@ -124,7 +128,7 @@ struct CodexAgentModePanelSection: View {
 
                 Button(action: runPrompt) {
                     Image(systemName: "paperplane.fill")
-                        .font(.system(size: 12, weight: .bold))
+                        .clickyInterfaceFont(size: 12, weight: .bold)
                         .frame(width: 42, height: 30)
                 }
                 .buttonStyle(.plain)
@@ -171,14 +175,14 @@ struct CodexAgentModePanelSection: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .center, spacing: 8) {
                 Text("AGENT")
-                    .font(.system(size: 9, weight: .heavy, design: .rounded))
+                    .clickyInterfaceFont(size: 9, weight: .heavy, design: .rounded)
                     .kerning(1.2)
                     .foregroundColor(activeDockItem?.accentTheme.cursorColor ?? DS.Colors.textTertiary)
 
                 Spacer()
 
                 Text(statusBadgeText)
-                    .font(.system(size: 9, weight: .semibold))
+                    .clickyInterfaceFont(size: 9, weight: .semibold)
                     .foregroundColor(statusBadgeColor)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
@@ -186,19 +190,19 @@ struct CodexAgentModePanelSection: View {
             }
 
             Text(inlineOverlayTitle)
-                .font(.system(size: 11, weight: .semibold))
+                .clickyInterfaceFont(size: 11, weight: .semibold)
                 .foregroundColor(DS.Colors.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
 
             VStack(alignment: .leading, spacing: 3) {
                 Text("Stage: \(inlineStageLabel)")
-                    .font(.system(size: 10, weight: .semibold))
+                    .clickyInterfaceFont(size: 10, weight: .semibold)
                     .foregroundColor(DS.Colors.textSecondary)
                     .lineLimit(1)
 
                 if let statusLine = inlineStatusLine {
                     Text("\(inlineStatusLineLabel): \(statusLine)")
-                        .font(.system(size: 10, weight: .regular))
+                        .clickyInterfaceFont(size: 10, weight: .regular)
                         .foregroundColor(DS.Colors.textTertiary)
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
@@ -209,7 +213,7 @@ struct CodexAgentModePanelSection: View {
                 ScrollView(.vertical, showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 0) {
                         Text(inlineOverlayCaption)
-                            .font(.system(size: 11, weight: .medium))
+                            .clickyInterfaceFont(size: 11, weight: .medium)
                             .foregroundColor(DS.Colors.textPrimary)
                             .lineLimit(nil)
                             .fixedSize(horizontal: false, vertical: true)
@@ -241,7 +245,7 @@ struct CodexAgentModePanelSection: View {
                             runSuggestedNextAction(actionTitle)
                         }
                         .buttonStyle(.plain)
-                        .font(.system(size: 10, weight: .semibold))
+                        .clickyInterfaceFont(size: 10, weight: .semibold)
                         .foregroundColor(DS.Colors.textPrimary)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 5)
@@ -260,7 +264,7 @@ struct CodexAgentModePanelSection: View {
                     Label("Voice", systemImage: "mic")
                 }
                 .buttonStyle(.plain)
-                .font(.system(size: 10, weight: .semibold))
+                .clickyInterfaceFont(size: 10, weight: .semibold)
                 .foregroundColor(DS.Colors.textPrimary)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 5)
@@ -275,7 +279,7 @@ struct CodexAgentModePanelSection: View {
                     Label("Text", systemImage: "text.cursor")
                 }
                 .buttonStyle(.plain)
-                .font(.system(size: 10, weight: .semibold))
+                .clickyInterfaceFont(size: 10, weight: .semibold)
                 .foregroundColor(DS.Colors.textPrimary)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 5)
@@ -411,10 +415,10 @@ struct CodexAgentModePanelSection: View {
     private var stageStatusRow: some View {
         HStack(spacing: 6) {
             Text("Stage")
-                .font(.system(size: 9, weight: .bold))
+                .clickyInterfaceFont(size: 9, weight: .bold)
                 .foregroundColor(DS.Colors.textTertiary)
             Text(session.progressStage.label)
-                .font(.system(size: 9, weight: .semibold))
+                .clickyInterfaceFont(size: 9, weight: .semibold)
                 .foregroundColor(DS.Colors.textSecondary)
         }
     }
@@ -453,7 +457,7 @@ struct CodexAgentModePanelSection: View {
     ) -> some View {
         Button(action: action) {
             Label(title, systemImage: systemImage)
-                .font(.system(size: 10, weight: .semibold))
+                .clickyInterfaceFont(size: 10, weight: .semibold)
                 .foregroundColor(DS.Colors.textPrimary)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 6)
@@ -532,8 +536,6 @@ struct CodexAgentModeSettingsSheet: View {
     var setVoiceTranscriptionProvider: (String) -> Void
     var isClickyCursorEnabled: Bool
     var setClickyCursorEnabled: (Bool) -> Void
-    var isTutorModeEnabled: Bool
-    var setTutorModeEnabled: (Bool) -> Void
     var isAdvancedModeEnabled: Bool
     var setAdvancedModeEnabled: (Bool) -> Void
     var selectedCompanionModelID: String
@@ -567,7 +569,7 @@ struct CodexAgentModeSettingsSheet: View {
                 VStack(alignment: .leading, spacing: 10) {
                     settingsSection(
                         title: "Response reasoning model",
-                        subtitle: "Chooses the text model behind OpenClicky's spoken replies. Realtime speech models live in Voice settings."
+                        subtitle: "Chooses the text model behind Klick's spoken replies. Realtime speech models live in Voice settings."
                     ) {
                         modelOptionGrid(
                             options: OpenClickyModelCatalog.voiceResponseModels,
@@ -579,7 +581,7 @@ struct CodexAgentModeSettingsSheet: View {
                     if isAdvancedModeEnabled {
                         settingsSection(
                             title: "Screen pointing model",
-                            subtitle: "Used for cursor pointing. Claude uses Anthropic Computer Use; Codex uses local Codex sign-in and image input."
+                            subtitle: "The model that finds things on screen. Claude uses Anthropic Computer Use; Codex uses your ChatGPT sign-in and sees the screen as an image."
                         ) {
                             modelOptionGrid(
                                 options: OpenClickyModelCatalog.computerUseModels,
@@ -590,7 +592,7 @@ struct CodexAgentModeSettingsSheet: View {
 
                         settingsSection(
                             title: "Coding and actions model",
-                            subtitle: "Used for background Agent Mode when OpenClicky decides a request needs deeper tools, files, research, or coding. The bundled Codex runtime uses local ChatGPT sign-in when no OpenAI key is set."
+                            subtitle: "The model for bigger agent tasks that need tools, files, research, or coding. Uses your ChatGPT sign-in when no OpenAI key is set."
                         ) {
                             VStack(spacing: 7) {
                                 modelOptionGrid(
@@ -601,7 +603,7 @@ struct CodexAgentModeSettingsSheet: View {
 
                                 if session.resolvedModel != session.model {
                                     Text("Active model: \(session.resolvedModel)")
-                                        .font(.system(size: 10, weight: .medium))
+                                        .clickyInterfaceFont(size: 10, weight: .medium)
                                         .foregroundColor(DS.Colors.textSecondary)
                                         .frame(maxWidth: .infinity, alignment: .leading)
                                 }
@@ -619,7 +621,7 @@ struct CodexAgentModeSettingsSheet: View {
 
                         settingsSection(
                             title: "API keys",
-                            subtitle: "Optional overrides. Leave Anthropic or Codex blank to use local Claude Code or Codex sign-in when available."
+                            subtitle: "Optional. Leave blank to use your Claude Code or Codex sign-in when available."
                         ) {
                             VStack(spacing: 7) {
                                 settingsSecureField(
@@ -717,7 +719,6 @@ struct CodexAgentModeSettingsSheet: View {
                             transcriptionProviderGrid
 
                             clickyCursorToggleRow
-                            tutorModeToggleRow
                         }
                     }
 
@@ -765,7 +766,7 @@ struct CodexAgentModeSettingsSheet: View {
                             )
 
                             settingsActionButton(
-                                title: "Quit OpenClicky",
+                                title: "Quit Klick",
                                 systemImage: "power",
                                 isDestructive: true,
                                 action: quitClicky
@@ -795,7 +796,7 @@ struct CodexAgentModeSettingsSheet: View {
         HStack(spacing: 8) {
             Button(action: dismissSettings) {
                 Image(systemName: "chevron.left")
-                    .font(.system(size: 10, weight: .bold))
+                    .clickyInterfaceFont(size: 10, weight: .bold)
                     .foregroundColor(DS.Colors.textTertiary)
                     .frame(width: 20, height: 20)
                     .background(
@@ -807,14 +808,14 @@ struct CodexAgentModeSettingsSheet: View {
             .pointerCursor()
 
             Text("Settings")
-                .font(.system(size: 14, weight: .bold))
+                .clickyInterfaceFont(size: 14, weight: .bold)
                 .foregroundColor(DS.Colors.textPrimary)
 
             Spacer()
 
             Button(action: dismissSettings) {
                 Image(systemName: "xmark")
-                    .font(.system(size: 9, weight: .bold))
+                    .clickyInterfaceFont(size: 9, weight: .bold)
                     .foregroundColor(DS.Colors.textTertiary)
                     .frame(width: 20, height: 20)
                     .background(
@@ -852,10 +853,10 @@ struct CodexAgentModeSettingsSheet: View {
         VStack(alignment: .leading, spacing: 7) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(title)
-                    .font(.system(size: 12, weight: .bold))
+                    .clickyInterfaceFont(size: 12, weight: .bold)
                     .foregroundColor(DS.Colors.textSecondary)
                 Text(subtitle)
-                    .font(.system(size: 9, weight: .medium))
+                    .clickyInterfaceFont(size: 9, weight: .medium)
                     .foregroundColor(DS.Colors.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -902,7 +903,7 @@ struct CodexAgentModeSettingsSheet: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Text(option.label)
-                        .font(.system(size: 9, weight: .semibold))
+                        .clickyInterfaceFont(size: 9, weight: .semibold)
                         .foregroundColor(isSelected ? DS.Colors.textPrimary : DS.Colors.textTertiary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.75)
@@ -911,13 +912,13 @@ struct CodexAgentModeSettingsSheet: View {
 
                     if isSelected {
                         Image(systemName: "checkmark")
-                            .font(.system(size: 9, weight: .bold))
+                            .clickyInterfaceFont(size: 9, weight: .bold)
                             .foregroundColor(DS.Colors.accentText)
                     }
                 }
 
                 Text(option.provider.displayName)
-                    .font(.system(size: 8, weight: .medium))
+                    .clickyInterfaceFont(size: 8, weight: .medium)
                     .foregroundColor(DS.Colors.textTertiary)
                     .lineLimit(1)
             }
@@ -951,7 +952,7 @@ struct CodexAgentModeSettingsSheet: View {
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 6) {
                             Text(option.label)
-                                .font(.system(size: 9, weight: .semibold))
+                                .clickyInterfaceFont(size: 9, weight: .semibold)
                                 .foregroundColor(transcriptionProviderID == option.rawValue ? DS.Colors.textPrimary : DS.Colors.textTertiary)
                                 .lineLimit(1)
 
@@ -959,13 +960,13 @@ struct CodexAgentModeSettingsSheet: View {
 
                             if transcriptionProviderID == option.rawValue {
                                 Image(systemName: "checkmark")
-                                    .font(.system(size: 9, weight: .bold))
+                                    .clickyInterfaceFont(size: 9, weight: .bold)
                                     .foregroundColor(DS.Colors.accentText)
                             }
                         }
 
                         Text(option.subtitle)
-                            .font(.system(size: 8, weight: .medium))
+                            .clickyInterfaceFont(size: 8, weight: .medium)
                             .foregroundColor(DS.Colors.textTertiary)
                             .lineLimit(1)
                     }
@@ -991,7 +992,7 @@ struct CodexAgentModeSettingsSheet: View {
         settingsEditableField(label: label, placeholder: placeholder, systemImage: systemImage) {
             SecureField(placeholder, text: value)
                 .textFieldStyle(.plain)
-                .font(.system(size: 9, weight: .medium))
+                .clickyInterfaceFont(size: 9, weight: .medium)
                 .foregroundColor(DS.Colors.textPrimary)
         }
     }
@@ -1000,7 +1001,7 @@ struct CodexAgentModeSettingsSheet: View {
         settingsEditableField(label: label, placeholder: placeholder, systemImage: systemImage) {
             TextField(placeholder, text: value)
                 .textFieldStyle(.plain)
-                .font(.system(size: 9, weight: .medium))
+                .clickyInterfaceFont(size: 9, weight: .medium)
                 .foregroundColor(DS.Colors.textPrimary)
         }
     }
@@ -1014,12 +1015,12 @@ struct CodexAgentModeSettingsSheet: View {
         VStack(alignment: .leading, spacing: 5) {
             HStack(spacing: 6) {
                 Image(systemName: systemImage)
-                    .font(.system(size: 10, weight: .medium))
+                    .clickyInterfaceFont(size: 10, weight: .medium)
                     .foregroundColor(DS.Colors.textTertiary)
                     .frame(width: 13)
 
                 Text(label)
-                    .font(.system(size: 9, weight: .semibold))
+                    .clickyInterfaceFont(size: 9, weight: .semibold)
                     .foregroundColor(DS.Colors.textSecondary)
             }
 
@@ -1040,18 +1041,18 @@ struct CodexAgentModeSettingsSheet: View {
     private func settingsValueRow(label: String, systemImage: String, value: String) -> some View {
         HStack(spacing: 8) {
             Image(systemName: systemImage)
-                .font(.system(size: 11, weight: .medium))
+                .clickyInterfaceFont(size: 11, weight: .medium)
                 .foregroundColor(DS.Colors.textTertiary)
                 .frame(width: 14)
 
             Text(label)
-                .font(.system(size: 10, weight: .semibold))
+                .clickyInterfaceFont(size: 10, weight: .semibold)
                 .foregroundColor(DS.Colors.textSecondary)
 
             Spacer()
 
             Text(value)
-                .font(.system(size: 9, weight: .medium))
+                .clickyInterfaceFont(size: 9, weight: .medium)
                 .foregroundColor(DS.Colors.textTertiary)
         }
         .padding(.horizontal, 4)
@@ -1061,12 +1062,12 @@ struct CodexAgentModeSettingsSheet: View {
     private var clickyCursorToggleRow: some View {
         HStack(spacing: 8) {
             Image(systemName: "cursorarrow")
-                .font(.system(size: 11, weight: .medium))
+                .clickyInterfaceFont(size: 11, weight: .medium)
                 .foregroundColor(DS.Colors.textTertiary)
                 .frame(width: 14)
 
-            Text("Show OpenClicky")
-                .font(.system(size: 10, weight: .semibold))
+            Text("Show Klick")
+                .clickyInterfaceFont(size: 10, weight: .semibold)
                 .foregroundColor(DS.Colors.textSecondary)
 
             Spacer()
@@ -1074,37 +1075,6 @@ struct CodexAgentModeSettingsSheet: View {
             Toggle("", isOn: Binding(
                 get: { isClickyCursorEnabled },
                 set: { setClickyCursorEnabled($0) }
-            ))
-            .toggleStyle(.switch)
-            .labelsHidden()
-            .tint(DS.Colors.accent)
-            .scaleEffect(0.7)
-        }
-        .padding(.horizontal, 4)
-        .padding(.vertical, 8)
-    }
-
-    private var tutorModeToggleRow: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "graduationcap")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundColor(DS.Colors.textTertiary)
-                .frame(width: 14)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Tutor mode")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundColor(DS.Colors.textSecondary)
-                Text("Guides you after short pauses")
-                    .font(.system(size: 8, weight: .medium))
-                    .foregroundColor(DS.Colors.textTertiary)
-            }
-
-            Spacer()
-
-            Toggle("", isOn: Binding(
-                get: { isTutorModeEnabled },
-                set: { setTutorModeEnabled($0) }
             ))
             .toggleStyle(.switch)
             .labelsHidden()
@@ -1126,14 +1096,14 @@ struct CodexAgentModeSettingsSheet: View {
         Button(action: action) {
             HStack(spacing: 9) {
                 Image(systemName: systemImage)
-                    .font(.system(size: 11, weight: .medium))
+                    .clickyInterfaceFont(size: 11, weight: .medium)
                     .frame(width: 14)
                 Text(title)
-                    .font(.system(size: 12, weight: .bold))
+                    .clickyInterfaceFont(size: 12, weight: .bold)
                 Spacer()
                 if showsChevron {
                     Image(systemName: "chevron.right")
-                        .font(.system(size: 11, weight: .bold))
+                        .clickyInterfaceFont(size: 11, weight: .bold)
                 }
             }
             .foregroundColor(isDestructive ? Color(hex: "#FF6369") : DS.Colors.textSecondary)

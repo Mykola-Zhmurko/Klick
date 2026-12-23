@@ -12,7 +12,15 @@ import Foundation
 /// Tracks auto-hide generations so only the latest scheduled hide may fire.
 /// Used by `CompanionResponseOverlayManager` and covered by unit tests.
 nonisolated struct ResponseOverlayAutoHidePolicy: Equatable, Sendable {
-    static let defaultHoldSeconds: TimeInterval = 6
+    static let defaultHoldSeconds: TimeInterval = 4
+    static let maximumHoldSeconds: TimeInterval = 30
+
+    /// Hold time derived from the visible text: the more text, the longer it stays.
+    /// Base hold plus one second per 15 characters, capped at 30 seconds - long enough to read the text at a relaxed pace, no longer.
+    static func holdSeconds(forTextLength length: Int) -> TimeInterval {
+        let extra = Double(max(0, length)) / 15.0
+        return min(maximumHoldSeconds, max(defaultHoldSeconds, defaultHoldSeconds + extra))
+    }
 
     /// Bumped on every cancel or schedule. A hide callback must match this
     /// generation or it is ignored as stale.

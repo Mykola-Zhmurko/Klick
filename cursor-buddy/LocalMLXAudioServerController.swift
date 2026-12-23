@@ -275,6 +275,65 @@ private nonisolated final class LocalMLXAudioProcessRegistry: @unchecked Sendabl
         }
     }
 
+    func snapshotTrackedProcessGroupIDs() -> [pid_t] {
+        lock.lock()
+        let pgids = Array(trackedProcesses.keys)
+        lock.unlock()
+        return pgids
+    }
+
+    static func forceKillProcessGroups(_ pgids: [pid_t]) {
+        guard !pgids.isEmpty else { return }
+        let appPGID = Darwin.getpgrp()
+        var signaledPGIDs: [pid_t] = []
+        var sentSIGTERM = false
+        for pgid in pgids {
+            guard pgid > 0, pgid != appPGID else { continue }
+            signaledPGIDs.append(pgid)
+            if Darwin.kill(-pgid, SIGTERM) == 0 {
+                sentSIGTERM = true
+            }
+        }
+        guard !signaledPGIDs.isEmpty else { return }
+        if sentSIGTERM {
+            usleep(250_000)
+        }
+        for pgid in signaledPGIDs {
+            if Darwin.kill(-pgid, 0) == 0 {
+                _ = Darwin.kill(-pgid, SIGKILL)
+            }
+        }
+    }
+
+    func killTrackedProcessGroupsNow(reason: String) {
+        lock.lock()
+        appTerminating = true
+        let processes = Array(trackedProcesses.values)
+        lock.unlock()
+
+        guard !processes.isEmpty else { return }
+
+        let appPGID = Darwin.getpgrp()
+        var validProcesses: [LocalMLXAudioManagedProcess] = []
+        for process in processes {
+            let pgid = process.pgid
+            guard pgid > 0, pgid != appPGID else { continue }
+            process.markTerminationExpected()
+            _ = Darwin.kill(-pgid, SIGTERM)
+            validProcesses.append(process)
+        }
+
+        guard !validProcesses.isEmpty else { return }
+        usleep(250_000)
+
+        for process in validProcesses {
+            let pgid = process.pgid
+            if Darwin.kill(-pgid, 0) == 0 {
+                _ = Darwin.kill(-pgid, SIGKILL)
+            }
+        }
+    }
+
     private func handleFatalSignal(_ signalNumber: Int32, name: String) {
         lock.lock()
         if fatalSignalHandled {
@@ -533,6 +592,7 @@ final class LocalMLXAudioServerController: ObservableObject {
 
     private var managedProcess: LocalMLXAudioManagedProcess?
     private var startupTask: Task<Void, Never>?
+    private var statusRecheckTask: Task<Void, Never>?
     private var activeLaunchToken: UUID?
     private var willTerminateObserver: NSObjectProtocol?
 
@@ -578,6 +638,7 @@ final class LocalMLXAudioServerController: ObservableObject {
 
     deinit {
         startupTask?.cancel()
+        statusRecheckTask?.cancel()
         probeSession.invalidateAndCancel()
         if let observer = willTerminateObserver {
             NotificationCenter.default.removeObserver(observer)
@@ -609,7 +670,7 @@ final class LocalMLXAudioServerController: ObservableObject {
             return "Server PID \(pid) / Process group \(pgid)"
         }
         if state.isRunning && !managesChildProcess {
-            return "Server PID / Process group: external (not managed by OpenClicky)"
+            return "Server PID / Process group: external (not managed by Klick)"
         }
         return "Server PID / Process group: none"
     }
@@ -729,8 +790,6 @@ final class LocalMLXAudioServerController: ObservableObject {
             return
         }
 
-        stopChatEndpointIfRunning()
-
         // Never spawn a second instance when already starting or running for the same configuration.
         if state.isStarting, activeConfiguration == config {
             return
@@ -782,11 +841,53 @@ final class LocalMLXAudioServerController: ObservableObject {
         }
     }
 
+    /// Probes the configured host/port when stopped or failed and updates state to `.running`
+    /// if an external `mlx_audio.server` instance is already answering `GET /v1/models`.
+    func recheckIfServerIsRunning() {
+        guard !LocalMLXAudioProcessRegistry.shared.isAppTerminating else { return }
+        guard !state.isRunning, !state.isStarting else { return }
+
+        guard case .success(let config) = readLiveConfiguration(),
+              let modelsURL = config.modelsURL else {
+            return
+        }
+
+        statusRecheckTask?.cancel()
+        statusRecheckTask = Task { [weak self] in
+            guard let self else { return }
+            let probe = await Self.probeServer(
+                modelsURL: modelsURL,
+                host: config.probeHost,
+                port: config.port,
+                session: self.probeSession
+            )
+            guard !Task.isCancelled else { return }
+
+            switch probe {
+            case .mlxAudioRunning:
+                guard !self.state.isRunning, !self.state.isStarting else { return }
+                self.managedProcess = nil
+                self.serverPID = nil
+                self.serverPGID = nil
+                self.managesChildProcess = false
+                self.activeConfiguration = config
+                self.state = .running
+                self.statusDetail = "Running (external server at \(config.baseURLString))."
+                print("[LocalMLXAudioServer] Detected running mlx-audio server at \(modelsURL.absoluteString)")
+
+            case .nothingListening, .portUsedByOtherService:
+                break
+            }
+        }
+    }
+
     /// Stops any server process group started by OpenClicky (SIGTERM to `-pgid`, wait up to ~3 s,
     /// then SIGKILL to `-pgid`).
     func stop(reason: String = "explicit_stop") {
         startupTask?.cancel()
         startupTask = nil
+        statusRecheckTask?.cancel()
+        statusRecheckTask = nil
         activeLaunchToken = nil
 
         if let process = managedProcess {
@@ -808,21 +909,25 @@ final class LocalMLXAudioServerController: ObservableObject {
         }
 
         let wasExternal = state.isRunning && !managesChildProcess
+        let externalPort = activeConfiguration?.port ?? AppBundleConfiguration.localAudioPort()
         serverPID = nil
         serverPGID = nil
         managesChildProcess = false
         activeConfiguration = nil
         state = .stopped
         if wasExternal {
-            statusDetail = "Disconnected (server was started outside OpenClicky and was not terminated)."
+            statusDetail = "Stopping external mlx-audio server on port \(externalPort)..."
+            terminateExternalMLXAudioServerAsync(port: externalPort, reason: reason)
         } else {
             statusDetail = "Server stopped."
+            if reason != "restart" {
+                terminateExternalMLXAudioServerAsync(port: externalPort, reason: reason)
+            }
         }
     }
 
     /// Stops the managed process group (waiting for it to exit so the port frees) and starts again.
     func restart() {
-        stopChatEndpointIfRunning()
         let previousProcess = managedProcess
         stop(reason: "restart")
         if let previousProcess, previousProcess.isProcessGroupAlive {
@@ -863,6 +968,8 @@ final class LocalMLXAudioServerController: ObservableObject {
     private func finishTerminationStateUpdate() {
         startupTask?.cancel()
         startupTask = nil
+        statusRecheckTask?.cancel()
+        statusRecheckTask = nil
         activeLaunchToken = nil
         managedProcess = nil
         serverPID = nil
@@ -875,24 +982,14 @@ final class LocalMLXAudioServerController: ObservableObject {
 
     // MARK: - Startup Sequence
 
-    /// Stops the local chat endpoint if active so only one local Python model server runs at a time.
-    private func stopChatEndpointIfRunning() {
-        let chatRuntime = OpenClickyLocalInferenceRuntimeManager.shared
-        switch chatRuntime.state.phase {
-        case .starting, .running:
-            chatRuntime.stop()
-            print("[LocalMLXAudioServer] Stopped chat endpoint: only one local model server is allowed.")
-        case .stopped, .failed:
-            break
-        }
-    }
-
     private func beginNewLaunchCycle(
         for config: LocalMLXAudioServerConfiguration,
         keepRunningState: Bool
     ) -> UUID {
         startupTask?.cancel()
         startupTask = nil
+        statusRecheckTask?.cancel()
+        statusRecheckTask = nil
         let token = UUID()
         activeLaunchToken = token
         activeConfiguration = config
@@ -1022,8 +1119,6 @@ final class LocalMLXAudioServerController: ObservableObject {
               !LocalMLXAudioProcessRegistry.shared.isAppTerminating else {
             return
         }
-
-        stopChatEndpointIfRunning()
 
         // Step 4: Launch the server under our orphan-watchdog shell supervisor in its own process group.
         let wrapperArguments = [
@@ -1252,6 +1347,109 @@ final class LocalMLXAudioServerController: ObservableObject {
                 gracePeriod: gracePeriod
             )
         }
+    }
+
+    private func terminateExternalMLXAudioServerAsync(port: Int, reason: String) {
+        Task.detached(priority: .utility) { [weak self] in
+            let stoppedPIDs = await Self.terminateExternalMLXAudioProcesses(onPort: port, reason: reason)
+            await MainActor.run { [weak self] in
+                guard let self, self.state == .stopped else { return }
+                if let firstPID = stoppedPIDs.first {
+                    let pidText = stoppedPIDs.count == 1
+                        ? "\(firstPID)"
+                        : stoppedPIDs.map(String.init).joined(separator: ", ")
+                    self.statusDetail = "Stopped external mlx-audio server (PID \(pidText))."
+                } else {
+                    self.statusDetail = "Server stopped."
+                }
+            }
+        }
+    }
+
+    nonisolated private static func terminateExternalMLXAudioProcesses(
+        onPort port: Int,
+        reason: String
+    ) async -> [pid_t] {
+        guard let lsofOutput = runProcessCapturingStdout(
+            executablePath: "/usr/sbin/lsof",
+            arguments: ["-ti", "tcp:\(port)", "-sTCP:LISTEN"]
+        ) else {
+            return []
+        }
+
+        let currentPID = Darwin.getpid()
+        var seenPIDs = Set<pid_t>()
+        var candidatePIDs: [pid_t] = []
+        for line in lsofOutput.components(separatedBy: .newlines) {
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let parsed = pid_t(trimmed), parsed > 0, parsed != currentPID else { continue }
+            if seenPIDs.insert(parsed).inserted {
+                candidatePIDs.append(parsed)
+            }
+        }
+
+        var stoppedPIDs: [pid_t] = []
+        for pid in candidatePIDs {
+            guard let commandLine = runProcessCapturingStdout(
+                executablePath: "/bin/ps",
+                arguments: ["-p", "\(pid)", "-o", "command="]
+            ), commandLine.contains("mlx_audio") else {
+                continue
+            }
+
+            print("[LocalMLXAudioServer] Stop (\(reason)): sending SIGTERM to external mlx_audio server (PID \(pid)) on port \(port).")
+            _ = Darwin.kill(pid, SIGTERM)
+
+            let termDeadline = Date().addingTimeInterval(2.0)
+            while isPIDAlive(pid) && Date() < termDeadline {
+                try? await Task.sleep(nanoseconds: 50_000_000)
+            }
+
+            if isPIDAlive(pid) {
+                print("[LocalMLXAudioServer] Stop (\(reason)): external mlx_audio server (PID \(pid)) still alive after 2.0s; escalating to SIGKILL.")
+                _ = Darwin.kill(pid, SIGKILL)
+                let killDeadline = Date().addingTimeInterval(0.5)
+                while isPIDAlive(pid) && Date() < killDeadline {
+                    try? await Task.sleep(nanoseconds: 50_000_000)
+                }
+            }
+
+            if !isPIDAlive(pid) {
+                print("[LocalMLXAudioServer] Stop (\(reason)): stopped external mlx-audio server (PID \(pid)).")
+                stoppedPIDs.append(pid)
+            }
+        }
+
+        return stoppedPIDs
+    }
+
+    nonisolated private static func isPIDAlive(_ pid: pid_t) -> Bool {
+        guard pid > 0 else { return false }
+        if Darwin.kill(pid, 0) == 0 {
+            return true
+        }
+        return errno == EPERM
+    }
+
+    nonisolated private static func runProcessCapturingStdout(
+        executablePath: String,
+        arguments: [String]
+    ) -> String? {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: executablePath)
+        process.arguments = arguments
+        let stdoutPipe = Pipe()
+        let stderrPipe = Pipe()
+        process.standardOutput = stdoutPipe
+        process.standardError = stderrPipe
+        do {
+            try process.run()
+        } catch {
+            return nil
+        }
+        let data = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return String(data: data, encoding: .utf8)
     }
 
     private static func waitForProcessGroupExit(
@@ -1532,15 +1730,9 @@ final class LocalMLXAudioServerController: ObservableObject {
             missingModelNotes.append("STT (\(config.sttModelID)): expected \(missingPath)")
         }
 
-        if config.ttsModelID.isEmpty {
-            missingModelNotes.append("TTS model ID is empty.")
-        } else if let missingPath = Self.missingModelCachePath(
-            for: config.ttsModelID,
-            hubCacheDirectory: hubCacheDir,
-            fileManager: fileManager
-        ) {
-            missingModelNotes.append("TTS (\(config.ttsModelID)): expected \(missingPath)")
-        }
+        // Speech is rendered by Piper (see LocalMLXAudioTTSClient.requestSpeechWAVWithPiper), so the
+        // server only needs the STT model. Requiring a TTS model here blocked the server — and with it
+        // dictation — as soon as the Qwen3-TTS model was removed from the cache.
 
         if !missingModelNotes.isEmpty {
             return "Local mlx-audio model(s) not found in Hugging Face cache (\(hubCacheDir.path)):\n- "
@@ -1574,12 +1766,47 @@ final class LocalMLXAudioServerController: ObservableObject {
 
     // MARK: - Path, Cache & Log Helpers
 
+    nonisolated static func forceStopForHardQuit(reason: String) {
+        LocalMLXAudioProcessRegistry.shared.killTrackedProcessGroupsNow(reason: reason)
+    }
+
+    nonisolated static func snapshotTrackedProcessGroupIDs() -> [pid_t] {
+        LocalMLXAudioProcessRegistry.shared.snapshotTrackedProcessGroupIDs()
+    }
+
+    nonisolated static func armHardQuitWatchdog(processGroupIDs: [pid_t], delay: TimeInterval = 1.0) {
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + delay) {
+            LocalMLXAudioProcessRegistry.forceKillProcessGroups(processGroupIDs)
+            _exit(EXIT_SUCCESS)
+        }
+    }
+
     nonisolated static func logDirectoryURL(fileManager: FileManager = .default) -> URL {
         fileManager.homeDirectoryForCurrentUser
             .appendingPathComponent("Library", isDirectory: true)
             .appendingPathComponent("Logs", isDirectory: true)
             .appendingPathComponent("Clicky", isDirectory: true)
             .appendingPathComponent("audio", isDirectory: true)
+    }
+
+    /// Removes old mlx-audio log files from ~/Library/Logs/Clicky/audio.
+    @discardableResult
+    nonisolated static func pruneOldAudioLogs(olderThanDays days: Int = OpenClickyMessageLogStore.defaultRetentionDays, fileManager: FileManager = .default, now: Date = Date()) -> Int {
+        let directory = logDirectoryURL(fileManager: fileManager)
+        let files = (try? fileManager.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: [.contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        )) ?? []
+        let cutoff = now.addingTimeInterval(-Double(days) * 86_400)
+        var removed = 0
+        for file in files where file.lastPathComponent.hasPrefix("mlx-audio-") && file.pathExtension == "log" {
+            let modified = (try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? now
+            if modified < cutoff, (try? fileManager.removeItem(at: file)) != nil {
+                removed += 1
+            }
+        }
+        return removed
     }
 
     nonisolated static func workingDirectoryURL(
@@ -1747,6 +1974,11 @@ final class LocalMLXAudioServerController: ObservableObject {
     nonisolated private static func makeChildEnvironment(pythonPath: String) -> [String: String] {
         var env = ProcessInfo.processInfo.environment
         env["PYTHONUNBUFFERED"] = "1"
+        // The launch preflight already requires both models in the local Hugging Face cache, so the
+        // server must never query the Hub: each lookup cost a network round trip before every TTS
+        // request ("Fetching 0 files" in the audio log).
+        env["HF_HUB_OFFLINE"] = "1"
+        env["HF_HUB_DISABLE_TELEMETRY"] = "1"
 
         let venvBin = URL(fileURLWithPath: pythonPath).deletingLastPathComponent().path
         let existingPath = env["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"

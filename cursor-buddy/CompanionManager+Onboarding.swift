@@ -24,6 +24,7 @@ extension CompanionManager {
     /// Onboarding video playback is disabled.
     func setupOnboardingVideo() {
         tearDownOnboardingVideo()
+        startKlickTutorialIfNeeded()
     }
 
     func tearDownOnboardingVideo() {
@@ -68,7 +69,21 @@ extension CompanionManager {
             try? await Task.sleep(nanoseconds: 350_000_000)
             self.showOnboardingPrompt = false
             self.onboardingPromptText = ""
+            self.startKlickTutorialIfNeeded()
         }
+    }
+
+    // MARK: - Klick Live Tutorial
+
+    func startKlickTutorialIfNeeded() {
+        guard !isKlickTutorialActive else { return }
+        guard !UserDefaults.standard.bool(forKey: "openClickyTutorialCompleted") else { return }
+        startKlickTourIfNeeded()
+    }
+
+    func dismissKlickTutorialWithoutCompleting() {
+        guard isKlickTutorialActive else { return }
+        isKlickTutorialActive = false
     }
 
     /// Gradually raises an AVPlayer's volume from its current level to the
@@ -206,7 +221,7 @@ extension CompanionManager {
             onCreateMemory: { [weak self] title, body in
                 guard let self else {
                     throw NSError(domain: "OpenClicky.Memory", code: 3, userInfo: [
-                        NSLocalizedDescriptionKey: "OpenClicky couldn't reach the memory manager."
+                        NSLocalizedDescriptionKey: "Klick couldn't reach the memory manager."
                     ])
                 }
                 return try self.createMemory(title: title, body: body)
@@ -381,11 +396,6 @@ extension CompanionManager {
         handoffQueue.removeAll()
     }
 
-    func warmUpCodexAgentMode() {
-        guard isAdvancedModeEnabled else { return }
-        codexAgentSession.warmUp()
-    }
-
     #if DEBUG
     func debugTestCursorFlight() {
         ensureCursorOverlayVisibleForAgentTask()
@@ -405,7 +415,7 @@ extension CompanionManager {
     func debugShowResponseCard() {
         latestVoiceResponseCard = ClickyResponseCard(
             source: .voice,
-            rawText: "This is a developer smoke test for OpenClicky's compact response card. Suggested actions and dismiss behavior should remain usable from the panel and chat.",
+            rawText: "This is a developer smoke test for Klick's compact response card. Suggested actions and dismiss behavior should remain usable from the panel and chat.",
             contextTitle: "Developer"
         )
     }
@@ -447,141 +457,6 @@ extension CompanionManager {
         }
     }
     #endif
-}
-
-@MainActor
-final class UserActivityIdleDetector: ObservableObject {
-    static let idleThresholdSeconds: TimeInterval = 3.0
-
-    @Published private(set) var isUserIdle = false
-
-    private var lastUserInputTimestamp = Date()
-    private var hasUserActedSinceLastObservation = true
-    private var globalEventMonitor: Any?
-    private var idleCheckTimer: Timer?
-
-    func start() {
-        stop()
-        lastUserInputTimestamp = Date()
-        hasUserActedSinceLastObservation = true
-
-        globalEventMonitor = NSEvent.addGlobalMonitorForEvents(
-            matching: [.mouseMoved, .leftMouseDown, .rightMouseDown, .keyDown, .scrollWheel, .leftMouseDragged]
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.recordUserActivity()
-            }
-        }
-
-        idleCheckTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.evaluateIdleState()
-            }
-        }
-    }
-
-    func stop() {
-        if let globalEventMonitor {
-            NSEvent.removeMonitor(globalEventMonitor)
-            self.globalEventMonitor = nil
-        }
-        idleCheckTimer?.invalidate()
-        idleCheckTimer = nil
-        isUserIdle = false
-    }
-
-    func observationDidComplete() {
-        hasUserActedSinceLastObservation = false
-        isUserIdle = false
-    }
-
-    func recordTutorStepCompleted() {
-        hasUserActedSinceLastObservation = true
-        lastUserInputTimestamp = Date()
-        isUserIdle = false
-    }
-
-    private func recordUserActivity() {
-        lastUserInputTimestamp = Date()
-        hasUserActedSinceLastObservation = true
-        isUserIdle = false
-    }
-
-    private func evaluateIdleState() {
-        let secondsSinceLastInput = Date().timeIntervalSince(lastUserInputTimestamp)
-        let isNowIdle = secondsSinceLastInput >= Self.idleThresholdSeconds && hasUserActedSinceLastObservation
-        if isNowIdle != isUserIdle {
-            isUserIdle = isNowIdle
-        }
-    }
-}
-
-@MainActor
-final class TutorTargetClickTracker {
-    nonisolated private static let pointOnlyHitToleranceInScreenPoints: CGFloat = 44
-    nonisolated private static let rectInflationInScreenPoints: CGFloat = 8
-
-    private var targetPoint: CGPoint?
-    private var targetRect: CGRect?
-    private var globalEventMonitor: Any?
-    private var onTargetClicked: ((CGPoint) -> Void)?
-
-    func arm(targetPoint: CGPoint, targetRect: CGRect?, onTargetClicked: @escaping (CGPoint) -> Void) {
-        self.targetPoint = targetPoint
-        self.targetRect = targetRect
-        self.onTargetClicked = onTargetClicked
-        startEventMonitorIfNeeded()
-    }
-
-    func disarm() {
-        targetPoint = nil
-        targetRect = nil
-        onTargetClicked = nil
-        if let globalEventMonitor {
-            NSEvent.removeMonitor(globalEventMonitor)
-            self.globalEventMonitor = nil
-        }
-    }
-
-    private func startEventMonitorIfNeeded() {
-        guard globalEventMonitor == nil else { return }
-        globalEventMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.handleClick(at: NSEvent.mouseLocation)
-            }
-        }
-    }
-
-    private func handleClick(at clickPoint: CGPoint) {
-        guard Self.isHit(
-            clickPoint: clickPoint,
-            targetPoint: targetPoint,
-            targetRect: targetRect
-        ) else { return }
-
-        let callback = onTargetClicked
-        disarm()
-        callback?(clickPoint)
-    }
-
-    static func isHit(
-        clickPoint: CGPoint,
-        targetPoint: CGPoint?,
-        targetRect: CGRect?,
-        pointTolerance: CGFloat = pointOnlyHitToleranceInScreenPoints,
-        rectInflation: CGFloat = rectInflationInScreenPoints
-    ) -> Bool {
-        if let targetRect {
-            let inflatedRect = targetRect.insetBy(dx: -rectInflation, dy: -rectInflation)
-            if inflatedRect.contains(clickPoint) {
-                return true
-            }
-        }
-
-        guard let targetPoint else { return false }
-        let distance = hypot(clickPoint.x - targetPoint.x, clickPoint.y - targetPoint.y)
-        return distance <= pointTolerance
-    }
 }
 
 nonisolated private struct OpenClickyDirectActionStoredMemory: Codable, Sendable {

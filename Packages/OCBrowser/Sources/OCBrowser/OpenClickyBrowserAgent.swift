@@ -772,7 +772,7 @@ final class OpenClickyBrowserAgentRunner {
         var targetURL: URL?
         if lower.hasPrefix("http://") || lower.hasPrefix("https://") {
             targetURL = URL(string: url)
-        } else if lower.hasPrefix("file://") || lower.hasPrefix("open-clicky://") {
+        } else if lower.hasPrefix("file://") || lower.hasPrefix("klick://") || lower.hasPrefix("open-clicky://") {
             // Agent-initiated file:// / custom-scheme navigation is refused: a
             // screenshot prompt-injection could otherwise direct the agent to
             // load and read local files. Address-bar file loading (user-initiated)
@@ -1040,7 +1040,7 @@ final class OpenClickyBrowserAgentRunner {
             let index = Self.numberString(tab["index"])
             let active = (tab["isActive"] as? Bool) == true ? "active" : "inactive"
             let title = Self.truncate(tab["title"] as? String ?? "Untitled", limit: 120)
-            let url = tab["url"] as? String ?? "open-clicky://welcome"
+            let url = tab["url"] as? String ?? "klick://welcome"
             let back = (tab["canGoBack"] as? Bool) == true ? "back" : "no-back"
             let forward = (tab["canGoForward"] as? Bool) == true ? "forward" : "no-forward"
             return "\(index). \(active) \(title) — \(url) (\(back), \(forward))"

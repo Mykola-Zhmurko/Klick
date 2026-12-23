@@ -94,14 +94,14 @@ enum OpenClickyPromptAutocomplete {
 
   private static var slashOptions: [OpenClickyPromptAutocompleteOption] {
     [
-      OpenClickyPromptAutocompleteOption(id: "slash-agent", trigger: .slash, title: "/agent", subtitle: "Start a background OpenClicky agent task", completion: "/agent", systemImage: "bolt.fill"),
-      OpenClickyPromptAutocompleteOption(id: "slash-chat", trigger: .slash, title: "/chat", subtitle: "Keep this in the OpenClicky chat lane", completion: "/chat", systemImage: "bubble.left.and.bubble.right.fill"),
-      OpenClickyPromptAutocompleteOption(id: "slash-ask", trigger: .slash, title: "/ask", subtitle: "Ask OpenClicky with current context", completion: "/ask", systemImage: "sparkles"),
+      OpenClickyPromptAutocompleteOption(id: "slash-agent", trigger: .slash, title: "/agent", subtitle: "Start a background Klick agent task", completion: "/agent", systemImage: "bolt.fill"),
+      OpenClickyPromptAutocompleteOption(id: "slash-chat", trigger: .slash, title: "/chat", subtitle: "Keep this in the Klick chat lane", completion: "/chat", systemImage: "bubble.left.and.bubble.right.fill"),
+      OpenClickyPromptAutocompleteOption(id: "slash-ask", trigger: .slash, title: "/ask", subtitle: "Ask Klick with current context", completion: "/ask", systemImage: "sparkles"),
       OpenClickyPromptAutocompleteOption(id: "slash-screen", trigger: .slash, title: "/screen", subtitle: "Use current screen context", completion: "/screen", systemImage: "rectangle.dashed"),
-      OpenClickyPromptAutocompleteOption(id: "slash-search", trigger: .slash, title: "/search", subtitle: "Search the web through OpenClicky", completion: "/search", systemImage: "magnifyingglass"),
+      OpenClickyPromptAutocompleteOption(id: "slash-search", trigger: .slash, title: "/search", subtitle: "Search the web through Klick", completion: "/search", systemImage: "magnifyingglass"),
       OpenClickyPromptAutocompleteOption(id: "slash-3d", trigger: .slash, title: "/3d", subtitle: "Generate a 3D object preview", completion: "/3d", systemImage: "cube.fill"),
-      OpenClickyPromptAutocompleteOption(id: "slash-gmail", trigger: .slash, title: "/gmail", subtitle: "Use OpenClicky's gog Gmail workflow", completion: "/gmail", systemImage: "envelope.fill"),
-      OpenClickyPromptAutocompleteOption(id: "slash-skill", trigger: .slash, title: "/skill", subtitle: "Ask OpenClicky to use or install a skill", completion: "/skill", systemImage: "wrench.and.screwdriver.fill")
+      OpenClickyPromptAutocompleteOption(id: "slash-gmail", trigger: .slash, title: "/gmail", subtitle: "Use Klick's gog Gmail workflow", completion: "/gmail", systemImage: "envelope.fill"),
+      OpenClickyPromptAutocompleteOption(id: "slash-skill", trigger: .slash, title: "/skill", subtitle: "Ask Klick to use or install a skill", completion: "/skill", systemImage: "wrench.and.screwdriver.fill")
     ]
   }
 
@@ -114,7 +114,7 @@ enum OpenClickyPromptAutocomplete {
         id: "agent-\(agent.slug)",
         trigger: .mention,
         title: "@\(agent.metadata.displayName)",
-        subtitle: agent.metadata.description.isEmpty ? "OpenClicky specialist" : agent.metadata.description,
+        subtitle: agent.metadata.description.isEmpty ? "Klick specialist" : agent.metadata.description,
         completion: "@\(agent.slug)",
         systemImage: "person.crop.circle.badge.checkmark"
       )
@@ -158,22 +158,22 @@ struct OpenClickyPromptAutocompletePanel: View {
             } label: {
               HStack(spacing: 8) {
                 Image(systemName: option.systemImage)
-                  .font(.system(size: 11, weight: .bold))
+                  .clickyInterfaceFont(size: 11, weight: .bold)
                   .foregroundColor(DS.Colors.accentText)
                   .frame(width: 18)
                 VStack(alignment: .leading, spacing: 1) {
                   Text(option.title)
-                    .font(.system(size: 11, weight: .heavy))
+                    .clickyInterfaceFont(size: 11, weight: .heavy)
                     .foregroundColor(DS.Colors.textPrimary)
                     .lineLimit(1)
                   Text(option.subtitle)
-                    .font(.system(size: 9, weight: .semibold))
+                    .clickyInterfaceFont(size: 9, weight: .semibold)
                     .foregroundColor(DS.Colors.textSecondary)
                     .lineLimit(1)
                 }
                 Spacer(minLength: 6)
                 Text("Tab")
-                  .font(.system(size: 8, weight: .black, design: .rounded))
+                  .clickyInterfaceFont(size: 8, weight: .black, design: .rounded)
                   .foregroundColor(DS.Colors.textTertiary)
                   .padding(.horizontal, 5)
                   .padding(.vertical, 3)

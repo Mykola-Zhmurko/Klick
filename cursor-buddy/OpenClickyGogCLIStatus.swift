@@ -30,23 +30,23 @@ struct OpenClickyGogCLIStatus: Equatable, Sendable {
     )
 
     var readinessTitle: String {
-        if !isInstalled { return "gogcli not found by OpenClicky" }
-        if !credentialsExist { return "OAuth client needed" }
-        if accountEmail?.isEmpty == false || serviceAccountConfigured { return "Connected locally" }
-        return "Authorize an account"
+        if !isInstalled { return "Google tools are not installed" }
+        if !credentialsExist { return "Google sign-in not set up" }
+        if accountEmail?.isEmpty == false || serviceAccountConfigured { return "Google connected" }
+        return "Connect a Google account"
     }
 
     var readinessDetail: String {
-        if !isInstalled { return "OpenClicky could not see gog at /opt/homebrew/bin/gog, /usr/local/bin/gog, or OPENCLICKY_GOG_PATH." }
-        if !credentialsExist { return "Add a Google Cloud Desktop OAuth client JSON with gog auth credentials." }
+        if !isInstalled { return "Klick could not find the Google helper (gogcli). Install it in Terminal: brew install gogcli" }
+        if !credentialsExist { return "Add a Google Cloud sign-in file first: gog auth credentials <file>" }
         if let accountEmail, !accountEmail.isEmpty {
             if needsKeyringPassphrase {
-                return "Using \(accountEmail). gogcli may ask for its local file-keyring passphrase when an agent runs Google commands."
+                return "Connected as \(accountEmail). macOS may ask for the Google helper's password when an agent uses Google."
             }
-            return "Using \(accountEmail) via \(keyringBackend ?? "local keyring")."
+            return "Connected as \(accountEmail)."
         }
         if let errorMessage, !errorMessage.isEmpty { return errorMessage }
-        return "Credentials are present; run gog auth add for the Google account you want OpenClicky agents to use."
+        return "Sign-in file saved. Run gog auth add <email> to connect the account agents should use."
     }
 
     var isReadyForUserAccount: Bool {

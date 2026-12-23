@@ -129,6 +129,15 @@ final class OpenPetsCatalogStore: ObservableObject {
         }
     }
 
+    func uninstall(_ pet: OpenPetsCatalogPet, from library: ClickyBuddyPetLibrary) {
+        errorMessage = nil
+        guard let installed = library.pet(withID: pet.id),
+              library.remove(installed) else {
+            errorMessage = "Could not remove the pet from disk."
+            return
+        }
+    }
+
     private func loadCatalog(reset: Bool) async {
         isLoading = true
         errorMessage = nil
@@ -216,7 +225,11 @@ final class OpenPetsCatalogStore: ObservableObject {
         guard url.scheme == "https", url.user == nil, url.password == nil, url.port == nil else { return false }
         switch kind {
         case .catalogPage:
-            return url.host == "openpets.dev" && url.path.hasPrefix("/pets/catalog.v3/page-") && url.path.hasSuffix(".json")
+            let lastComponent = url.lastPathComponent
+            return url.host == "openpets.dev"
+                && url.path.hasPrefix("/pets/catalog.v3/")
+                && lastComponent.hasPrefix("page-")
+                && lastComponent.hasSuffix(".json")
         case .zip:
             return url.host == "zip.openpets.dev" && url.path.hasPrefix("/pets/") && url.path.hasSuffix(".zip")
         }

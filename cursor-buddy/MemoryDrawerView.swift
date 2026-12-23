@@ -39,15 +39,15 @@ struct MemoryDrawerView: View {
   private var header: some View {
     HStack(spacing: 8) {
       Image(systemName: "brain")
-        .font(.system(size: 12, weight: .medium))
+        .clickyInterfaceFont(size: 12, weight: .medium)
         .foregroundColor(DS.Colors.accentText)
       Text("Memory")
-        .font(.system(size: 12, weight: .semibold))
+        .clickyInterfaceFont(size: 12, weight: .semibold)
         .foregroundColor(DS.Colors.textPrimary)
       Spacer()
       Button(action: { isOpen = false }) {
         Image(systemName: "xmark")
-          .font(.system(size: 10, weight: .semibold))
+          .clickyInterfaceFont(size: 10, weight: .semibold)
           .foregroundColor(DS.Colors.textSecondary)
       }
       .buttonStyle(.plain)
@@ -61,7 +61,7 @@ struct MemoryDrawerView: View {
       VStack(alignment: .leading, spacing: 14) {
         sectionLabel("Persistent memory")
         Text(persistentText)
-          .font(.system(size: 11))
+          .clickyInterfaceFont(size: 11)
           .foregroundColor(DS.Colors.textPrimary.opacity(0.85))
           .textSelection(.enabled)
           .padding(.horizontal, 12)
@@ -71,10 +71,10 @@ struct MemoryDrawerView: View {
           ForEach(memoryFiles, id: \.self) { url in
             HStack(spacing: 6) {
               Image(systemName: "doc.text")
-                .font(.system(size: 10))
+                .clickyInterfaceFont(size: 10)
                 .foregroundColor(DS.Colors.textSecondary)
               Text(url.lastPathComponent)
-                .font(.system(size: 11))
+                .clickyInterfaceFont(size: 11)
                 .foregroundColor(DS.Colors.textPrimary)
                 .lineLimit(1)
               Spacer()
@@ -87,7 +87,7 @@ struct MemoryDrawerView: View {
         VStack(alignment: .leading, spacing: 4) {
           if conversationRefs.isEmpty {
             Text("No conversation references yet.")
-              .font(.system(size: 11))
+              .clickyInterfaceFont(size: 11)
               .foregroundColor(DS.Colors.textSecondary)
               .padding(.horizontal, 12)
           } else {
@@ -95,15 +95,15 @@ struct MemoryDrawerView: View {
               Button(action: { companion.selectCodexAgentSession(ref.id) }) {
                 HStack(spacing: 6) {
                   Image(systemName: "bubble.left.and.bubble.right")
-                    .font(.system(size: 10))
+                    .clickyInterfaceFont(size: 10)
                     .foregroundColor(DS.Colors.textSecondary)
                   Text(ref.title)
-                    .font(.system(size: 11))
+                    .clickyInterfaceFont(size: 11)
                     .foregroundColor(DS.Colors.textPrimary)
                     .lineLimit(1)
                   Spacer()
                   Text("\(ref.matchCount)")
-                    .font(.system(size: 10))
+                    .clickyInterfaceFont(size: 10)
                     .foregroundColor(DS.Colors.textSecondary)
                 }
                 .padding(.horizontal, 12)
@@ -123,7 +123,7 @@ struct MemoryDrawerView: View {
     HStack(spacing: 8) {
       TextField("Add to memory…", text: $draftAddition, axis: .vertical)
         .textFieldStyle(.plain)
-        .font(.system(size: 12))
+        .clickyInterfaceFont(size: 12)
         .foregroundColor(DS.Colors.textPrimary)
         .lineLimit(1...3)
         .padding(.horizontal, 10)
@@ -134,7 +134,7 @@ struct MemoryDrawerView: View {
         )
       Button(action: addEntry) {
         Image(systemName: "plus.circle.fill")
-          .font(.system(size: 18))
+          .clickyInterfaceFont(size: 18)
           .foregroundColor(DS.Colors.accentText)
       }
       .buttonStyle(.plain)
@@ -148,7 +148,7 @@ struct MemoryDrawerView: View {
 
   private func sectionLabel(_ text: String) -> some View {
     Text(text.uppercased())
-      .font(.system(size: 10, weight: .semibold))
+      .clickyInterfaceFont(size: 10, weight: .semibold)
       .foregroundColor(DS.Colors.textSecondary.opacity(0.7))
       .padding(.horizontal, 12)
   }

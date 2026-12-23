@@ -20,7 +20,7 @@ enum PermissionRequestPresentationDestination: Equatable {
 
 @MainActor
 class WindowPositionManager {
-    static let permissionDragAssistantMessage = "I'm OpenClicky - drag me into the list above."
+    static let permissionDragAssistantMessage = "I'm Klick - drag me into the list above."
 
     private static var hasAttemptedAccessibilitySystemPromptDuringCurrentLaunch = false
     private static var hasAttemptedScreenRecordingSystemPromptDuringCurrentLaunch = false
@@ -387,7 +387,7 @@ private struct PermissionDragAssistantView: View {
         VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 8) {
                 Image(systemName: "arrow.up")
-                    .font(.system(size: 14, weight: .bold))
+                    .clickyInterfaceFont(size: 14, weight: .bold)
                     .foregroundColor(DS.Colors.accentText)
                     .frame(width: 28, height: 28)
                     .background(
@@ -396,7 +396,7 @@ private struct PermissionDragAssistantView: View {
                     )
 
                 Text(message)
-                    .font(.system(size: 12, weight: .bold))
+                    .clickyInterfaceFont(size: 12, weight: .bold)
                     .foregroundColor(DS.Colors.textPrimary)
 
                 Spacer()
@@ -409,8 +409,8 @@ private struct PermissionDragAssistantView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     .shadow(color: DS.Colors.accentText.opacity(0.32), radius: 5, x: 0, y: 0)
 
-                Text("OpenClicky")
-                    .font(.system(size: 14, weight: .bold))
+                Text("Klick")
+                    .clickyInterfaceFont(size: 14, weight: .bold)
                     .foregroundColor(DS.Colors.textPrimary)
 
                 Spacer()

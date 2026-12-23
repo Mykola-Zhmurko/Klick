@@ -48,25 +48,18 @@ struct OpenClickyNotchPanelView: View {
         }
     }
 
-    struct HomeSuggestionItem: Identifiable, Equatable {
-        let id: String
-        let title: String
-        let systemImageName: String
-        let prompt: String?
-        let mode: OpenClickyQuickPromptMode?
-        let opensSettings: Bool
-    }
-
     @ObservedObject var companionManager: CompanionManager
     @ObservedObject var agentStore = OpenClickyAgentStore.shared
     @ObservedObject var automationStore = OpenClickyAutomationStore.shared
     @ObservedObject var skillDiscoveryStore = OpenClickySkillDiscoveryStore.shared
     @ObservedObject var petLibrary = ClickyBuddyPetLibrary.shared
+    @ObservedObject private var conversationArchive = OpenClickyConversationArchive.shared
     @AppStorage(ClickyAccentTheme.userDefaultsKey) var selectedAccentThemeID = ClickyAccentTheme.blue.rawValue
     @AppStorage(ClickyCursorAvatarStyle.userDefaultsKey) var avatarStyleRawValue = ClickyCursorAvatarStyle.default.storageValue
     @AppStorage(ClickyCursorAvatarSizePreference.userDefaultsKey) var cursorAvatarSizeScale = ClickyCursorAvatarSizePreference.defaultScale
     @AppStorage(AppBundleConfiguration.userAppFontDefaultsKey) private var appFontRawValue = OpenClickyResponseCaptionFont.fallback.rawValue
     @AppStorage(AppBundleConfiguration.userAppBoldTextDefaultsKey) private var appBoldTextEnabled = false
+    @AppStorage(AppBundleConfiguration.userInterfaceTextSizeDefaultsKey) private var interfaceTextSizeRawValue = OpenClickyInterfaceTextSize.fallback.rawValue
     @AppStorage(AppBundleConfiguration.userAppTitleFontSizeDefaultsKey) private var appTitleFontSize = 26.0
     @AppStorage(AppBundleConfiguration.userAppBodyFontSizeDefaultsKey) private var appBodyFontSize = 13.0
     @AppStorage(AppBundleConfiguration.userAppSubtextFontSizeDefaultsKey) private var appSubtextFontSize = 11.0
@@ -77,6 +70,7 @@ struct OpenClickyNotchPanelView: View {
     @State var hatchPetDescription = ""
     @State var isPanelPinned: Bool
 
+    let toggleFullScreen: (@MainActor () -> Void)?
     let setPanelPinned: (Bool) -> Void
     let closePanel: @MainActor () -> Void
 
@@ -88,7 +82,10 @@ struct OpenClickyNotchPanelView: View {
     @State var isQuickPromptDropTargeted = false
     @State var isPanelDropTargeted = false
     @State var isPanelUserResizing = false
-    @State var suppressNextHomeSuggestionResize = false
+    @State var isMainPanelFullScreen = false
+    @State var isFullScreenSidebarVisible = true
+    @State var isCompactChatPinnedToBottom = true
+    @State var isExpandedAgentChatPinnedToBottom = true
 
     private var appFont: OpenClickyResponseCaptionFont {
         OpenClickyResponseCaptionFont.resolved(appFontRawValue)
@@ -116,7 +113,10 @@ struct OpenClickyNotchPanelView: View {
     }
 
     func appUIFont(size: CGFloat, weight: Font.Weight = .medium) -> Font {
-        appFont.swiftUIFont(size: size, weight: appResolvedWeight(weight))
+        appFont.swiftUIFont(
+            size: OpenClickyInterfaceTextSize.scaled(size, rawValue: interfaceTextSizeRawValue),
+            weight: appResolvedWeight(weight)
+        )
     }
 
     func panelUIFont(size baseSize: CGFloat, weight: Font.Weight = .medium) -> Font {
@@ -132,7 +132,8 @@ struct OpenClickyNotchPanelView: View {
         } else {
             scale = subtextFontSize / 11.0
         }
-        return max(7, baseSize * scale)
+        let sizeScale = OpenClickyInterfaceTextSize.resolved(interfaceTextSizeRawValue).scale
+        return max(7, baseSize * scale * sizeScale)
     }
 
     private func appResolvedWeight(_ weight: Font.Weight) -> Font.Weight {
@@ -185,15 +186,20 @@ struct OpenClickyNotchPanelView: View {
         companionManager: CompanionManager,
         isPanelPinned: Bool,
         initialFocusedAgentSessionID: UUID? = nil,
+        toggleFullScreen: (@MainActor () -> Void)? = nil,
         setPanelPinned: @escaping (Bool) -> Void,
         closePanel: @escaping @MainActor () -> Void = {
             NotificationCenter.default.post(name: .clickyDismissPanel, object: nil)
         }
     ) {
         self.companionManager = companionManager
+        self.toggleFullScreen = toggleFullScreen
         self.setPanelPinned = setPanelPinned
         self.closePanel = closePanel
         _isPanelPinned = State(initialValue: isPanelPinned)
+        _isMainPanelFullScreen = State(
+            initialValue: toggleFullScreen != nil && companionManager.notchCaptureWindowManager.isMainPanelInFullScreen
+        )
         if let initialFocusedAgentSessionID {
             _selectedTab = State(initialValue: .agents)
             _agentPanelSelection = State(initialValue: .sessions)
@@ -268,6 +274,23 @@ struct OpenClickyNotchPanelView: View {
     }
 
     var compactChatEntries: [CodexTranscriptEntry] {
+        let archivedEntries = conversationArchive.records
+            .filter { $0.conversationID == companionManager.codexAgentSession.id.uuidString }
+            .suffix(40)
+            .compactMap { record -> CodexTranscriptEntry? in
+            guard record.role != .command else { return nil }
+            let displayText = compactChatDisplayText(from: record.text)
+            guard !displayText.isEmpty else { return nil }
+            return CodexTranscriptEntry(
+                id: record.id,
+                role: record.role,
+                text: displayText,
+                createdAt: record.createdAt
+            )
+        }
+        if !archivedEntries.isEmpty {
+            return archivedEntries
+        }
         let visibleEntries = companionManager.codexAgentSession.entries.compactMap { entry -> CodexTranscriptEntry? in
             guard entry.role != .command else { return nil }
             var displayEntry = entry
@@ -275,6 +298,10 @@ struct OpenClickyNotchPanelView: View {
             return displayEntry.text.isEmpty ? nil : displayEntry
         }
         return Array(visibleEntries.suffix(8))
+    }
+
+    func compactChatSourceLabel(for entryID: String) -> String? {
+        conversationArchive.records.last(where: { $0.id == entryID })?.source.label
     }
 
     var homeAgentTaskSessions: [CodexAgentSession] {
@@ -312,58 +339,68 @@ struct OpenClickyNotchPanelView: View {
     }
 
     var connectionRows: [OpenClickyNotchConnectionRow] {
-        let nativeComputerUseStatus = companionManager.nativeComputerUseController.status
-        let backgroundComputerUseStatus = companionManager.backgroundComputerUseController.status
-
         return [
             OpenClickyNotchConnectionRow(
                 title: "Voice",
                 detail: "\(companionManager.buddyDictationManager.transcriptionProviderDisplayName) → \(companionManager.selectedTTSProvider.displayName) · \(speechModelLabel)",
                 state: companionManager.hasMicrophonePermission ? .ready : .needsAttention,
-                systemImageName: "waveform.circle.fill"
+                systemImageName: "waveform.circle.fill",
+                settingsSectionRawValue: companionManager.hasMicrophonePermission ? "basic" : "system",
+                settingsGroupID: companionManager.hasMicrophonePermission ? "settings-group-Voice controls" : "settings-group-Core permissions"
             ),
             OpenClickyNotchConnectionRow(
                 title: "Agent Mode",
                 detail: "\(visibleAgentSessionCount) sessions · \(agentStore.agents.count) specialist agents · model \(companionManager.codexAgentSession.resolvedModel)",
                 state: companionManager.codexAgentSessions.isEmpty ? .needsAttention : .ready,
-                systemImageName: "terminal.fill"
-            ),
-            OpenClickyNotchConnectionRow(
-                title: "Computer Use",
-                detail: nativeComputerUseStatus.summary,
-                state: nativeComputerUseStatus.isReadyForComputerUse ? .ready : .available,
-                systemImageName: "cursorarrow.motionlines"
-            ),
-            OpenClickyNotchConnectionRow(
-                title: "Background CUA",
-                detail: backgroundComputerUseStatus.summary,
-                state: backgroundComputerUseStatus.isRuntimeReady ? .ready : .available,
-                systemImageName: "macwindow.badge.plus"
+                systemImageName: "terminal.fill",
+                settingsSectionRawValue: OpenClickyHarnessAccess.showsHarnessSettings ? "agents" : "models",
+                settingsGroupID: OpenClickyHarnessAccess.showsHarnessSettings ? "settings-group-Agent Mode" : "settings-group-Main model"
             ),
             OpenClickyNotchConnectionRow(
                 title: "Google Workspace",
                 detail: hasLoadedGogStatus ? gogStatus.readinessDetail : "Checking local gogcli files…",
                 state: gogStatus.isReadyForUserAccount ? .ready : (gogStatus.isInstalled ? .available : .needsAttention),
-                systemImageName: "g.circle.fill"
+                systemImageName: "g.circle.fill",
+                settingsSectionRawValue: "integrations",
+                settingsGroupID: "settings-group-Google Workspace"
             ),
             OpenClickyNotchConnectionRow(
                 title: "Automations",
                 detail: "\(enabledAutomationCount) enabled · \(automationStore.automations.count) total local schedules",
                 state: enabledAutomationCount > 0 ? .ready : .available,
-                systemImageName: "clock.arrow.circlepath"
+                systemImageName: "clock.arrow.circlepath",
+                settingsSectionRawValue: "agents",
+                settingsGroupID: "settings-group-Scheduled prompts"
             ),
             OpenClickyNotchConnectionRow(
                 title: "Skill Discovery",
                 detail: "\(skillDiscoveryStore.suggestions.count) suggestions · scans local skills and targeted online sources",
                 state: automationStore.skillDiscoveryAutomation?.enabled == true ? .ready : .available,
-                systemImageName: "wand.and.stars.inverse"
+                systemImageName: "wand.and.stars.inverse",
+                settingsSectionRawValue: "agents",
+                settingsGroupID: "settings-group-Scheduled prompts"
             )
         ]
     }
 
     var body: some View {
-        resizeAwarePanel(panelLifecycle(panelDialogs(panelRoot)))
-            .preferredColorScheme(clickyTheme == ClickyTheme.light.rawValue ? .light : (clickyTheme == ClickyTheme.dark.rawValue ? .dark : nil))
+        Group {
+            if let presentation = companionManager.settingsPresentation {
+                OpenClickySettingsView(
+                    companionManager: companionManager,
+                    initialSection: presentation.section,
+                    initialGroupID: presentation.groupID
+                )
+                .id(presentation.id)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                resizeAwarePanel(panelLifecycle(panelDialogs(fullScreenWorkspaceLayout)))
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .clickyMainPanelFullScreenStateDidChange)) { notification in
+            handleMainPanelFullScreenStateChange(notification)
+        }
+        .preferredColorScheme(clickyTheme == ClickyTheme.light.rawValue ? .light : (clickyTheme == ClickyTheme.dark.rawValue ? .dark : nil))
     }
 }
 
@@ -386,7 +423,7 @@ enum OpenClickyAgentSessionFilter: String, CaseIterable, Identifiable {
         }
     }
 
-    var accessibilityLabel: String { "Show \(title.lowercased()) OpenClicky agent tasks" }
+    var accessibilityLabel: String { "Show \(title.lowercased()) Klick agent tasks" }
 
     var systemImageName: String {
         switch self {
@@ -421,7 +458,7 @@ enum OpenClickyAgentSessionFilter: String, CaseIterable, Identifiable {
     var emptyStateSubtitle: String {
         switch self {
         case .active: return "Start a new prompt from this panel."
-        case .running: return "Running tasks will show here while OpenClicky works."
+        case .running: return "Running tasks will show here while Klick works."
         case .completed: return "Finished tasks appear here once they have a reply."
         case .archived: return "Archived tasks stay tucked away until you need them."
         case .all: return "Start one from the notch panel."
@@ -460,7 +497,6 @@ enum OpenClickyNotchTab: String, CaseIterable, Identifiable {
     case home
     case agents
     case connections
-    case settings
 
     static let primaryTabs: [OpenClickyNotchTab] = [.home, .agents, .connections]
 
@@ -471,7 +507,6 @@ enum OpenClickyNotchTab: String, CaseIterable, Identifiable {
         case .home: return "Home"
         case .agents: return "Agents"
         case .connections: return "Connect"
-        case .settings: return "Settings"
         }
     }
 
@@ -480,18 +515,17 @@ enum OpenClickyNotchTab: String, CaseIterable, Identifiable {
         case .home: return "house.fill"
         case .agents: return "terminal.fill"
         case .connections: return "point.3.connected.trianglepath.dotted"
-        case .settings: return "slider.horizontal.3"
         }
     }
 }
 
 enum OpenClickyQuickActionPrompts {
     static let screen = """
-    OpenClicky, look at the current screen context. First say what is on the screen, then give a few useful suggestions for what I could do next. End by asking: “Would you like me to do anything else?”
+    Klick, look at the current screen context. First say what is on the screen, then give a few useful suggestions for what I could do next. End by asking: “Would you like me to do anything else?”
     """
 
     static let skills = """
-    OpenClicky, suggest relevant skills or connections for the active app and current workflow. Explain why they fit, keep it practical, and end by asking: “Would you like me to find some skills?” or “Would you like me to do anything else?”
+    Klick, suggest relevant skills or connections for the active app and current workflow. Explain why they fit, keep it practical, and end by asking: “Would you like me to find some skills?” or “Would you like me to do anything else?”
     """
 }
 
@@ -502,9 +536,9 @@ enum OpenClickyQuickPromptMode: Equatable {
 
     var title: String {
         switch self {
-        case .ask: return "Ask OpenClicky"
+        case .ask: return "Ask Klick"
         case .agent: return "Task an agent"
-        case .chat: return "Chat inside OpenClicky"
+        case .chat: return "Chat inside Klick"
         }
     }
 
@@ -513,9 +547,9 @@ enum OpenClickyQuickPromptMode: Equatable {
         case .ask:
             return "Menu-bar notch surface, existing fast voice stack, and quick local answers."
         case .agent:
-            return "Write the task here, then press Return to launch an OpenClicky background agent."
+            return "Write the task here, then press Return to launch a Klick background agent."
         case .chat:
-            return "Send here to expand the panel into the active OpenClicky chat."
+            return "Send here to expand the panel into the active Klick chat."
         }
     }
 
@@ -537,9 +571,9 @@ enum OpenClickyQuickPromptMode: Equatable {
 
     var placeholder: String {
         switch self {
-        case .ask: return "Ask OpenClicky…"
+        case .ask: return "Ask Klick…"
         case .agent: return "Task an agent…"
-        case .chat: return "Chat with OpenClicky…"
+        case .chat: return "Chat with Klick…"
         }
     }
 
@@ -566,6 +600,8 @@ struct OpenClickyNotchConnectionRow: Identifiable, Equatable {
     let detail: String
     let state: OpenClickyNotchConnectionState
     let systemImageName: String
+    let settingsSectionRawValue: String
+    let settingsGroupID: String
 }
 
 enum OpenClickyNotchConnectionState: Equatable {
@@ -593,6 +629,7 @@ enum OpenClickyNotchConnectionState: Equatable {
 struct OpenClickyPanelTypography {
     let fontRawValue: String
     let boldTextEnabled: Bool
+    let interfaceTextSizeRawValue: String
     let titleFontSize: CGFloat
     let bodyFontSize: CGFloat
     let subtextFontSize: CGFloat
@@ -614,7 +651,7 @@ struct OpenClickyPanelTypography {
         } else {
             scale = subtextFontSize / 11.0
         }
-        return max(7, baseSize * scale)
+        return max(7, baseSize * scale * OpenClickyInterfaceTextSize.resolved(interfaceTextSizeRawValue).scale)
     }
 
     private func resolvedWeight(_ weight: Font.Weight) -> Font.Weight {

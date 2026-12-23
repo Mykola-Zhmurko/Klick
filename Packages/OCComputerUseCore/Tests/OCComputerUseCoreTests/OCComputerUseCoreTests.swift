@@ -33,7 +33,7 @@ struct OpenClickyComputerUseTests {
             runningAppCount: 0, visibleWindowCount: 0, focusedWindow: nil, lastErrorMessage: nil
         )
         #expect(!status.isReadyForComputerUse)
-        #expect(status.summary == "Disabled · enable in OpenClicky settings")
+        #expect(status.summary == "Off — switch it on above")
     }
 
     @Test func visualGuidanceRectFromNegativeSizeCGRectIsStandardized() {

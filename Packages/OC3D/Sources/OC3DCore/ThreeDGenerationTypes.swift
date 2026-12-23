@@ -133,7 +133,7 @@ nonisolated public enum ThreeDGenerationError: LocalizedError, Sendable {
     public var errorDescription: String? {
         switch self {
         case .missingAPIKey(let p):
-            return "Missing API key for \(p). Set it in OpenClicky → Settings → 3D Generation."
+            return "Missing API key for \(p). Set it in Klick → Settings → 3D Generation."
         case .submissionFailed(let p, let s, let b):
             return "\(p) submission failed (\(s)): \(b)"
         case .pollingFailed(let p, let s, let b):

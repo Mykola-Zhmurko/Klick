@@ -37,16 +37,16 @@ struct OpenClickyAutomationsSettingsSection: View {
   private var header: some View {
     HStack(spacing: 8) {
       Image(systemName: "calendar.badge.clock")
-        .font(.system(size: 13, weight: .medium))
+        .clickyInterfaceFont(size: 13, weight: .medium)
       Text("Scheduled prompts")
-        .font(.system(size: 13, weight: .semibold))
+        .clickyInterfaceFont(size: 13, weight: .semibold)
       Text("(\(store.automations.count))")
-        .font(.system(size: 11))
+        .clickyInterfaceFont(size: 11)
         .foregroundColor(.secondary)
       Spacer()
       Button(action: { showingNew = true }) {
         Label("New automation", systemImage: "plus")
-          .font(.system(size: 12, weight: .medium))
+          .clickyInterfaceFont(size: 12, weight: .medium)
       }
       .buttonStyle(.bordered)
     }
@@ -57,7 +57,7 @@ struct OpenClickyAutomationsSettingsSection: View {
       VStack(spacing: 6) {
         if store.automations.isEmpty {
           Text("No automations yet. Create one to run a prompt on a schedule.")
-            .font(.system(size: 11))
+            .clickyInterfaceFont(size: 11)
             .foregroundColor(.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(10)
@@ -81,7 +81,7 @@ struct OpenClickyAutomationsSettingsSection: View {
 
       VStack(alignment: .leading, spacing: 3) {
         Text(a.name)
-          .font(.system(size: 13, weight: .semibold))
+          .clickyInterfaceFont(size: 13, weight: .semibold)
         HStack(spacing: 6) {
           Text(a.schedule.displayString)
           if let slug = a.agentSlug {
@@ -94,17 +94,17 @@ struct OpenClickyAutomationsSettingsSection: View {
             Text("· next: \(next.formatted(.dateTime.weekday().hour().minute()))")
           }
         }
-        .font(.system(size: 11))
+        .clickyInterfaceFont(size: 11)
         .foregroundColor(.secondary)
         Text(a.prompt)
-          .font(.system(size: 11))
+          .clickyInterfaceFont(size: 11)
           .foregroundColor(.secondary)
           .lineLimit(2)
       }
       Spacer()
       if isProtected {
         Label("System", systemImage: "lock.fill")
-          .font(.system(size: 11, weight: .semibold))
+          .clickyInterfaceFont(size: 11, weight: .semibold)
           .foregroundColor(.secondary)
       } else {
         Button("Edit") { editing = a }
@@ -147,19 +147,19 @@ private struct AutomationEditorSheet: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
       Text(initial == nil ? "New automation" : "Edit automation")
-        .font(.system(size: 14, weight: .semibold))
+        .clickyInterfaceFont(size: 14, weight: .semibold)
 
       VStack(alignment: .leading, spacing: 8) {
         labeled("Name", placeholder: "e.g. Morning standup", text: $name)
 
         VStack(alignment: .leading, spacing: 4) {
-          Text("Prompt").font(.system(size: 11, weight: .medium))
-          TextEditor(text: $prompt).frame(minHeight: 80).font(.system(size: 11, design: .monospaced))
+          Text("Prompt").clickyInterfaceFont(size: 11, weight: .medium)
+          TextEditor(text: $prompt).frame(minHeight: 80).clickyInterfaceFont(size: 11, design: .monospaced)
             .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.gray.opacity(0.3), lineWidth: 1))
         }
 
         VStack(alignment: .leading, spacing: 4) {
-          Text("Schedule").font(.system(size: 11, weight: .medium))
+          Text("Schedule").clickyInterfaceFont(size: 11, weight: .medium)
           Picker("", selection: $kind) {
             ForEach(ScheduleKind.allCases) { k in Text(k.label).tag(k) }
           }
@@ -173,21 +173,21 @@ private struct AutomationEditorSheet: View {
                 .textFieldStyle(.roundedBorder)
               Text("minutes")
             }
-            .font(.system(size: 12))
+            .clickyInterfaceFont(size: 12)
           } else {
             VStack(alignment: .leading, spacing: 3) {
               TextField("0 9 * * MON  (m h dom mon dow)", text: $cronExpr)
                 .textFieldStyle(.roundedBorder)
-                .font(.system(size: 12, design: .monospaced))
+                .clickyInterfaceFont(size: 12, design: .monospaced)
               Text("Standard 5-field cron. Numbers, lists (1,3), ranges (1-5), steps (*/5), or *.")
-                .font(.system(size: 10))
+                .clickyInterfaceFont(size: 10)
                 .foregroundColor(.secondary)
             }
           }
         }
 
         VStack(alignment: .leading, spacing: 4) {
-          Text("Agent (optional)").font(.system(size: 11, weight: .medium))
+          Text("Agent (optional)").clickyInterfaceFont(size: 11, weight: .medium)
           Picker("", selection: $agentSlug) {
             Text("Default chat session").tag("")
             ForEach(agents) { a in Text("\(a.metadata.displayName) (\(a.slug))").tag(a.slug) }
@@ -195,11 +195,11 @@ private struct AutomationEditorSheet: View {
           .pickerStyle(.menu)
         }
 
-        Toggle("Enabled", isOn: $enabled).font(.system(size: 12))
+        Toggle("Enabled", isOn: $enabled).clickyInterfaceFont(size: 12)
       }
 
       if let error {
-        Text(error).font(.system(size: 11)).foregroundColor(.red)
+        Text(error).clickyInterfaceFont(size: 11).foregroundColor(.red)
       }
 
       HStack {
@@ -239,8 +239,8 @@ private struct AutomationEditorSheet: View {
 
   private func labeled(_ label: String, placeholder: String, text: Binding<String>) -> some View {
     VStack(alignment: .leading, spacing: 3) {
-      Text(label).font(.system(size: 11, weight: .medium))
-      TextField(placeholder, text: text).textFieldStyle(.roundedBorder).font(.system(size: 12))
+      Text(label).clickyInterfaceFont(size: 11, weight: .medium)
+      TextField(placeholder, text: text).textFieldStyle(.roundedBorder).clickyInterfaceFont(size: 12)
     }
   }
 

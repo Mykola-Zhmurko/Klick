@@ -288,7 +288,7 @@ final class OpenClickyBackgroundComputerUseController: ObservableObject {
             key: chord,
             cursor: OpenClickyBackgroundComputerUseCursorRequest(
                 id: "openclicky-main",
-                name: "OpenClicky",
+                name: "Klick",
                 color: "#38BDF8"
             ),
             imageMode: "omit",
@@ -331,7 +331,7 @@ final class OpenClickyBackgroundComputerUseController: ObservableObject {
             focusAssistMode: "focus_and_caret_end",
             cursor: OpenClickyBackgroundComputerUseCursorRequest(
                 id: "openclicky-main",
-                name: "OpenClicky",
+                name: "Klick",
                 color: "#38BDF8"
             ),
             imageMode: "omit",
@@ -369,7 +369,7 @@ final class OpenClickyBackgroundComputerUseController: ObservableObject {
             clickCount: 1,
             cursor: OpenClickyBackgroundComputerUseCursorRequest(
                 id: "openclicky-main",
-                name: "OpenClicky",
+                name: "Klick",
                 color: "#38BDF8"
             ),
             imageMode: "omit",
@@ -887,15 +887,21 @@ enum OpenClickyComputerUseWindowEnumerator {
 
     static func frontmostTargetWindow(from windows: [OpenClickyComputerUseWindowInfo]? = nil) -> OpenClickyComputerUseWindowInfo? {
         let ownBundleIdentifier = Bundle.main.bundleIdentifier
-        let frontmostBundleIdentifier = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        let frontmostBundleIdentifier = OpenClickyInputFocusReturn.contextApp.bundleIdentifier
+        let ownAppIsFrontmost = ownBundleIdentifier != nil && frontmostBundleIdentifier == ownBundleIdentifier
         let candidates = (windows ?? visibleWindows())
             .filter { $0.isOnScreen && $0.layer == 0 && $0.bounds.width > 100 && $0.bounds.height > 80 }
             .filter { window in
                 guard let app = NSRunningApplication(processIdentifier: window.pid) else { return true }
-                return app.bundleIdentifier != ownBundleIdentifier
+                guard app.bundleIdentifier == ownBundleIdentifier else { return true }
+                guard ownAppIsFrontmost else { return false }
+                if let nsWindow = NSApp.windows.first(where: { $0.windowNumber == Int(window.id) }), nsWindow.ignoresMouseEvents {
+                    return false
+                }
+                return true
             }
 
-        if let frontmostBundleIdentifier, frontmostBundleIdentifier != ownBundleIdentifier {
+        if let frontmostBundleIdentifier {
             let focusedCandidates = candidates.filter { window in
                 NSRunningApplication(processIdentifier: window.pid)?.bundleIdentifier == frontmostBundleIdentifier
             }
@@ -1227,5 +1233,233 @@ enum OpenClickySkyLightEventPost {
             if let record = slot.pointee { return record }
         }
         return nil
+    }
+}
+
+@MainActor
+enum OpenClickyAccessibilitySnapshot {
+    struct Element {
+        let ref: String
+        let role: String
+        let title: String
+        let frame: CGRect
+        let element: AXUIElement
+    }
+
+    struct Snapshot {
+        let elements: [Element]
+        let promptText: String
+    }
+
+    private static let maxPromptLines = 200
+
+    static func appKitFrame(from bounds: OpenClickyComputerUseWindowBounds) -> CGRect {
+        CGRect(
+            x: CGFloat(bounds.x),
+            y: globalAppKitY(fromAXY: CGFloat(bounds.y), height: CGFloat(bounds.height)),
+            width: CGFloat(bounds.width),
+            height: CGFloat(bounds.height)
+        )
+    }
+
+    static func build(forPid pid: pid_t, maxDepth: Int = 12, maxElements: Int = 200, targetWindowFrame: CGRect? = nil) -> Snapshot? {
+        guard AXIsProcessTrusted(), pid > 0, maxDepth >= 0, maxElements > 0 else {
+            return nil
+        }
+
+        let appElement = AXUIElementCreateApplication(pid)
+        let allWindows = axWindows(appElement)
+        let windows: [AXUIElement]
+        if let targetWindowFrame {
+            let matchingWindows = allWindows.filter { window in
+                guard let frame = axFrameInAppKitCoordinates(window) else { return false }
+                return abs(frame.origin.x - targetWindowFrame.origin.x) <= 8
+                    && abs(frame.origin.y - targetWindowFrame.origin.y) <= 8
+                    && abs(frame.width - targetWindowFrame.width) <= 8
+                    && abs(frame.height - targetWindowFrame.height) <= 8
+            }
+            windows = matchingWindows.isEmpty ? allWindows : matchingWindows
+        } else {
+            windows = allWindows
+        }
+        guard !windows.isEmpty else { return nil }
+
+        let elementLimit = min(maxElements, maxPromptLines)
+        let maxVisitedNodes = max(elementLimit * 15, 2000)
+
+        var queue: [(element: AXUIElement, depth: Int)] = windows.map { ($0, 0) }
+        var head = 0
+        var visited = 0
+        var elements: [Element] = []
+        elements.reserveCapacity(min(elementLimit, 64))
+
+        while head < queue.count, elements.count < elementLimit, visited < maxVisitedNodes {
+            let (current, depth) = queue[head]
+            head += 1
+            visited += 1
+
+            if let role = axString(current, attribute: kAXRoleAttribute as String)?
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+               !role.isEmpty,
+               let frame = axFrameInAppKitCoordinates(current),
+               let title = axLabel(current) {
+                let ref = "r\(elements.count + 1)"
+                elements.append(
+                    Element(
+                        ref: ref,
+                        role: role,
+                        title: title,
+                        frame: frame,
+                        element: current
+                    )
+                )
+            }
+
+            if depth < maxDepth, elements.count < elementLimit {
+                for child in axChildren(current) {
+                    queue.append((child, depth + 1))
+                }
+            }
+        }
+
+        guard !elements.isEmpty else { return nil }
+
+        let promptText = elements
+            .prefix(maxPromptLines)
+            .map(formatPromptLine(for:))
+            .joined(separator: "\n")
+
+        return Snapshot(elements: elements, promptText: promptText)
+    }
+
+    static func click(ref: String, in snapshot: Snapshot) -> String? {
+        guard AXIsProcessTrusted() else { return nil }
+        let normalizedRef = ref.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let target = snapshot.elements.first(where: { $0.ref == normalizedRef }) else {
+            return nil
+        }
+
+        if AXUIElementPerformAction(target.element, kAXPressAction as CFString) == .success {
+            return "axPress"
+        }
+
+        let center = CGPoint(x: target.frame.midX, y: target.frame.midY)
+        do {
+            try OpenClickyComputerUseMouseInput.leftClick(at: center)
+            return "frameClick"
+        } catch {
+            return nil
+        }
+    }
+
+    // MARK: - AX helpers
+
+    private static func axWindows(_ app: AXUIElement) -> [AXUIElement] {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &value) == .success,
+              let array = value as? [AXUIElement] else {
+            return []
+        }
+        return array
+    }
+
+    private static func axChildren(_ element: AXUIElement) -> [AXUIElement] {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &value) == .success,
+              let array = value as? [AXUIElement] else {
+            return []
+        }
+        return array
+    }
+
+    private static func axString(_ element: AXUIElement, attribute: String) -> String? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success,
+              let string = value as? String else {
+            return nil
+        }
+        return string
+    }
+
+    private static func axLabel(_ element: AXUIElement) -> String? {
+        [
+            axString(element, attribute: kAXTitleAttribute as String),
+            axString(element, attribute: kAXDescriptionAttribute as String),
+            axString(element, attribute: kAXValueAttribute as String)
+        ]
+        .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+        .first { !$0.isEmpty }
+    }
+
+    private static func axFrameInAppKitCoordinates(_ element: AXUIElement) -> CGRect? {
+        var positionRef: CFTypeRef?
+        var sizeRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXPositionAttribute as CFString, &positionRef) == .success,
+              AXUIElementCopyAttributeValue(element, kAXSizeAttribute as CFString, &sizeRef) == .success,
+              let positionRef,
+              let sizeRef,
+              CFGetTypeID(positionRef) == AXValueGetTypeID(),
+              CFGetTypeID(sizeRef) == AXValueGetTypeID() else {
+            return nil
+        }
+
+        let positionValue = positionRef as! AXValue
+        let sizeValue = sizeRef as! AXValue
+        var position = CGPoint.zero
+        var size = CGSize.zero
+        guard AXValueGetValue(positionValue, .cgPoint, &position),
+              AXValueGetValue(sizeValue, .cgSize, &size),
+              position.x.isFinite,
+              position.y.isFinite,
+              size.width.isFinite,
+              size.height.isFinite,
+              size.width > 0,
+              size.height > 0 else {
+            return nil
+        }
+
+        let appKitY = globalAppKitY(fromAXY: position.y, height: size.height)
+        return CGRect(x: position.x, y: appKitY, width: size.width, height: size.height)
+    }
+
+    private static func globalAppKitY(fromAXY axY: CGFloat, height: CGFloat) -> CGFloat {
+        let menuBarScreenMaxY = NSScreen.screens.first?.frame.maxY
+            ?? NSScreen.main?.frame.maxY
+            ?? 0
+        return CircleSelectSnapGeometry.appKitY(
+            fromAXY: axY,
+            height: height,
+            menuBarScreenMaxY: menuBarScreenMaxY
+        )
+    }
+
+    private static func formatPromptLine(for element: Element) -> String {
+        let role = compactRole(element.role)
+        let title = compactTitle(element.title)
+        let x = Int(element.frame.origin.x.rounded())
+        let y = Int(element.frame.origin.y.rounded())
+        let width = Int(element.frame.width.rounded())
+        let height = Int(element.frame.height.rounded())
+        return "\(element.ref) \(role) \"\(title)\" @ \(x),\(y) \(width)x\(height)"
+    }
+
+    private static func compactRole(_ role: String) -> String {
+        let stripped = role.hasPrefix("AX") ? String(role.dropFirst(2)) : role
+        let cleaned = stripped
+            .replacingOccurrences(of: #"\s+"#, with: "", options: .regularExpression)
+            .lowercased()
+        return cleaned.isEmpty ? role.lowercased() : cleaned
+    }
+
+    private static func compactTitle(_ title: String, maxLength: Int = 80) -> String {
+        let collapsed = title
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+            .replacingOccurrences(of: "\"", with: "'")
+        if collapsed.count <= maxLength {
+            return collapsed
+        }
+        return String(collapsed.prefix(maxLength - 1)) + "..."
     }
 }

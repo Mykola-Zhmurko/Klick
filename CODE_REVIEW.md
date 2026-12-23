@@ -3,7 +3,7 @@
 **Scope:** full codebase, 84,548 lines across 121 Swift files (95 in `cursor-buddy/`, 5 local SwiftPM packages, widget extension, tests).
 **Method:** 6 parallel deep-review agents (lifecycle/state, inference/API, UI/windows, packages, computer-use/control, security/tests/build) + orchestrator synthesis. Every finding cites verified `file:line`.
 **Mode:** read-only — no source files were edited.
-**Status of prior review:** the prior `OPENCLICKY_ARCHITECTURE_REVIEW.md` focused on provider routing + computer-use wiring. Its #1 P0 (dishonest click selector) is **verified fixed**. This review covers the rest end-to-end and finds the dominant new liabilities are **security (browser agent + BCU HTTP) and the god-object structure**.
+**Status of prior review:** the prior `KLICK_ARCHITECTURE_REVIEW.md` focused on provider routing + computer-use wiring. Its #1 P0 (dishonest click selector) is **verified fixed**. This review covers the rest end-to-end and finds the dominant new liabilities are **security (browser agent + BCU HTTP) and the god-object structure**.
 
 ---
 

@@ -69,20 +69,14 @@ nonisolated enum OpenClickyProviderDiscovery {
             bundle: .main,
             fileManager: fileManager
         ).isEmpty
-        let hasOpenAIKey = AppBundleConfiguration.openAIAPIKey() != nil
-        let available = hasExecutable || hasOpenAIKey
-        let detail: String
-        if hasExecutable {
-            detail = "Codex runtime detected."
-        } else if hasOpenAIKey {
-            detail = "No local Codex binary; OpenAI key can still serve as fallback."
-        } else {
-            detail = "Install Codex or set an OpenAI API key."
-        }
+        let available = hasExecutable
+        let detail = hasExecutable
+            ? "Codex runtime detected."
+            : "Install the Codex runtime. An OpenAI API key alone does not make Codex available."
         return OpenClickyProviderAvailability(
             family: .codex,
             isAvailable: available,
-            statusLabel: hasExecutable ? "Detected" : (hasOpenAIKey ? "Key only" : "Missing"),
+            statusLabel: hasExecutable ? "Detected" : "Missing",
             detail: detail
         )
     }
@@ -108,6 +102,11 @@ nonisolated enum OpenClickyProviderDiscovery {
         )
     }
 
+    /// True when a Claude Code CLI executable is installed (Claude Agent SDK harness).
+    static func hasClaudeCodeCLI(fileManager: FileManager = .default) -> Bool {
+        claudeExecutableURL(fileManager: fileManager) != nil
+    }
+
     /// Mirrors `ClaudeAgentSDKAPI.findExecutable` without MainActor isolation.
     private static func claudeExecutableURL(fileManager: FileManager) -> URL? {
         let environment = ProcessInfo.processInfo.environment
@@ -128,6 +127,458 @@ nonisolated enum OpenClickyProviderDiscovery {
 
         return (pathCandidates + fixedCandidates).first {
             fileManager.isExecutableFile(atPath: $0.path)
+        }
+    }
+}
+
+/// Detects whether Klick runs on plain API endpoints instead of a coding
+/// harness. Harness-only settings are hidden entirely when no harness is
+/// present; runtime features elsewhere still gate on the Codex runtime via
+/// `isAPIMode`.
+nonisolated enum OpenClickyHarnessAccess {
+    /// True when the Codex harness runtime is missing. Agent Mode, chat,
+    /// sessions, specialist agents, automations, MCP config and the chat
+    /// context meter cannot run then.
+    static var isAPIMode: Bool {
+        !CodexRuntimeLocator.isRuntimeAvailable()
+    }
+
+    static let harnessOnlyMessage = "Works only when Claude Code or Codex is installed."
+
+    /// True when any supported coding-agent harness is installed. The "codex"
+    /// PATH probe is display detection only; nothing is executed.
+    static var hasAnyHarness: Bool {
+        CodexRuntimeLocator.isRuntimeAvailable()
+            || OpenClickyProviderDiscovery.hasClaudeCodeCLI()
+            || ["agy", "gemini", "aider", "opencode", "cursor-agent", "codex"].contains { executableExists($0) }
+    }
+
+    /// Harness-only settings (Agents, MCP servers) are shown only when a harness exists.
+    static var showsHarnessSettings: Bool { hasAnyHarness }
+
+    private static func executableExists(_ name: String, fileManager: FileManager = .default) -> Bool {
+        let environment = ProcessInfo.processInfo.environment
+        let pathCandidates = (environment["PATH"] ?? "")
+            .split(separator: ":")
+            .map { URL(fileURLWithPath: String($0)).appendingPathComponent(name, isDirectory: false) }
+
+        let fixedCandidates = [
+            fileManager.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin", isDirectory: true).appendingPathComponent(name, isDirectory: false),
+            URL(fileURLWithPath: "/opt/homebrew/bin", isDirectory: true).appendingPathComponent(name, isDirectory: false),
+            URL(fileURLWithPath: "/usr/local/bin", isDirectory: true).appendingPathComponent(name, isDirectory: false)
+        ]
+
+        return (pathCandidates + fixedCandidates).contains {
+            fileManager.isExecutableFile(atPath: $0.path)
+        }
+    }
+}
+
+/// Runtime reasoning-effort discovery and validation across all transports.
+/// Never stores hardcoded model-to-levels tables: HTTP transports query
+/// `GET {baseURL}/v1/models` (`reasoning_efforts`) and Codex reads
+/// `models_cache.json` from `codexHomeDirectory` (falling back only to the
+/// 5-value Codex config schema when the catalog file is missing/unreadable).
+nonisolated enum OpenClickyReasoningEffortDiscovery {
+    static let selectedReasoningEffortDefaultsKey = "selectedReasoningEffort"
+    static let codexLegacyReasoningEffortDefaultsKey = "clickyCodexReasoningEffort"
+    private static let discoveryTimeoutSeconds: TimeInterval = 4.0
+
+    enum HTTPReasoningDiscoveryOutcome: Equatable, Sendable {
+        case levels([String], defaultLevel: String?)
+        case serverAnsweredWithoutLevels
+        case serverUnreachable(String)
+    }
+
+    struct Resolution: Equatable, Sendable {
+        let levels: [String]
+        let source: String
+        let discoveryFailed: Bool
+        var defaultLevel: String? = nil
+    }
+
+    private final class CacheBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var entries: [String: HTTPReasoningDiscoveryOutcome] = [:]
+
+        func value(forKey key: String) -> HTTPReasoningDiscoveryOutcome? {
+            lock.lock()
+            defer { lock.unlock() }
+            return entries[key]
+        }
+
+        func setValue(_ value: HTTPReasoningDiscoveryOutcome, forKey key: String) {
+            lock.lock()
+            defer { lock.unlock() }
+            entries[key] = value
+        }
+
+        func removeAll() {
+            lock.lock()
+            defer { lock.unlock() }
+            entries.removeAll()
+        }
+    }
+
+    private static let httpCache = CacheBox()
+
+    private static let discoverySession: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = discoveryTimeoutSeconds
+        configuration.timeoutIntervalForResource = discoveryTimeoutSeconds + 1.0
+        configuration.waitsForConnectivity = false
+        configuration.urlCache = nil
+        configuration.httpCookieStorage = nil
+        return URLSession(configuration: configuration)
+    }()
+
+    private static func cacheKey(baseURL: URL, modelID: String) -> String {
+        let normalizedBase = OpenAIEndpointResolver.effectiveBaseURL(workerBaseURL: baseURL).absoluteString.lowercased()
+        let normalizedModel = modelID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return "\(normalizedBase)|\(normalizedModel)"
+    }
+
+    static func cachedHTTPDiscoveryOutcome(baseURL: URL, modelID: String) -> HTTPReasoningDiscoveryOutcome? {
+        let trimmedModel = modelID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedModel.isEmpty else { return nil }
+        return httpCache.value(forKey: cacheKey(baseURL: baseURL, modelID: trimmedModel))
+    }
+
+    static func clearHTTPDiscoveryCache() {
+        httpCache.removeAll()
+    }
+
+    /// Validates a saved/candidate reasoning effort against the available levels:
+    /// - Keep candidate if present in `availableLevels`.
+    /// - Otherwise pick `defaultLevel` if present in `availableLevels`.
+    /// - Otherwise pick `"medium"` if present.
+    /// - Otherwise pick the first level unequal to `"none"`.
+    /// - Otherwise pick the first level, or `nil` when the list is empty.
+    static func validatedReasoningEffort(
+        _ candidate: String?,
+        availableLevels: [String],
+        defaultLevel: String? = nil
+    ) -> String? {
+        guard !availableLevels.isEmpty else { return nil }
+        if let raw = candidate?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !raw.isEmpty {
+            if let exact = availableLevels.first(where: { $0 == raw }) {
+                return exact
+            }
+            if let caseInsensitive = availableLevels.first(where: { $0.caseInsensitiveCompare(raw) == .orderedSame }) {
+                return caseInsensitive
+            }
+        }
+        if let rawDefault = defaultLevel?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawDefault.isEmpty,
+           let matchedDefault = availableLevels.first(where: { $0.caseInsensitiveCompare(rawDefault) == .orderedSame }) {
+            return matchedDefault
+        }
+        if let medium = availableLevels.first(where: { $0.caseInsensitiveCompare("medium") == .orderedSame }) {
+            return medium
+        }
+        if let firstNonNone = availableLevels.first(where: { $0.caseInsensitiveCompare("none") != .orderedSame }) {
+            return firstNonNone
+        }
+        return availableLevels.first
+    }
+
+    /// Queries `GET {baseURL}/v1/models` and extracts `reasoning_efforts` for `modelID`.
+    /// Only caches valid 2xx responses in memory; transport/HTTP failures are not permanently cached.
+    static func discoverHTTPReasoningEfforts(
+        baseURL: URL,
+        modelID: String,
+        apiKey: String?,
+        forceRefresh: Bool = false
+    ) async -> HTTPReasoningDiscoveryOutcome {
+        let trimmedModelID = modelID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedModelID.isEmpty else {
+            return .serverAnsweredWithoutLevels
+        }
+
+        let effectiveBase = OpenAIEndpointResolver.effectiveBaseURL(workerBaseURL: baseURL)
+        let key = cacheKey(baseURL: effectiveBase, modelID: trimmedModelID)
+        if !forceRefresh, let cached = httpCache.value(forKey: key) {
+            return cached
+        }
+
+        let endpoint = OpenAIEndpointResolver.ResolvedEndpoint(
+            baseURL: effectiveBase,
+            modelID: trimmedModelID,
+            usesCustomBaseURL: !ClickyCodexBackend.isDefaultOpenAIBaseURL(effectiveBase)
+        )
+        var request = URLRequest(url: endpoint.modelsURL)
+        request.httpMethod = "GET"
+        request.timeoutInterval = discoveryTimeoutSeconds
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let trimmedKey = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !trimmedKey.isEmpty {
+            request.setValue("Bearer \(trimmedKey)", forHTTPHeaderField: "Authorization")
+        }
+
+        do {
+            let (data, response) = try await discoverySession.data(for: request)
+            guard let httpResponse = response as? HTTPURLResponse else {
+                return .serverUnreachable("invalid HTTP response")
+            }
+            guard (200...299).contains(httpResponse.statusCode) else {
+                return .serverUnreachable("HTTP \(httpResponse.statusCode)")
+            }
+
+            let catalog = parseReasoningEffortCatalog(fromModelsPayload: data, modelID: trimmedModelID)
+            let outcome: HTTPReasoningDiscoveryOutcome = catalog.levels.isEmpty
+                ? .serverAnsweredWithoutLevels
+                : .levels(catalog.levels, defaultLevel: catalog.defaultLevel)
+            httpCache.setValue(outcome, forKey: key)
+            return outcome
+        } catch {
+            return .serverUnreachable(error.localizedDescription)
+        }
+    }
+
+    /// Parses reasoning-effort levels and optional default level for `modelID` from a `/v1/models` payload.
+    /// Supports both the `reasoning_efforts` array shape and the `effort.supported_levels` object shape;
+    /// for `effort.supported_levels`, prepends `"none"` (when absent) to expose the Responses API thinking-off mode.
+    static func parseReasoningEffortCatalog(fromModelsPayload data: Data, modelID: String) -> (levels: [String], defaultLevel: String?) {
+        let trimmedModelID = modelID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedModelID.isEmpty,
+              let json = try? JSONSerialization.jsonObject(with: data) else {
+            return ([], nil)
+        }
+
+        let entries: [[String: Any]]
+        if let dict = json as? [String: Any], let dataArray = dict["data"] as? [[String: Any]] {
+            entries = dataArray
+        } else if let dict = json as? [String: Any], let modelsArray = dict["models"] as? [[String: Any]] {
+            entries = modelsArray
+        } else if let array = json as? [[String: Any]] {
+            entries = array
+        } else {
+            return ([], nil)
+        }
+
+        func entryID(_ entry: [String: Any]) -> String? {
+            guard let raw = entry["id"] as? String else { return nil }
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }
+
+        let matched = entries.first(where: { entryID($0) == trimmedModelID })
+            ?? entries.first(where: { entryID($0)?.caseInsensitiveCompare(trimmedModelID) == .orderedSame })
+
+        guard let matched else {
+            return ([], nil)
+        }
+
+        let rawEfforts: [Any]
+        let rawDefaultLevel: String?
+        let prependThinkingOffLevel: Bool
+        if let efforts = matched["reasoning_efforts"] as? [Any] {
+            rawEfforts = efforts
+            rawDefaultLevel = nil
+            prependThinkingOffLevel = false
+        } else if let effortDict = matched["effort"] as? [String: Any],
+                  let supportedLevels = effortDict["supported_levels"] as? [Any] {
+            rawEfforts = supportedLevels
+            rawDefaultLevel = (effortDict["default_level"] as? String)?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            prependThinkingOffLevel = true
+        } else if let reasoningDict = matched["reasoning"] as? [String: Any],
+                  let supportedEfforts = reasoningDict["supported_efforts"] as? [Any] {
+            rawEfforts = supportedEfforts
+            rawDefaultLevel = (reasoningDict["default_effort"] as? String)?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            prependThinkingOffLevel = false
+        } else {
+            return ([], nil)
+        }
+
+        var levels: [String] = []
+        var seen = Set<String>()
+        for element in rawEfforts {
+            guard let value = element as? String else { continue }
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            if seen.insert(trimmed.lowercased()).inserted {
+                levels.append(trimmed)
+            }
+        }
+
+        if prependThinkingOffLevel,
+           !levels.isEmpty,
+           !levels.contains(where: { $0.caseInsensitiveCompare("none") == .orderedSame }) {
+            levels.insert("none", at: 0)
+        }
+
+        let defaultLevel: String?
+        if let rawDefaultLevel, !rawDefaultLevel.isEmpty {
+            defaultLevel = levels.first(where: { $0.caseInsensitiveCompare(rawDefaultLevel) == .orderedSame })
+        } else {
+            defaultLevel = nil
+        }
+
+        return (levels, defaultLevel)
+    }
+
+    static func parseReasoningEfforts(fromModelsPayload data: Data, modelID: String) -> [String] {
+        parseReasoningEffortCatalog(fromModelsPayload: data, modelID: modelID).levels
+    }
+
+    static func resolve(
+        modelOption: OpenClickyModelOption,
+        codexHomeDirectory: URL,
+        workerBaseURL: URL,
+        customModelID: String?,
+        apiKey: String?,
+        isCodexRuntimeAvailable: Bool,
+        forceRefresh: Bool = false,
+        fileManager: FileManager = .default
+    ) async -> Resolution {
+        let isCustomOrLocalHTTP = !ClickyCodexBackend.isDefaultOpenAIBaseURL(workerBaseURL)
+
+        switch modelOption.provider {
+        case .apple:
+            // Apple On-Device has no reasoning-effort query source.
+            return Resolution(levels: [], source: "none", discoveryFailed: false)
+
+        case .deepgram:
+            // Deepgram Voice Agent has no reasoning-effort query source.
+            return Resolution(levels: [], source: "none", discoveryFailed: false)
+
+        case .anthropic:
+            // Neither ClaudeAgentSDKBridge/bridge.mjs nor ClaudeAPI exposes a runtime
+            // model catalog with reasoning efforts or an effort query option.
+            return Resolution(levels: [], source: "none", discoveryFailed: false)
+
+        case .codex:
+            if isCustomOrLocalHTTP {
+                let fallbackModelID = OpenClickyModelCatalog.voiceAnalysisModel(withID: modelOption.id).id
+                let effectiveModelID = resolvedHTTPModelID(
+                    fallbackModelID: fallbackModelID,
+                    customModelID: customModelID
+                )
+                return await resolveHTTP(
+                    baseURL: workerBaseURL,
+                    modelID: effectiveModelID,
+                    apiKey: apiKey,
+                    forceRefresh: forceRefresh
+                )
+            }
+            return resolveCodex(
+                modelSlug: modelOption.id,
+                codexHomeDirectory: codexHomeDirectory,
+                fileManager: fileManager
+            )
+
+        case .openAI:
+            if OpenClickyModelCatalog.isSpeechModelID(modelOption.id), !isCustomOrLocalHTTP {
+                // Realtime speech uses a fixed low effort for gpt-realtime-2* in
+                // OpenAIRealtimeSpeechClient and exposes no configurable effort parameter.
+                return Resolution(levels: [], source: "none", discoveryFailed: false)
+            }
+
+            if isCustomOrLocalHTTP {
+                let fallbackModelID = OpenClickyModelCatalog.voiceAnalysisModel(withID: modelOption.id).id
+                let effectiveModelID = resolvedHTTPModelID(
+                    fallbackModelID: fallbackModelID,
+                    customModelID: customModelID
+                )
+                return await resolveHTTP(
+                    baseURL: workerBaseURL,
+                    modelID: effectiveModelID,
+                    apiKey: apiKey,
+                    forceRefresh: forceRefresh
+                )
+            }
+
+            if isCodexRuntimeAvailable {
+                return resolveCodex(
+                    modelSlug: modelOption.id,
+                    codexHomeDirectory: codexHomeDirectory,
+                    fileManager: fileManager
+                )
+            }
+
+            let trimmedKey = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !trimmedKey.isEmpty else {
+                return Resolution(
+                    levels: [],
+                    source: "none (not queried: missing OpenAI API key)",
+                    discoveryFailed: false
+                )
+            }
+            return await resolveHTTP(
+                baseURL: workerBaseURL,
+                modelID: modelOption.id,
+                apiKey: trimmedKey,
+                forceRefresh: forceRefresh
+            )
+        }
+    }
+
+    private static func resolvedHTTPModelID(fallbackModelID: String, customModelID: String?) -> String {
+        let trimmedCustom = customModelID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmedCustom.isEmpty ? fallbackModelID : trimmedCustom
+    }
+
+    private static func resolveCodex(
+        modelSlug: String,
+        codexHomeDirectory: URL,
+        fileManager: FileManager
+    ) -> Resolution {
+        let lookup = CodexHomeManager.readCodexCatalogReasoningEfforts(
+            forModelSlug: modelSlug,
+            in: codexHomeDirectory,
+            fileManager: fileManager
+        )
+        if lookup.foundInCatalog {
+            return Resolution(
+                levels: lookup.levels,
+                source: "codex-catalog",
+                discoveryFailed: false
+            )
+        }
+        // Fallback ONLY when models_cache.json is missing, unreadable, or lacks this slug:
+        // uses the 5-value Codex config.toml schema (`model_reasoning_effort`).
+        return Resolution(
+            levels: ClickyCodexConfigTemplate.codexConfigSchemaReasoningEfforts,
+            source: "codex-config-fallback",
+            discoveryFailed: false
+        )
+    }
+
+    private static func resolveHTTP(
+        baseURL: URL,
+        modelID: String,
+        apiKey: String?,
+        forceRefresh: Bool
+    ) async -> Resolution {
+        let outcome = await discoverHTTPReasoningEfforts(
+            baseURL: baseURL,
+            modelID: modelID,
+            apiKey: apiKey,
+            forceRefresh: forceRefresh
+        )
+        switch outcome {
+        case let .levels(levels, defaultLevel):
+            return Resolution(
+                levels: levels,
+                source: "server: GET /v1/models",
+                discoveryFailed: false,
+                defaultLevel: defaultLevel
+            )
+        case .serverAnsweredWithoutLevels:
+            return Resolution(
+                levels: [],
+                source: "server: GET /v1/models (no reasoning_efforts)",
+                discoveryFailed: false
+            )
+        case let .serverUnreachable(detail):
+            return Resolution(
+                levels: [],
+                source: "server: GET /v1/models (unreachable: \(detail))",
+                discoveryFailed: true
+            )
         }
     }
 }

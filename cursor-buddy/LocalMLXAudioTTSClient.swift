@@ -8,6 +8,7 @@
 
 import AVFoundation
 import Foundation
+import NaturalLanguage
 
 nonisolated enum LocalMLXAudioEndpoint {
     static let defaultBaseURLString = AppBundleConfiguration.defaultLocalAudioBaseURL
@@ -50,6 +51,14 @@ nonisolated enum LocalMLXAudioEndpoint {
             .appendingPathComponent("v1", isDirectory: true)
             .appendingPathComponent("audio", isDirectory: true)
             .appendingPathComponent("speech", isDirectory: false)
+    }
+
+    static func speechModelsURL(baseURL: URL) -> URL {
+        baseURL
+            .appendingPathComponent("v1", isDirectory: true)
+            .appendingPathComponent("audio", isDirectory: true)
+            .appendingPathComponent("speech", isDirectory: true)
+            .appendingPathComponent("models", isDirectory: false)
     }
 
     static func transcriptionsURL(baseURL: URL) -> URL {
@@ -129,9 +138,136 @@ private nonisolated final class LocalMLXAudioPlayerDelegate: NSObject, AVAudioPl
     }
 }
 
+nonisolated struct CloudTTSVoiceCatalogResult: Sendable, Equatable {
+    let voices: [String]
+    let reachedEndpoint: Bool
+}
+
+private nonisolated struct SpeechModelCatalogEntry: Sendable {
+    let responseFormats: [String]
+    let voices: [String]
+
+    static let empty = SpeechModelCatalogEntry(responseFormats: [], voices: [])
+}
+
+private nonisolated final class SpeechModelCatalogCache: @unchecked Sendable {
+    private let lock = NSLock()
+    private var entries: [String: SpeechModelCatalogEntry] = [:]
+
+    func value(forKey key: String) -> SpeechModelCatalogEntry? {
+        lock.lock()
+        defer { lock.unlock() }
+        return entries[key]
+    }
+
+    func setValue(_ value: SpeechModelCatalogEntry, forKey key: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        entries[key] = value
+    }
+
+    func removeValue(forKey key: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        entries.removeValue(forKey: key)
+    }
+}
+
+private nonisolated final class LanguageVoiceSelectionCache: @unchecked Sendable {
+    private let lock = NSLock()
+    private var entries: [String: String] = [:]
+
+    func value(forKey key: String) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return entries[key]
+    }
+
+    func setValue(_ value: String, forKey key: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        entries[key] = value
+    }
+
+    func removeValues(withKeyPrefix prefix: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        entries = entries.filter { !$0.key.hasPrefix(prefix) }
+    }
+}
+
+private nonisolated final class ResponseVoiceLock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var voice: String?
+    private var isResolved = false
+
+    func resolve(_ candidate: String?) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        if isResolved {
+            return voice
+        }
+        voice = candidate
+        isResolved = true
+        return candidate
+    }
+}
+
+private nonisolated enum SpeechCatalogFetchAttempt: Sendable {
+    case success(SpeechModelCatalogEntry)
+    case httpError(Int)
+    case transportError
+    case cancelled
+}
+
+private nonisolated struct ResolvedCloudSpeechParameters: Sendable {
+    let responseFormats: [String]
+    let voice: String?
+    let fallbackVoice: String?
+    let isExplicitVoice: Bool
+}
+
+private nonisolated struct ParsedCloudTTSVoice: Sendable {
+    let person: String
+    let languageCode: String
+}
+
+private nonisolated struct CloudVoicePerson: Sendable {
+    let variants: [String: String]
+    let defaultVoice: String
+
+    func voice(forLanguageCode code: String?) -> String {
+        if let code, let directVoice = variants[code] {
+            return directVoice
+        }
+        if code == "uk", let russianVoice = variants["ru"] {
+            return russianVoice
+        }
+        return defaultVoice
+    }
+}
+
 @MainActor
 final class LocalMLXAudioTTSClient: OpenClickyTTSClient {
+    /// Language code of the answer being spoken ("de"/"en"/"ru"/"uk"/"pl"/"es"/"sq"),
+    /// set by CompanionManager from the user's utterance; nil = detect from the text.
+    static var responseLanguageCode: String?
     nonisolated static let streamSampleRate: Double = 24_000
+    nonisolated private static let supportedCloudTTSLanguageCodes: [String] = [
+        "de", "en", "ru", "uk", "pl", "es", "sq"
+    ]
+    nonisolated private static let minimumMultilingualVoiceVariantCount = 3
+    nonisolated private static let speechModelCatalogCache = SpeechModelCatalogCache()
+    nonisolated private static let languageVoiceSelectionCache = LanguageVoiceSelectionCache()
+    nonisolated private static let catalogDiscoverySession: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 8
+        configuration.timeoutIntervalForResource = 12
+        configuration.waitsForConnectivity = false
+        configuration.urlCache = nil
+        configuration.httpCookieStorage = nil
+        return URLSession(configuration: configuration)
+    }()
 
     private let session: URLSession
     private let playerDelegate = LocalMLXAudioPlayerDelegate()
@@ -148,16 +284,83 @@ final class LocalMLXAudioTTSClient: OpenClickyTTSClient {
     private var playerNode: AVAudioPlayerNode?
     private weak var activeStreamingSession: StreamingTTSSession?
 
+    private var selectedTTSProvider: OpenClickyTTSProvider {
+        OpenClickyTTSProvider.resolve(AppBundleConfiguration.ttsProviderRaw())
+    }
+
+    private var usesCloudEndpoint: Bool {
+        selectedTTSProvider == .cloud
+            || selectedTTSProvider == .localEndpoint
+            || selectedTTSProvider == .mainModel
+    }
+
+    private var resolvedMainCloudEndpoint: OpenAIEndpointResolver.ResolvedEndpoint {
+        let selectedModelID = UserDefaults.standard.string(forKey: "selectedVoiceResponseModel")
+            ?? UserDefaults.standard.string(forKey: "selectedClaudeModel")
+            ?? OpenClickyModelCatalog.defaultVoiceResponseModelID
+        return OpenAIEndpointResolver.resolve(modelID: selectedModelID)
+    }
+
+    private var isMainModelCloudEndpoint: Bool {
+        !ClickyCodexBackend.isLoopbackBaseURL(resolvedMainCloudEndpoint.baseURL)
+    }
+
+    private var cloudBaseURLString: String {
+        if selectedTTSProvider == .localEndpoint {
+            return AppBundleConfiguration.localEndpointTTSBaseURL() ?? "http://127.0.0.1:11434/v1"
+        }
+        if selectedTTSProvider == .mainModel {
+            return resolvedMainCloudEndpoint.baseURL.absoluteString
+        }
+        return (selectedTTSProvider == .cloud ? AppBundleConfiguration.cloudTTSBaseURL() : nil)
+            ?? resolvedMainCloudEndpoint.baseURL.absoluteString
+    }
+
+    private var cloudModelID: String {
+        if selectedTTSProvider == .localEndpoint {
+            return AppBundleConfiguration.localEndpointTTSModelID() ?? "tts-1"
+        }
+        if selectedTTSProvider == .mainModel {
+            return resolvedMainCloudEndpoint.modelID
+        }
+        if selectedTTSProvider == .cloud {
+            return (AppBundleConfiguration.cloudTTSModelID() ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return resolvedMainCloudEndpoint.modelID
+    }
+
+    private var cloudAPIKey: String? {
+        if selectedTTSProvider == .localEndpoint {
+            return nil
+        }
+        if selectedTTSProvider == .mainModel {
+            return ClickyCodexBackend.isLoopbackBaseURL(resolvedMainCloudEndpoint.baseURL)
+                ? nil
+                : AppBundleConfiguration.openAIAPIKey()
+        }
+        return (selectedTTSProvider == .cloud ? AppBundleConfiguration.cloudTTSAPIKey() : nil)
+            ?? AppBundleConfiguration.openAIAPIKey()
+    }
+
+    private var cloudAPIKeyForRequest: String? {
+        usesCloudEndpoint ? cloudAPIKey : nil
+    }
+
     var baseURLString: String {
-        AppBundleConfiguration.localAudioBaseURL()
+        usesCloudEndpoint ? cloudBaseURLString : AppBundleConfiguration.localAudioBaseURL()
     }
 
     var modelID: String {
-        AppBundleConfiguration.localAudioTTSModelID()
+        usesCloudEndpoint ? cloudModelID : AppBundleConfiguration.localAudioTTSModelID()
     }
 
     var optionalVoice: String? {
-        AppBundleConfiguration.localAudioTTSVoice()
+        if selectedTTSProvider == .cloud
+            || (selectedTTSProvider == .mainModel && isMainModelCloudEndpoint) {
+            return nil
+        }
+        return usesCloudEndpoint ? nil : AppBundleConfiguration.localAudioTTSVoice()
     }
 
     var voiceID: String {
@@ -245,7 +448,7 @@ final class LocalMLXAudioTTSClient: OpenClickyTTSClient {
     ) async throws -> (endpointURL: URL, modelID: String, statusCode: Int) {
         let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedText.isEmpty else {
-            let fallbackURL = LocalMLXAudioEndpoint.normalizedBaseURL()
+            let fallbackURL = LocalMLXAudioEndpoint.normalizedBaseURL(from: baseURLString)
                 .map(LocalMLXAudioEndpoint.speechURL(baseURL:))
                 ?? URL(string: "http://127.0.0.1:8010/v1/audio/speech")!
             return (fallbackURL, modelID, 200)
@@ -256,14 +459,28 @@ final class LocalMLXAudioTTSClient: OpenClickyTTSClient {
         let resolvedModelID = modelID
         let resolvedVoice = optionalVoice
         let resolvedBaseURL = baseURLString
+        let resolvedAPIKey = cloudAPIKeyForRequest
+        let resolvedUsesCloud = usesCloudEndpoint
+        let resolvedPreferredLanguageCode = Self.responseLanguageCode
+
+        if (selectedTTSProvider == .mainModel || selectedTTSProvider == .cloud) && resolvedUsesCloud && resolvedModelID.isEmpty {
+            throw LocalMLXAudioTTSError(
+                code: -1,
+                message: "No speech model set. Pick a speech model in Settings -> Models -> Cloud TTS endpoint."
+            )
+        }
 
         let fetchTask = Task<(Data, Int, URL), Error> { [session] in
-            try await Self.requestSpeechWAV(
+            try await Self.requestCloudOrLocalSpeechWAV(
                 text: trimmedText,
                 baseURLString: resolvedBaseURL,
                 modelID: resolvedModelID,
-                voice: resolvedVoice,
-                session: session
+                configuredVoice: resolvedVoice,
+                session: session,
+                apiKey: resolvedAPIKey,
+                usesCloud: resolvedUsesCloud,
+                preferredLanguageCode: resolvedPreferredLanguageCode,
+                voiceLock: nil
             )
         }
         activeRequestTask = fetchTask
@@ -292,13 +509,71 @@ final class LocalMLXAudioTTSClient: OpenClickyTTSClient {
         }
         activeRequestTask = nil
 
+        try await playVoiceSampleData(
+            wavData,
+            waitUntilFinished: waitUntilFinished,
+            onPlaybackStarted: onPlaybackStarted
+        )
+
+        return (endpointURL, resolvedModelID, statusCode)
+    }
+
+    // MARK: - Saved voice sample
+
+    /// Plays the WAV sample saved for this model + voice. No server, no model load.
+    @discardableResult
+    func playSavedVoiceSample(_ sample: TTSVoiceSample) async throws -> Double {
+        try await playVoiceSampleData(sample.data)
+    }
+
+    /// Synthesises the fixed sample sentence once and stores it next to the app.
+    /// The caller makes sure the server is up; afterwards every replay is local playback.
+    func createVoiceSample() async throws -> TTSVoiceSample {
+        let resolvedBaseURL = baseURLString
+        let resolvedModelID = modelID
+        let resolvedVoice = optionalVoice
+        let resolvedAPIKey = cloudAPIKeyForRequest
+        let resolvedUsesCloud = usesCloudEndpoint
+        let resolvedPreferredLanguageCode = Self.responseLanguageCode
+        let (wavData, _, _) = try await Self.requestCloudOrLocalSpeechWAV(
+            text: TTSVoiceSampleStore.sentence,
+            baseURLString: resolvedBaseURL,
+            modelID: resolvedModelID,
+            configuredVoice: resolvedVoice,
+            session: session,
+            apiKey: resolvedAPIKey,
+            usesCloud: resolvedUsesCloud,
+            preferredLanguageCode: resolvedPreferredLanguageCode,
+            voiceLock: nil
+        )
+        let savedURL = TTSVoiceSampleStore.save(wavData, modelID: resolvedModelID, voice: resolvedVoice)
+        try await playVoiceSampleData(wavData)
+        return TTSVoiceSample(
+            fileURL: savedURL ?? TTSVoiceSampleStore.fileURL(modelID: resolvedModelID, voice: resolvedVoice),
+            data: wavData,
+            recordedAt: Date(),
+            seconds: TTSVoiceSampleStore.wavDurationSeconds(wavData)
+        )
+    }
+
+    /// Plays WAV bytes and returns the length in seconds.
+    /// One playback path for synthesised answers and for the saved voice sample.
+    @discardableResult
+    func playVoiceSampleData(
+        _ wavData: Data,
+        waitUntilFinished: Bool = true,
+        onPlaybackStarted: (() -> Void)? = nil
+    ) async throws -> Double {
+        stopPlayback()
+        let generation = playbackGeneration
+
         let player: AVAudioPlayer
         do {
             player = try AVAudioPlayer(data: wavData)
         } catch {
             throw LocalMLXAudioTTSError(
                 code: -106,
-                message: "Local mlx-audio returned invalid WAV audio: \(error.localizedDescription)"
+                message: "TTS returned audio that could not be played: \(error.localizedDescription)"
             )
         }
 
@@ -312,13 +587,14 @@ final class LocalMLXAudioTTSClient: OpenClickyTTSClient {
             )
         }
 
+        let seconds = player.duration
         activeAudioPlayer = player
         activePlayerID = ObjectIdentifier(player)
         isPlaybackActive = true
         onPlaybackStarted?()
 
         if !waitUntilFinished {
-            return (endpointURL, resolvedModelID, statusCode)
+            return seconds
         }
 
         try await withTaskCancellationHandler {
@@ -338,20 +614,7 @@ final class LocalMLXAudioTTSClient: OpenClickyTTSClient {
             }
         }
 
-        return (endpointURL, resolvedModelID, statusCode)
-    }
-
-    func testConnection(sampleText: String = "Local audio test.") async -> Result<String, Error> {
-        do {
-            let result = try await speakTextWithDiagnostics(
-                sampleText,
-                waitUntilFinished: true,
-                onPlaybackStarted: nil
-            )
-            return .success("OK (HTTP \(result.statusCode)) — \(result.endpointURL.absoluteString) [\(result.modelID)]")
-        } catch {
-            return .failure(error)
-        }
+        return seconds
     }
 
     fileprivate func handleAudioPlayerDidFinish(
@@ -387,13 +650,19 @@ final class LocalMLXAudioTTSClient: OpenClickyTTSClient {
 
     func beginStreamingResponse(onPlaybackStarted: @escaping @MainActor () -> Void) -> StreamingTTSSession {
         stopPlayback()
+        let voiceLock = ResponseVoiceLock()
+        let pinnedLanguage = Self.responseLanguageCode
         let engine = AVAudioEngine()
         let player = AVAudioPlayerNode()
         guard let streamFormat = TTSStreamingPlaybackEngine.makeStreamFormat(sampleRate: Self.streamSampleRate) else {
             return StreamingTTSSession(
                 fetchSamples: { [weak self] text in
                     guard let self else { throw CancellationError() }
-                    return try await self.fetchSentenceSamples(text)
+                    return try await self.fetchSentenceSamples(
+                        text,
+                        preferredLanguageCode: pinnedLanguage,
+                        voiceLock: voiceLock
+                    )
                 },
                 playerNode: nil,
                 format: nil,
@@ -409,7 +678,11 @@ final class LocalMLXAudioTTSClient: OpenClickyTTSClient {
             return StreamingTTSSession(
                 fetchSamples: { [weak self] text in
                     guard let self else { throw CancellationError() }
-                    return try await self.fetchSentenceSamples(text)
+                    return try await self.fetchSentenceSamples(
+                        text,
+                        preferredLanguageCode: pinnedLanguage,
+                        voiceLock: voiceLock
+                    )
                 },
                 playerNode: nil,
                 format: nil,
@@ -422,7 +695,11 @@ final class LocalMLXAudioTTSClient: OpenClickyTTSClient {
         let streaming = StreamingTTSSession(
             fetchSamples: { [weak self] text in
                 guard let self else { throw CancellationError() }
-                return try await self.fetchSentenceSamples(text)
+                return try await self.fetchSentenceSamples(
+                    text,
+                    preferredLanguageCode: pinnedLanguage,
+                    voiceLock: voiceLock
+                )
             },
             playerNode: player,
             format: streamFormat,
@@ -434,25 +711,739 @@ final class LocalMLXAudioTTSClient: OpenClickyTTSClient {
     }
 
     func fetchSentenceSamples(_ text: String) async throws -> [Int16] {
-        let (wavData, _, _) = try await Self.requestSpeechWAV(
+        try await fetchSentenceSamples(
+            text,
+            preferredLanguageCode: Self.responseLanguageCode,
+            voiceLock: nil
+        )
+    }
+
+    private func fetchSentenceSamples(
+        _ text: String,
+        preferredLanguageCode: String?,
+        voiceLock: ResponseVoiceLock?
+    ) async throws -> [Int16] {
+        let resolvedBaseURL = baseURLString
+        let resolvedModelID = modelID
+        let resolvedVoice = optionalVoice
+        let resolvedAPIKey = cloudAPIKeyForRequest
+        let resolvedUsesCloud = usesCloudEndpoint
+        let (wavData, _, _) = try await Self.requestCloudOrLocalSpeechWAV(
             text: text,
-            baseURLString: baseURLString,
-            modelID: modelID,
-            voice: optionalVoice,
-            session: session
+            baseURLString: resolvedBaseURL,
+            modelID: resolvedModelID,
+            configuredVoice: resolvedVoice,
+            session: session,
+            apiKey: resolvedAPIKey,
+            usesCloud: resolvedUsesCloud,
+            preferredLanguageCode: preferredLanguageCode,
+            voiceLock: voiceLock
         )
         return try Self.decodeWAVToPCM16Samples(wavData, targetSampleRate: Self.streamSampleRate)
     }
 
     // MARK: - HTTP & WAV helpers
 
+    /// Synthesises `text` with the locally installed Piper and returns WAV data, or nil when Piper or a
+    /// voice is not installed (the caller then keeps the mlx-audio path).
+    nonisolated private static func requestSpeechWAVWithPiper(text: String) async throws -> Data? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        let fileManager = FileManager.default
+        let home = fileManager.homeDirectoryForCurrentUser
+        let piperCandidates = [
+            home.appendingPathComponent("piper/.venv/bin/piper").path,
+            "/opt/homebrew/bin/piper",
+            "/usr/local/bin/piper"
+        ]
+        guard let piperPath = piperCandidates.first(where: { fileManager.isExecutableFile(atPath: $0) }) else {
+            return nil
+        }
+
+        let piperURL = URL(fileURLWithPath: piperPath)
+        let voicesDir = home.appendingPathComponent("piper/voices", isDirectory: true)
+        let voiceName: String
+        if trimmed.range(of: "\\p{Cyrillic}", options: .regularExpression) != nil {
+            voiceName = "ru_RU-irina-medium"
+        } else if trimmed.range(of: "[äöüÄÖÜß]", options: .regularExpression) != nil {
+            voiceName = "de_DE-thorsten-medium"
+        } else {
+            voiceName = "de_DE-thorsten-medium"
+        }
+        let voicePath = voicesDir.appendingPathComponent("\(voiceName).onnx", isDirectory: false).path
+        guard fileManager.fileExists(atPath: voicePath) else {
+            logTTSEvent(event: "voice.piper.voice_missing", endpointURL: piperURL, modelID: voiceName, statusCode: 0, errorMessage: voicePath)
+            return nil
+        }
+
+        let startedAt = Date()
+        let wav: Data? = await Task.detached(priority: .userInitiated) {
+            let detachedFileManager = FileManager.default
+            let outURL = detachedFileManager.temporaryDirectory
+                .appendingPathComponent("piper-\(UUID().uuidString).wav", isDirectory: false)
+            defer { try? detachedFileManager.removeItem(at: outURL) }
+
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: piperPath)
+            process.arguments = ["--model", voicePath, "--output_file", outURL.path]
+            let stdinPipe = Pipe()
+            let stderrPipe = Pipe()
+            process.standardInput = stdinPipe
+            process.standardError = stderrPipe
+            do {
+                try process.run()
+            } catch {
+                return nil
+            }
+            if let payload = trimmed.data(using: .utf8) {
+                stdinPipe.fileHandleForWriting.write(payload)
+            }
+            try? stdinPipe.fileHandleForWriting.close()
+            process.waitUntilExit()
+            guard process.terminationStatus == 0 else { return nil }
+            return try? Data(contentsOf: outURL)
+        }.value
+
+        guard let wav, !wav.isEmpty else {
+            logTTSEvent(event: "voice.piper.tts_failed", endpointURL: piperURL, modelID: voiceName, statusCode: 0, errorMessage: "piper produced no audio")
+            return nil
+        }
+        let durationMs = Int(Date().timeIntervalSince(startedAt) * 1000)
+        print("[LocalMLXAudio TTS] Piper model=\(voiceName) bytes=\(wav.count) durationMs=\(durationMs)")
+        logTTSEvent(
+            event: "voice.piper.tts_response",
+            endpointURL: piperURL,
+            modelID: voiceName,
+            statusCode: 200,
+            errorMessage: nil
+        )
+        return wav
+    }
+
+    nonisolated static func cachedCloudTTSVoices(
+        baseURLString: String,
+        modelID: String
+    ) -> [String]? {
+        guard let key = normalizedCatalogKey(baseURLString: baseURLString, modelID: modelID),
+              let cached = speechModelCatalogCache.value(forKey: key),
+              !cached.voices.isEmpty else {
+            return nil
+        }
+        return cached.voices
+    }
+
+    nonisolated static func discoverCloudTTSVoices(
+        baseURLString: String,
+        modelID: String,
+        apiKey: String?,
+        forceRefresh: Bool = false
+    ) async -> CloudTTSVoiceCatalogResult {
+        let outcome = await discoverSpeechModelCatalog(
+            baseURLString: baseURLString,
+            modelID: modelID,
+            session: catalogDiscoverySession,
+            apiKey: apiKey,
+            forceRefresh: forceRefresh
+        )
+        return CloudTTSVoiceCatalogResult(
+            voices: outcome.entry.voices,
+            reachedEndpoint: outcome.reachedEndpoint
+        )
+    }
+
+    nonisolated private static func catalogCacheKey(baseURL: URL, modelID: String) -> String {
+        "\(baseURL.absoluteString.lowercased())|\(modelID.lowercased())"
+    }
+
+    nonisolated private static func normalizedCatalogKey(
+        baseURLString: String,
+        modelID: String
+    ) -> String? {
+        guard let baseURL = LocalMLXAudioEndpoint.normalizedBaseURL(from: baseURLString) else {
+            return nil
+        }
+        let trimmedModelID = modelID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedModelID.isEmpty else {
+            return nil
+        }
+        return catalogCacheKey(baseURL: baseURL, modelID: trimmedModelID)
+    }
+
+    nonisolated private static func fetchSpeechCatalog(
+        from url: URL,
+        modelID: String,
+        session: URLSession,
+        apiKey: String?
+    ) async -> SpeechCatalogFetchAttempt {
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.timeoutInterval = 8
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let trimmedAPIKey = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !trimmedAPIKey.isEmpty {
+            request.setValue("Bearer \(trimmedAPIKey)", forHTTPHeaderField: "Authorization")
+        }
+
+        do {
+            let (data, response) = try await session.data(for: request)
+            guard let httpResponse = response as? HTTPURLResponse else {
+                return .transportError
+            }
+            guard (200...299).contains(httpResponse.statusCode) else {
+                return .httpError(httpResponse.statusCode)
+            }
+            let parsed = parseSpeechModelCatalogEntry(from: data, modelID: modelID)
+            return .success(parsed)
+        } catch {
+            if Task.isCancelled || isCancellationError(error) {
+                return .cancelled
+            }
+            return .transportError
+        }
+    }
+
+    nonisolated private static func discoverSpeechModelCatalog(
+        baseURLString: String,
+        modelID: String,
+        session: URLSession,
+        apiKey: String?,
+        forceRefresh: Bool = false
+    ) async -> (entry: SpeechModelCatalogEntry, reachedEndpoint: Bool) {
+        guard let baseURL = LocalMLXAudioEndpoint.normalizedBaseURL(from: baseURLString) else {
+            return (.empty, false)
+        }
+        let trimmedModelID = modelID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedModelID.isEmpty else {
+            return (.empty, false)
+        }
+
+        let cacheKey = catalogCacheKey(baseURL: baseURL, modelID: trimmedModelID)
+        if forceRefresh {
+            speechModelCatalogCache.removeValue(forKey: cacheKey)
+            languageVoiceSelectionCache.removeValues(withKeyPrefix: "\(cacheKey)|")
+        } else if let cached = speechModelCatalogCache.value(forKey: cacheKey) {
+            return (cached, true)
+        }
+
+        let speechModelsURL = LocalMLXAudioEndpoint.speechModelsURL(baseURL: baseURL)
+        let primaryAttempt = await fetchSpeechCatalog(
+            from: speechModelsURL,
+            modelID: trimmedModelID,
+            session: session,
+            apiKey: apiKey
+        )
+
+        switch primaryAttempt {
+        case .cancelled:
+            return (.empty, false)
+        case .transportError:
+            return (.empty, false)
+        case .success(let parsed) where !parsed.voices.isEmpty || !parsed.responseFormats.isEmpty:
+            speechModelCatalogCache.setValue(parsed, forKey: cacheKey)
+            return (parsed, true)
+        case .success:
+            let fallbackAttempt = await fetchSpeechCatalog(
+                from: LocalMLXAudioEndpoint.modelsURL(baseURL: baseURL),
+                modelID: trimmedModelID,
+                session: session,
+                apiKey: apiKey
+            )
+            switch fallbackAttempt {
+            case .cancelled:
+                return (.empty, false)
+            case .success(let fallbackParsed) where !fallbackParsed.voices.isEmpty || !fallbackParsed.responseFormats.isEmpty:
+                speechModelCatalogCache.setValue(fallbackParsed, forKey: cacheKey)
+                return (fallbackParsed, true)
+            default:
+                speechModelCatalogCache.setValue(.empty, forKey: cacheKey)
+                return (.empty, true)
+            }
+        case .httpError(let statusCode):
+            if statusCode == 401 || statusCode == 403 {
+                return (.empty, false)
+            }
+            let fallbackAttempt = await fetchSpeechCatalog(
+                from: LocalMLXAudioEndpoint.modelsURL(baseURL: baseURL),
+                modelID: trimmedModelID,
+                session: session,
+                apiKey: apiKey
+            )
+            switch fallbackAttempt {
+            case .success(let fallbackParsed):
+                speechModelCatalogCache.setValue(fallbackParsed, forKey: cacheKey)
+                return (fallbackParsed, true)
+            default:
+                return (.empty, false)
+            }
+        }
+    }
+
+    nonisolated private static func extractStringValues(from raw: Any?) -> [String] {
+        if let array = raw as? [Any] {
+            return array.compactMap { item in
+                if let str = item as? String {
+                    let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
+                    return trimmed.isEmpty ? nil : trimmed
+                }
+                if let dict = item as? [String: Any] {
+                    let candidate = (dict["id"] as? String) ?? (dict["name"] as? String)
+                    if let trimmed = candidate?.trimmingCharacters(in: .whitespacesAndNewlines),
+                       !trimmed.isEmpty {
+                        return trimmed
+                    }
+                }
+                return nil
+            }
+        }
+        if let dict = raw as? [String: Any] {
+            return extractStringValues(from: dict["values"])
+        }
+        return []
+    }
+
+    nonisolated private static func normalizedSortedVoices(_ rawVoices: [String]) -> [String] {
+        var seen = Set<String>()
+        var unique: [String] = []
+        for raw in rawVoices {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            if seen.insert(trimmed).inserted {
+                unique.append(trimmed)
+            }
+        }
+        return unique.sorted { lhs, rhs in
+            let comparison = lhs.localizedCaseInsensitiveCompare(rhs)
+            if comparison != .orderedSame {
+                return comparison == .orderedAscending
+            }
+            return lhs < rhs
+        }
+    }
+
+    nonisolated private static func parseSpeechModelCatalogEntry(
+        from data: Data,
+        modelID: String
+    ) -> SpeechModelCatalogEntry {
+        guard let json = try? JSONSerialization.jsonObject(with: data) else {
+            return .empty
+        }
+
+        let models: [[String: Any]]
+        if let dict = json as? [String: Any], let dataArray = dict["data"] as? [[String: Any]] {
+            models = dataArray
+        } else if let dict = json as? [String: Any], let modelsArray = dict["models"] as? [[String: Any]] {
+            models = modelsArray
+        } else if let array = json as? [[String: Any]] {
+            models = array
+        } else {
+            return .empty
+        }
+
+        let trimmedModelID = modelID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let modelEntry = models.first(where: { ($0["id"] as? String) == trimmedModelID })
+            ?? models.first(where: { item in
+                guard let id = item["id"] as? String else { return false }
+                return id.caseInsensitiveCompare(trimmedModelID) == .orderedSame
+            }) else {
+            return .empty
+        }
+
+        var parameterContainers: [[String: Any]] = []
+        if let modalities = modelEntry["output_modalities"] as? [[String: Any]] {
+            for modality in modalities {
+                if let supportedParameters = modality["supported_parameters"] as? [String: Any] {
+                    parameterContainers.append(supportedParameters)
+                }
+            }
+        }
+        if let supportedParameters = modelEntry["supported_parameters"] as? [String: Any] {
+            parameterContainers.append(supportedParameters)
+        }
+
+        var responseFormats: [String] = []
+        var voices: [String] = []
+        for supportedParameters in parameterContainers {
+            responseFormats.append(contentsOf: extractStringValues(from: supportedParameters["response_format"]))
+            voices.append(contentsOf: extractStringValues(from: supportedParameters["voice"]))
+            voices.append(contentsOf: extractStringValues(from: supportedParameters["voices"]))
+        }
+        if voices.isEmpty {
+            voices.append(contentsOf: extractStringValues(from: modelEntry["voices"]))
+        }
+
+        var seenFormats = Set<String>()
+        let uniqueFormats = responseFormats.filter { seenFormats.insert($0.lowercased()).inserted }
+        let sortedVoices = normalizedSortedVoices(voices)
+        return SpeechModelCatalogEntry(responseFormats: uniqueFormats, voices: sortedVoices)
+    }
+
+    nonisolated private static func playableResponseFormats(from discovered: [String]) -> [String] {
+        let lowercased = Set(
+            discovered.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+        )
+        var result: [String] = []
+        if lowercased.contains("wav") {
+            result.append("wav")
+        }
+        if lowercased.contains("mp3") {
+            result.append("mp3")
+        }
+        return result
+    }
+
+    nonisolated private static func resolveCloudSpeechParameters(
+        text: String,
+        baseURLString: String,
+        modelID: String,
+        configuredVoice: String?,
+        session: URLSession,
+        apiKey: String?,
+        preferredLanguageCode: String?,
+        voiceLock: ResponseVoiceLock?
+    ) async -> ResolvedCloudSpeechParameters {
+        let outcome = await discoverSpeechModelCatalog(
+            baseURLString: baseURLString,
+            modelID: modelID,
+            session: session,
+            apiKey: apiKey
+        )
+        let catalog = outcome.entry
+        let playable = playableResponseFormats(from: catalog.responseFormats)
+        let responseFormats = playable.isEmpty ? ["wav", "mp3"] : playable
+
+        let catalogKey = normalizedCatalogKey(baseURLString: baseURLString, modelID: modelID)
+        let deterministicLanguageVoice = autoSelectVoice(
+            for: text,
+            catalogKey: catalogKey,
+            availableVoices: catalog.voices,
+            preferredLanguageCode: preferredLanguageCode
+        )
+        let automaticVoice: String?
+        if let voiceLock {
+            automaticVoice = voiceLock.resolve(deterministicLanguageVoice)
+        } else {
+            automaticVoice = deterministicLanguageVoice
+        }
+
+        let trimmedConfiguredVoice = configuredVoice?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let trimmedConfiguredVoice, !trimmedConfiguredVoice.isEmpty {
+            return ResolvedCloudSpeechParameters(
+                responseFormats: responseFormats,
+                voice: trimmedConfiguredVoice,
+                fallbackVoice: automaticVoice,
+                isExplicitVoice: true
+            )
+        }
+
+        return ResolvedCloudSpeechParameters(
+            responseFormats: responseFormats,
+            voice: automaticVoice,
+            fallbackVoice: nil,
+            isExplicitVoice: false
+        )
+    }
+
+    nonisolated private static func parseSupportedCloudTTSVoice(
+        _ voice: String
+    ) -> ParsedCloudTTSVoice? {
+        let trimmed = voice.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count > 3 else {
+            return nil
+        }
+        let lowered = trimmed.lowercased()
+        for code in supportedCloudTTSLanguageCodes {
+            if lowered.hasSuffix("_\(code)") || lowered.hasSuffix("-\(code)") {
+                let personEndIndex = trimmed.index(trimmed.endIndex, offsetBy: -(code.count + 1))
+                let person = String(trimmed[..<personEndIndex])
+                guard !person.isEmpty else {
+                    return nil
+                }
+                return ParsedCloudTTSVoice(person: person, languageCode: code)
+            }
+        }
+        return nil
+    }
+
+    nonisolated private static func selectMultilingualVoicePerson(
+        from sortedVoices: [String]
+    ) -> CloudVoicePerson? {
+        var variantsByPersonKey: [String: [String: String]] = [:]
+        for voice in sortedVoices {
+            guard let parsed = parseSupportedCloudTTSVoice(voice) else {
+                continue
+            }
+            let personKey = parsed.person.lowercased()
+            if variantsByPersonKey[personKey]?[parsed.languageCode] == nil {
+                variantsByPersonKey[personKey, default: [:]][parsed.languageCode] = voice
+            }
+        }
+
+        let qualifyingEntries = variantsByPersonKey.compactMap { personKey, variants -> (personKey: String, variants: [String: String])? in
+            guard variants.count >= minimumMultilingualVoiceVariantCount else {
+                return nil
+            }
+            return (personKey: personKey, variants: variants)
+        }.sorted { lhs, rhs in
+            if lhs.variants.count != rhs.variants.count {
+                return lhs.variants.count > rhs.variants.count
+            }
+            let comparison = lhs.personKey.localizedCaseInsensitiveCompare(rhs.personKey)
+            if comparison != .orderedSame {
+                return comparison == .orderedAscending
+            }
+            return lhs.personKey < rhs.personKey
+        }
+
+        guard let selected = qualifyingEntries.first,
+              let defaultVoice = selected.variants["de"]
+                ?? normalizedSortedVoices(Array(selected.variants.values)).first else {
+            return nil
+        }
+
+        return CloudVoicePerson(variants: selected.variants, defaultVoice: defaultVoice)
+    }
+
+    nonisolated private static func normalizeSupportedLanguageCode(_ rawCode: String) -> String? {
+        let trimmed = rawCode.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !trimmed.isEmpty, trimmed != "und" else {
+            return nil
+        }
+        let baseCode: String
+        if let separatorIndex = trimmed.firstIndex(where: { $0 == "-" || $0 == "_" }) {
+            let prefix = String(trimmed[..<separatorIndex])
+            baseCode = prefix.isEmpty ? trimmed : prefix
+        } else {
+            baseCode = trimmed
+        }
+        return supportedCloudTTSLanguageCodes.contains(baseCode) ? baseCode : nil
+    }
+
+    nonisolated static func detectSupportedLanguageCode(for text: String) -> String? {
+        let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedText.isEmpty else {
+            return nil
+        }
+        if let dominantLanguage = NLLanguageRecognizer.dominantLanguage(for: trimmedText),
+           dominantLanguage != .undetermined,
+           let normalizedCode = normalizeSupportedLanguageCode(dominantLanguage.rawValue) {
+            return normalizedCode
+        }
+        let precomposed = trimmedText.precomposedStringWithCanonicalMapping
+        if precomposed.range(of: "\\p{Cyrillic}", options: .regularExpression) != nil {
+            // Ukrainian-specific Cyrillic letters: і, ї, є, ґ (lowercase & uppercase).
+            if precomposed.range(
+                of: "[\u{0456}\u{0457}\u{0454}\u{0491}\u{0406}\u{0407}\u{0404}\u{0490}]",
+                options: .regularExpression
+            ) != nil {
+                return "uk"
+            }
+            return "ru"
+        }
+        if precomposed.range(of: "[äöüÄÖÜß\u{1E9E}]", options: .regularExpression) != nil {
+            return "de"
+        }
+        return nil
+    }
+
+    nonisolated private static func autoSelectVoice(
+        for text: String,
+        catalogKey: String?,
+        availableVoices: [String],
+        preferredLanguageCode: String? = nil
+    ) -> String? {
+        let sortedVoices = normalizedSortedVoices(availableVoices)
+        guard let fixedFallbackVoice = sortedVoices.first else {
+            return nil
+        }
+        let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedPreferredLanguageCode = preferredLanguageCode?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let nonEmptyPreferredLanguageCode = (trimmedPreferredLanguageCode?.isEmpty == false)
+            ? trimmedPreferredLanguageCode
+            : nil
+
+        if let voicePerson = selectMultilingualVoicePerson(from: sortedVoices) {
+            let language: String?
+            if let nonEmptyPreferredLanguageCode {
+                language = normalizeSupportedLanguageCode(nonEmptyPreferredLanguageCode)
+            } else {
+                language = detectSupportedLanguageCode(for: trimmedText)
+            }
+            return voicePerson.voice(forLanguageCode: language)
+        }
+
+        let rawCode: String
+        if let nonEmptyPreferredLanguageCode {
+            rawCode = nonEmptyPreferredLanguageCode.lowercased()
+        } else {
+            guard !trimmedText.isEmpty,
+                  let dominantLanguage = NLLanguageRecognizer.dominantLanguage(for: trimmedText),
+                  dominantLanguage != .undetermined else {
+                return fixedFallbackVoice
+            }
+            rawCode = dominantLanguage.rawValue
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased()
+        }
+        guard !rawCode.isEmpty, rawCode != "und" else {
+            return fixedFallbackVoice
+        }
+
+        let langCacheKey = catalogKey.map { "\($0)|\(rawCode)" }
+        if let langCacheKey,
+           let cachedVoice = languageVoiceSelectionCache.value(forKey: langCacheKey),
+           sortedVoices.contains(cachedVoice) {
+            return cachedVoice
+        }
+
+        var languageCodes: [String]
+        let baseCode: String
+        if let separatorIndex = rawCode.firstIndex(where: { $0 == "-" || $0 == "_" }) {
+            let prefix = String(rawCode[..<separatorIndex])
+            baseCode = prefix.isEmpty ? rawCode : prefix
+            languageCodes = prefix.isEmpty ? [rawCode] : [rawCode, prefix]
+        } else {
+            baseCode = rawCode
+            languageCodes = [rawCode]
+        }
+        if baseCode == "uk" && !languageCodes.contains("ru") {
+            languageCodes.append("ru")
+        }
+
+        for code in languageCodes {
+            let underscoreSuffix = "_\(code)"
+            let hyphenSuffix = "-\(code)"
+            if let matched = sortedVoices.first(where: { voice in
+                let lowered = voice.lowercased()
+                return lowered.hasSuffix(underscoreSuffix) || lowered.hasSuffix(hyphenSuffix)
+            }) {
+                if let langCacheKey {
+                    languageVoiceSelectionCache.setValue(matched, forKey: langCacheKey)
+                }
+                return matched
+            }
+        }
+
+        if let langCacheKey {
+            languageVoiceSelectionCache.setValue(fixedFallbackVoice, forKey: langCacheKey)
+        }
+        return fixedFallbackVoice
+    }
+
+    nonisolated private static func isVoiceRejectionError(_ error: Error) -> Bool {
+        guard let ttsError = error as? LocalMLXAudioTTSError else {
+            return false
+        }
+        let loweredMessage = ttsError.message.lowercased()
+        if loweredMessage.contains("voice") {
+            return (400...499).contains(ttsError.code)
+                || ttsError.code == LocalMLXAudioTTSError.httpFailureCode
+        }
+        return (400...499).contains(ttsError.code)
+            && ttsError.code != 401
+            && ttsError.code != 403
+            && ttsError.code != 429
+    }
+
+    nonisolated private static func requestCloudOrLocalSpeechWAV(
+        text: String,
+        baseURLString: String,
+        modelID: String,
+        configuredVoice: String?,
+        session: URLSession,
+        apiKey: String?,
+        usesCloud: Bool,
+        preferredLanguageCode: String?,
+        voiceLock: ResponseVoiceLock? = nil
+    ) async throws -> (Data, Int, URL) {
+        guard usesCloud else {
+            return try await requestSpeechWAV(
+                text: text,
+                baseURLString: baseURLString,
+                modelID: modelID,
+                voice: configuredVoice,
+                session: session,
+                apiKey: apiKey,
+                usesPiper: true,
+                responseFormats: ["wav"]
+            )
+        }
+
+        let params = await resolveCloudSpeechParameters(
+            text: text,
+            baseURLString: baseURLString,
+            modelID: modelID,
+            configuredVoice: configuredVoice,
+            session: session,
+            apiKey: apiKey,
+            preferredLanguageCode: preferredLanguageCode,
+            voiceLock: voiceLock
+        )
+
+        do {
+            return try await requestSpeechWAV(
+                text: text,
+                baseURLString: baseURLString,
+                modelID: modelID,
+                voice: params.voice,
+                session: session,
+                apiKey: apiKey,
+                usesPiper: false,
+                responseFormats: params.responseFormats
+            )
+        } catch {
+            guard !Task.isCancelled,
+                  !isCancellationError(error),
+                  params.isExplicitVoice,
+                  let primaryVoice = params.voice,
+                  let fallbackVoice = params.fallbackVoice,
+                  fallbackVoice.caseInsensitiveCompare(primaryVoice) != .orderedSame,
+                  isVoiceRejectionError(error) else {
+                throw error
+            }
+
+            print("[LocalMLXAudio TTS] Voice '\(primaryVoice)' rejected (\(error.localizedDescription)); retrying once with deterministic language voice '\(fallbackVoice)'.")
+            if let baseURL = LocalMLXAudioEndpoint.normalizedBaseURL(from: baseURLString) {
+                logTTSEvent(
+                    event: "voice.local_mlx_audio.tts_voice_fallback",
+                    endpointURL: LocalMLXAudioEndpoint.speechURL(baseURL: baseURL),
+                    modelID: modelID.trimmingCharacters(in: .whitespacesAndNewlines),
+                    statusCode: (error as? LocalMLXAudioTTSError)?.code,
+                    errorMessage: "voice '\(primaryVoice)' -> '\(fallbackVoice)': \(error.localizedDescription)"
+                )
+            }
+
+            return try await requestSpeechWAV(
+                text: text,
+                baseURLString: baseURLString,
+                modelID: modelID,
+                voice: fallbackVoice,
+                session: session,
+                apiKey: apiKey,
+                usesPiper: false,
+                responseFormats: params.responseFormats
+            )
+        }
+    }
+
     nonisolated private static func requestSpeechWAV(
         text: String,
         baseURLString: String,
         modelID: String,
         voice: String?,
-        session: URLSession
+        session: URLSession,
+        apiKey: String? = nil,
+        usesPiper: Bool = true,
+        responseFormats: [String] = ["wav"]
     ) async throws -> (Data, Int, URL) {
+        // Piper renders speech locally from a ~60 MB voice model. When it is installed the
+        // mlx-audio server is no longer asked for speech at all, which keeps the 0.6B Qwen3-TTS
+        // model (≈1.2 GB) out of memory. Falls back to the HTTP path below when Piper is missing.
+        if usesPiper, let piperWAV = try await requestSpeechWAVWithPiper(text: text) {
+            return (piperWAV, 200, URL(fileURLWithPath: "/piper"))
+        }
+
         guard let baseURL = LocalMLXAudioEndpoint.normalizedBaseURL(from: baseURLString) else {
             throw LocalMLXAudioTTSError(
                 code: -100,
@@ -468,132 +1459,164 @@ final class LocalMLXAudioTTSClient: OpenClickyTTSClient {
         }
 
         let endpointURL = LocalMLXAudioEndpoint.speechURL(baseURL: baseURL)
-        var payload: [String: Any] = [
-            "model": trimmedModelID,
-            "input": text,
-            "speed": 1.0
-        ]
-        if let trimmedVoice = voice?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !trimmedVoice.isEmpty {
-            payload["voice"] = trimmedVoice
-        }
+        let trimmedAPIKey = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let formats = responseFormats.isEmpty ? ["wav"] : responseFormats
+        var lastHTTPFailure: (statusCode: Int, message: String)?
 
-        let requestBody = try JSONSerialization.data(withJSONObject: payload)
-        let makeRequest: () -> URLRequest = {
-            var request = URLRequest(url: endpointURL)
-            request.httpMethod = "POST"
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.setValue("audio/wav", forHTTPHeaderField: "Accept")
-            request.httpBody = requestBody
-            return request
-        }
-
-        let responsePair: (Data, URLResponse)
-        do {
-            responsePair = try await session.data(for: makeRequest())
-        } catch {
-            if Task.isCancelled || isCancellationError(error) {
-                throw CancellationError()
+        for format in formats {
+            var payload: [String: Any] = [
+                "model": trimmedModelID,
+                "input": text,
+                "speed": 1.0,
+                "response_format": format
+            ]
+            if let trimmedVoice = voice?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !trimmedVoice.isEmpty {
+                payload["voice"] = trimmedVoice
             }
-            if let retryCode = retryableClosedConnectionErrorCode(for: error) {
-                print("[LocalMLXAudio TTS] POST \(endpointURL.absoluteString) model=\(trimmedModelID) failed with error \(retryCode) (\(error.localizedDescription)); retrying once after 1s.")
-                logTTSEvent(
-                    event: "voice.local_mlx_audio.tts_retry",
-                    endpointURL: endpointURL,
-                    modelID: trimmedModelID,
-                    statusCode: nil,
-                    errorMessage: "error \(retryCode): \(error.localizedDescription)"
-                )
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
-                if Task.isCancelled {
+
+            let requestBody = try JSONSerialization.data(withJSONObject: payload)
+            let acceptHeader = format.lowercased() == "mp3" ? "audio/mpeg" : "audio/wav"
+            let makeRequest: () -> URLRequest = {
+                var request = URLRequest(url: endpointURL)
+                request.httpMethod = "POST"
+                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                request.setValue(acceptHeader, forHTTPHeaderField: "Accept")
+                if let trimmedAPIKey, !trimmedAPIKey.isEmpty {
+                    request.setValue("Bearer \(trimmedAPIKey)", forHTTPHeaderField: "Authorization")
+                }
+                request.httpBody = requestBody
+                return request
+            }
+
+            let responsePair: (Data, URLResponse)
+            do {
+                responsePair = try await session.data(for: makeRequest())
+            } catch {
+                if Task.isCancelled || isCancellationError(error) {
                     throw CancellationError()
                 }
-                do {
-                    responsePair = try await session.data(for: makeRequest())
-                } catch let retryError {
-                    if Task.isCancelled || isCancellationError(retryError) {
+                if let retryCode = retryableClosedConnectionErrorCode(for: error) {
+                    print("[LocalMLXAudio TTS] POST \(endpointURL.absoluteString) model=\(trimmedModelID) failed with error \(retryCode) (\(error.localizedDescription)); retrying once after 1s.")
+                    logTTSEvent(
+                        event: "voice.local_mlx_audio.tts_retry",
+                        endpointURL: endpointURL,
+                        modelID: trimmedModelID,
+                        statusCode: nil,
+                        errorMessage: "error \(retryCode): \(error.localizedDescription)"
+                    )
+                    try? await Task.sleep(nanoseconds: 1_000_000_000)
+                    if Task.isCancelled {
                         throw CancellationError()
                     }
-                    if let secondClosedCode = retryableClosedConnectionErrorCode(for: retryError) {
-                        let message = "Local mlx-audio TTS request failed (\(endpointURL.absoluteString)): the server accepted the connection but closed it without a valid HTTP answer (error \(secondClosedCode))."
-                        print("[LocalMLXAudio TTS] POST \(endpointURL.absoluteString) model=\(trimmedModelID) failed: \(message)")
+                    do {
+                        responsePair = try await session.data(for: makeRequest())
+                    } catch let retryError {
+                        if Task.isCancelled || isCancellationError(retryError) {
+                            throw CancellationError()
+                        }
+                        if let secondClosedCode = retryableClosedConnectionErrorCode(for: retryError) {
+                            let message = "Local mlx-audio TTS request failed (\(endpointURL.absoluteString)): the server accepted the connection but closed it without a valid HTTP answer (error \(secondClosedCode))."
+                            print("[LocalMLXAudio TTS] POST \(endpointURL.absoluteString) model=\(trimmedModelID) failed: \(message)")
+                            logTTSEvent(
+                                event: "voice.local_mlx_audio.tts_failed",
+                                endpointURL: endpointURL,
+                                modelID: trimmedModelID,
+                                statusCode: nil,
+                                errorMessage: message
+                            )
+                            throw LocalMLXAudioTTSError(
+                                code: LocalMLXAudioTTSError.httpFailureCode,
+                                message: message
+                            )
+                        }
+                        print("[LocalMLXAudio TTS] POST \(endpointURL.absoluteString) model=\(trimmedModelID) failed: \(retryError.localizedDescription)")
                         logTTSEvent(
                             event: "voice.local_mlx_audio.tts_failed",
                             endpointURL: endpointURL,
                             modelID: trimmedModelID,
                             statusCode: nil,
-                            errorMessage: message
+                            errorMessage: retryError.localizedDescription
                         )
                         throw LocalMLXAudioTTSError(
                             code: LocalMLXAudioTTSError.httpFailureCode,
-                            message: message
+                            message: "Local mlx-audio TTS request failed (\(endpointURL.absoluteString)): \(retryError.localizedDescription)"
                         )
                     }
-                    print("[LocalMLXAudio TTS] POST \(endpointURL.absoluteString) model=\(trimmedModelID) failed: \(retryError.localizedDescription)")
+                } else {
+                    print("[LocalMLXAudio TTS] POST \(endpointURL.absoluteString) model=\(trimmedModelID) failed: \(error.localizedDescription)")
                     logTTSEvent(
                         event: "voice.local_mlx_audio.tts_failed",
                         endpointURL: endpointURL,
                         modelID: trimmedModelID,
                         statusCode: nil,
-                        errorMessage: retryError.localizedDescription
+                        errorMessage: error.localizedDescription
                     )
                     throw LocalMLXAudioTTSError(
                         code: LocalMLXAudioTTSError.httpFailureCode,
-                        message: "Local mlx-audio TTS request failed (\(endpointURL.absoluteString)): \(retryError.localizedDescription)"
+                        message: "Local mlx-audio TTS request failed (\(endpointURL.absoluteString)): \(error.localizedDescription)"
                     )
                 }
-            } else {
-                print("[LocalMLXAudio TTS] POST \(endpointURL.absoluteString) model=\(trimmedModelID) failed: \(error.localizedDescription)")
-                logTTSEvent(
-                    event: "voice.local_mlx_audio.tts_failed",
-                    endpointURL: endpointURL,
-                    modelID: trimmedModelID,
-                    statusCode: nil,
-                    errorMessage: error.localizedDescription
-                )
+            }
+            let (data, response) = responsePair
+
+            guard let httpResponse = response as? HTTPURLResponse else {
                 throw LocalMLXAudioTTSError(
-                    code: LocalMLXAudioTTSError.httpFailureCode,
-                    message: "Local mlx-audio TTS request failed (\(endpointURL.absoluteString)): \(error.localizedDescription)"
+                    code: -103,
+                    message: "Local mlx-audio TTS returned an invalid HTTP response."
                 )
             }
-        }
-        let (data, response) = responsePair
 
-        guard let httpResponse = response as? HTTPURLResponse else {
-            throw LocalMLXAudioTTSError(
-                code: -103,
-                message: "Local mlx-audio TTS returned an invalid HTTP response."
-            )
-        }
-
-        print("[LocalMLXAudio TTS] POST \(endpointURL.absoluteString) model=\(trimmedModelID) status=\(httpResponse.statusCode) bytes=\(data.count)")
-        logTTSEvent(
-            event: (200...299).contains(httpResponse.statusCode)
-                ? "voice.local_mlx_audio.tts_response"
-                : "voice.local_mlx_audio.tts_http_error",
-            endpointURL: endpointURL,
-            modelID: trimmedModelID,
-            statusCode: httpResponse.statusCode,
-            errorMessage: (200...299).contains(httpResponse.statusCode)
+            let isSuccess = (200...299).contains(httpResponse.statusCode)
+            let serverErrorMessage = isSuccess
                 ? nil
                 : LocalMLXAudioEndpoint.extractServerErrorMessage(from: data, statusCode: httpResponse.statusCode)
-        )
 
-        guard (200...299).contains(httpResponse.statusCode) else {
+            print("[LocalMLXAudio TTS] POST \(endpointURL.absoluteString) model=\(trimmedModelID) format=\(format) status=\(httpResponse.statusCode) bytes=\(data.count)")
+            logTTSEvent(
+                event: isSuccess
+                    ? "voice.local_mlx_audio.tts_response"
+                    : "voice.local_mlx_audio.tts_http_error",
+                endpointURL: endpointURL,
+                modelID: trimmedModelID,
+                statusCode: httpResponse.statusCode,
+                errorMessage: serverErrorMessage
+            )
+
+            if isSuccess {
+                guard !data.isEmpty else {
+                    throw LocalMLXAudioTTSError(
+                        code: -104,
+                        message: "Local mlx-audio TTS returned empty WAV audio."
+                    )
+                }
+                return (data, httpResponse.statusCode, endpointURL)
+            }
+
+            let errorMessage = serverErrorMessage
+                ?? LocalMLXAudioEndpoint.extractServerErrorMessage(from: data, statusCode: httpResponse.statusCode)
+            if httpResponse.statusCode == 400 || httpResponse.statusCode == 422 {
+                lastHTTPFailure = (httpResponse.statusCode, errorMessage)
+                continue
+            }
+
             throw LocalMLXAudioTTSError(
                 code: httpResponse.statusCode,
-                message: LocalMLXAudioEndpoint.extractServerErrorMessage(from: data, statusCode: httpResponse.statusCode)
+                message: errorMessage
             )
         }
 
-        guard !data.isEmpty else {
+        if let lastHTTPFailure {
             throw LocalMLXAudioTTSError(
-                code: -104,
-                message: "Local mlx-audio TTS returned empty WAV audio."
+                code: lastHTTPFailure.statusCode,
+                message: lastHTTPFailure.message
             )
         }
 
-        return (data, httpResponse.statusCode, endpointURL)
+        throw LocalMLXAudioTTSError(
+            code: LocalMLXAudioTTSError.httpFailureCode,
+            message: "TTS request failed with no response formats."
+        )
     }
 
     nonisolated private static func logTTSEvent(

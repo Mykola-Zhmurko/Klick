@@ -14,11 +14,10 @@ nonisolated enum OpenClickyAnswerMode: String, CaseIterable, Identifiable {
     case voiceOnly
 
     var id: String { rawValue }
-
     var label: String {
         switch self {
         case .automatic: return "Automatic (match input)"
-        case .textOnly: return "Text only"
+        case .textOnly: return "Text only"  
         case .voiceOnly: return "Voice only"
         }
     }
@@ -44,6 +43,19 @@ nonisolated enum AppBundleConfiguration {
     static let userLocalAudioTTSModelIDDefaultsKey = "openClickyLocalAudioTTSModelID"
     static let userLocalAudioTTSVoiceDefaultsKey = "openClickyLocalAudioTTSVoice"
     static let userLocalAudioSTTModelIDDefaultsKey = "openClickyLocalAudioSTTModelID"
+    static let userLocalAudioSTTLanguageDefaultsKey = "openClickyLocalAudioSTTLanguage"
+    static let userCloudTTSBaseURLDefaultsKey = "openClickyCloudTTSBaseURL"
+    static let userCloudTTSModelIDDefaultsKey = "openClickyCloudTTSModelID"
+    static let userCloudTTSVoiceDefaultsKey = "openClickyCloudTTSVoice"
+    static let userCloudTTSAPIKeyDefaultsKey = "openClickyCloudTTSAPIKey"
+    static let userCloudSTTBaseURLDefaultsKey = "openClickyCloudSTTBaseURL"
+    static let userCloudSTTModelIDDefaultsKey = "openClickyCloudSTTModelID"
+    static let userCloudSTTAPIKeyDefaultsKey = "openClickyCloudSTTAPIKey"
+    static let userLocalEndpointTTSBaseURLDefaultsKey = "openClickyLocalEndpointTTSBaseURL"
+    static let userLocalEndpointTTSModelIDDefaultsKey = "openClickyLocalEndpointTTSModelID"
+    static let userLocalEndpointSTTBaseURLDefaultsKey = "openClickyLocalEndpointSTTBaseURL"
+    static let userLocalEndpointSTTModelIDDefaultsKey = "openClickyLocalEndpointSTTModelID"
+    static let defaultLocalAudioSTTLanguage = "de"
     static let defaultLocalAudioHost = "127.0.0.1"
     static let defaultLocalAudioPort = 8010
     static let defaultLocalAudioBaseURL = "http://127.0.0.1:8010"
@@ -67,6 +79,7 @@ nonisolated enum AppBundleConfiguration {
     static let userAppSubtextFontSizeDefaultsKey = "openClickyAppSubtextFontSize"
     static let userAppLineSpacingDefaultsKey = "openClickyAppLineSpacing"
     static let userAppBoldTextDefaultsKey = "openClickyAppBoldTextEnabled"
+    static let userInterfaceTextSizeDefaultsKey = "openClickyInterfaceTextSize"
     static let userCodexAgentAPIKeyDefaultsKey = "openClickyCodexAgentAPIKey"
     static let userAssemblyAIAPIKeyDefaultsKey = "openClickyAssemblyAIAPIKey"
     static let userDeepgramAPIKeyDefaultsKey = "openClickyDeepgramAPIKey"
@@ -97,12 +110,14 @@ nonisolated enum AppBundleConfiguration {
     static let userThemeDefaultsKey = "openClickyThemeAppearance"
     /// Hold push-to-talk and circle a region while speaking.
     static let userCircleWhileTalkingEnabledDefaultsKey = "openClickyCircleWhileTalkingEnabled"
-    /// When true (default), sample only while the primary mouse button is dragged during PTT hold.
-    /// When false, any mouse movement while holding the key draws.
+    /// When true, sample only while the primary mouse button is dragged during PTT hold.
+    /// When false (default), any mouse movement while holding the key draws — no click needed.
     static let userCircleWhileTalkingRequireClickDefaultsKey = "openClickyCircleWhileTalkingRequireClick"
     static let appGroupIdentifier = "group.com.jkneen.openclicky"
 
     static func registerDefaults() {
+        // Theme setting removed; follow the macOS system appearance again.
+        UserDefaults.standard.removeObject(forKey: userThemeDefaultsKey)
         UserDefaults.standard.register(defaults: [
             userAgentCompletionVoiceEnabledDefaultsKey: true,
             userWidgetsEnabledDefaultsKey: true,
@@ -110,7 +125,7 @@ nonisolated enum AppBundleConfiguration {
             userWidgetsIncludeMemorySnippetsDefaultsKey: true,
             userWidgetsIncludeFocusedAppContextDefaultsKey: true,
             userCircleWhileTalkingEnabledDefaultsKey: true,
-            userCircleWhileTalkingRequireClickDefaultsKey: true
+            userCircleWhileTalkingRequireClickDefaultsKey: false
         ])
     }
 
@@ -119,12 +134,10 @@ nonisolated enum AppBundleConfiguration {
     }
 
     static func isCircleWhileTalkingRequireClickEnabled() -> Bool {
-        // Default click-and-drag: only true when the key is missing, or when
-        // the user explicitly left it on. Users who previously saved false keep that.
-        if UserDefaults.standard.object(forKey: userCircleWhileTalkingRequireClickDefaultsKey) == nil {
-            return true
-        }
-        return userDefaultsBool(forKey: userCircleWhileTalkingRequireClickDefaultsKey, defaultValue: true)
+        // Hands-free by default: holding push-to-talk and moving the mouse is
+        // enough to draw the selection. Click-and-drag only when a user
+        // explicitly switched it on.
+        userDefaultsBool(forKey: userCircleWhileTalkingRequireClickDefaultsKey, defaultValue: false)
     }
 
     static func anthropicAPIKey() -> String? {
@@ -328,6 +341,50 @@ nonisolated enum AppBundleConfiguration {
         ?? "cedar"
     }
 
+    static func cloudTTSBaseURL() -> String? {
+        userDefaultsValue(forKey: userCloudTTSBaseURLDefaultsKey)
+    }
+
+    static func cloudTTSModelID() -> String? {
+        userDefaultsValue(forKey: userCloudTTSModelIDDefaultsKey)
+    }
+
+    static func cloudTTSVoice() -> String? {
+        userDefaultsValue(forKey: userCloudTTSVoiceDefaultsKey)
+    }
+
+    static func cloudTTSAPIKey() -> String? {
+        userDefaultsValue(forKey: userCloudTTSAPIKeyDefaultsKey)
+    }
+
+    static func cloudSTTBaseURL() -> String? {
+        userDefaultsValue(forKey: userCloudSTTBaseURLDefaultsKey)
+    }
+
+    static func cloudSTTModelID() -> String? {
+        userDefaultsValue(forKey: userCloudSTTModelIDDefaultsKey)
+    }
+
+    static func cloudSTTAPIKey() -> String? {
+        userDefaultsValue(forKey: userCloudSTTAPIKeyDefaultsKey)
+    }
+
+    static func localEndpointTTSBaseURL() -> String? {
+        userDefaultsValue(forKey: userLocalEndpointTTSBaseURLDefaultsKey)
+    }
+
+    static func localEndpointTTSModelID() -> String? {
+        userDefaultsValue(forKey: userLocalEndpointTTSModelIDDefaultsKey)
+    }
+
+    static func localEndpointSTTBaseURL() -> String? {
+        userDefaultsValue(forKey: userLocalEndpointSTTBaseURLDefaultsKey)
+    }
+
+    static func localEndpointSTTModelID() -> String? {
+        userDefaultsValue(forKey: userLocalEndpointSTTModelIDDefaultsKey)
+    }
+
     /// Selected playback engine — defaults to "local_mlx_audio".
     static func ttsProviderRaw() -> String {
         userDefaultsValue(forKey: userTTSProviderDefaultsKey) ?? "local_mlx_audio"
@@ -469,11 +526,29 @@ nonisolated enum AppBundleConfiguration {
 
     /// Model ID used for local mlx-audio STT (`POST /v1/audio/transcriptions`).
     static func localAudioSTTModelID() -> String {
-        userDefaultsValue(forKey: userLocalAudioSTTModelIDDefaultsKey) ?? stringValue(
+        let resolved = userDefaultsValue(forKey: userLocalAudioSTTModelIDDefaultsKey) ?? stringValue(
             forKey: "LocalAudioSTTModelID",
             environmentKeys: ["OPENCLICKY_LOCAL_AUDIO_STT_MODEL"]
         ) ?? localDevelopmentEnvironmentValue(forKey: "OPENCLICKY_LOCAL_AUDIO_STT_MODEL")
         ?? defaultLocalAudioSTTModelID
+        // whisper-small-mlx ships without preprocessor_config.json / tokenizer, so the
+        // mlx-audio STT server answers "Processor not found". Fall back to the model
+        // whose repo carries the tokenizer the loader needs.
+        if resolved == "mlx-community/whisper-small-mlx" {
+            return defaultLocalAudioSTTModelID
+        }
+        return resolved
+    }
+
+    /// ISO-639-1 language handed to the local STT request, so the engine cannot guess wrong.
+    static func localAudioSTTLanguage() -> String {
+        let resolved = userDefaultsValue(forKey: userLocalAudioSTTLanguageDefaultsKey) ?? stringValue(
+            forKey: "LocalAudioSTTLanguage",
+            environmentKeys: ["OPENCLICKY_LOCAL_AUDIO_STT_LANGUAGE"]
+        ) ?? localDevelopmentEnvironmentValue(forKey: "OPENCLICKY_LOCAL_AUDIO_STT_LANGUAGE")
+        ?? defaultLocalAudioSTTLanguage
+        let trimmed = resolved.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return trimmed.isEmpty ? defaultLocalAudioSTTLanguage : trimmed
     }
 
     static func voicePlaybackVolume() -> Double {
@@ -613,6 +688,8 @@ nonisolated enum AppBundleConfiguration {
         userElevenLabsAPIKeyDefaultsKey,
         userCartesiaAPIKeyDefaultsKey,
         userCodexAgentAPIKeyDefaultsKey,
+        userCloudTTSAPIKeyDefaultsKey,
+        userCloudSTTAPIKeyDefaultsKey,
         userAssemblyAIAPIKeyDefaultsKey,
         userDeepgramAPIKeyDefaultsKey,
         userExternalControlBridgeTokenDefaultsKey

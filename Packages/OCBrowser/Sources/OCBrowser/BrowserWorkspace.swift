@@ -23,12 +23,27 @@ public final class OpenClickyBrowserWorkspaceWindowManager {
     public static let shared = OpenClickyBrowserWorkspaceWindowManager()
 
     private var window: NSWindow?
+    private var model: OpenClickyBrowserWorkspaceModel?
 
     public init() {}
 
     public func show(initialURL: URL? = nil, delegate: BrowserWorkspaceAgentDelegate) {
         if window == nil {
-            window = makeWindow(initialURL: initialURL, delegate: delegate)
+            let model = OpenClickyBrowserWorkspaceModel(initialURL: initialURL, delegate: delegate)
+            self.model = model
+            window = makeWindow(model: model)
+        }
+        window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    public func openNewTab(url: URL? = nil, delegate: BrowserWorkspaceAgentDelegate) {
+        if window == nil {
+            let model = OpenClickyBrowserWorkspaceModel(initialURL: url, delegate: delegate)
+            self.model = model
+            window = makeWindow(model: model)
+        } else {
+            model?.openTab(initialURL: url)
         }
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -38,8 +53,8 @@ public final class OpenClickyBrowserWorkspaceWindowManager {
         window?.close()
     }
 
-    private func makeWindow(initialURL: URL?, delegate: BrowserWorkspaceAgentDelegate) -> NSWindow {
-        let content = OpenClickyBrowserWorkspaceView(initialURL: initialURL, delegate: delegate)
+    private func makeWindow(model: OpenClickyBrowserWorkspaceModel) -> NSWindow {
+        let content = OpenClickyBrowserWorkspaceView(model: model)
         let hostingView = OpenClickyBrowserWorkspaceHostingView(rootView: content)
         hostingView.wantsLayer = true
         hostingView.layer?.backgroundColor = NSColor.clear.cgColor
@@ -72,7 +87,7 @@ public final class OpenClickyBrowserWorkspaceWindowManager {
             backing: .buffered,
             defer: false
         )
-        window.title = "OpenClicky Browser Workspace"
+        window.title = "Klick Browser Workspace"
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.toolbar = nil
@@ -141,7 +156,7 @@ private final class OpenClickyBrowserWindowDragRegionView: NSView {
 }
 
 private struct OpenClickyBrowserWorkspaceView: View {
-    @StateObject private var model: OpenClickyBrowserWorkspaceModel
+    @ObservedObject private var model: OpenClickyBrowserWorkspaceModel
     @State private var selectedSpecialist: OpenClickyBrowserSpecialist = .researcher
     @State private var composerText = ""
     @State private var chatPanelWidth: CGFloat = 430
@@ -155,8 +170,8 @@ private struct OpenClickyBrowserWorkspaceView: View {
     @AppStorage(OpenClickyDefaults.userGlassOpacityDefaultsKey) private var glassOpacity = 0.75
     @AppStorage(OpenClickyDefaults.userGlassFrostingDefaultsKey) private var glassFrosting = 0.20
 
-    init(initialURL: URL?, delegate: BrowserWorkspaceAgentDelegate) {
-        _model = StateObject(wrappedValue: OpenClickyBrowserWorkspaceModel(initialURL: initialURL, delegate: delegate))
+    init(model: OpenClickyBrowserWorkspaceModel) {
+        self.model = model
     }
 
     private var selectedAccentTheme: ClickyAccentTheme {
@@ -499,7 +514,7 @@ private struct OpenClickyBrowserWorkspaceView: View {
                         chatPanelWidthAtDragStart = nil
                     }
             )
-            .help("Drag to resize OpenClicky chat")
+            .help("Drag to resize Klick chat")
     }
 
     private var chatPanel: some View {
@@ -573,7 +588,7 @@ private struct OpenClickyBrowserWorkspaceView: View {
                 .frame(width: 28, height: 28)
                 .background(Circle().fill(DS.Colors.accent.opacity(0.16)))
             VStack(alignment: .leading, spacing: 2) {
-                Text("OpenClicky")
+                Text("Klick")
                     .font(.system(size: 16, weight: .bold))
                 Text(model.activeTab.currentURL?.host ?? model.contextSummary)
                     .font(.caption2.weight(.semibold))
@@ -613,7 +628,7 @@ private struct OpenClickyBrowserWorkspaceView: View {
             HStack(spacing: 8) {
                 Image(systemName: model.activeTab.currentURL?.isFileURL == true ? "doc.text" : "globe")
                     .foregroundStyle(.secondary)
-                Text(model.activeTab.currentURL?.absoluteString ?? "open-clicky://welcome")
+                Text(model.activeTab.currentURL?.absoluteString ?? "klick://welcome")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -984,7 +999,7 @@ private struct OpenClickyBrowserWorkspaceView: View {
                     .frame(minHeight: 34, maxHeight: 82)
                     .overlay(alignment: .topLeading) {
                         if composerText.isEmpty {
-                            Text("Ask OpenClicky anything about this page...")
+                            Text("Ask Klick anything about this page...")
                                 .font(.system(size: 13))
                                 .foregroundStyle(.secondary)
                                 .padding(.top, 8)
@@ -1241,11 +1256,11 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
     @Published var messages: [OpenClickyBrowserChatMessage] = []
     @Published private(set) var chromeProfiles: [OpenClickyChromeProfile] = []
     @Published var selectedChromeProfileID: UUID?
-    @Published var chromeCookieStatus = "Pick a Chrome profile, then import cookies into OpenClicky's browser session."
+    @Published var chromeCookieStatus = "Pick a Chrome profile, then import cookies into Klick's browser session."
     @Published var isImportingChromeCookies = false
     @Published private(set) var isRunningBrowserPlan = false
     @Published private(set) var linkedAgentSessionID: UUID?
-    @Published private(set) var linkedAgentSummary = "OpenClicky handles Browser Workspace chat inline and only starts Agent Mode when the prompt clearly needs longer-running work."
+    @Published private(set) var linkedAgentSummary = "Klick handles Browser Workspace chat inline and only starts Agent Mode when the prompt clearly needs longer-running work."
     @Published private(set) var attachments: [OpenClickyBrowserAttachment] = []
     @Published private(set) var inspectorSelections: [OpenClickyBrowserInspectorSelection] = []
     @Published private(set) var isInspectorModeEnabled = false
@@ -1307,7 +1322,7 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
     func clearChat() {
         messages.removeAll()
         linkedAgentSessionID = nil
-        linkedAgentSummary = "OpenClicky is handling Browser Workspace chat inline. A background agent is only used for clearly longer-running work."
+        linkedAgentSummary = "Klick is handling Browser Workspace chat inline. A background agent is only used for clearly longer-running work."
     }
 
     func hasTab(_ tabID: UUID) -> Bool {
@@ -1334,7 +1349,11 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
     }
 
     func addTab() {
-        let tab = OpenClickyBrowserTab(initialURL: nil)
+        openTab(initialURL: nil)
+    }
+
+    func openTab(initialURL: URL?) {
+        let tab = OpenClickyBrowserTab(initialURL: initialURL)
         tabs.append(tab)
         activateTab(tab.id)
     }
@@ -1429,17 +1448,17 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
         let rawValue = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !rawValue.isEmpty else { return false }
 
-        if rawValue == "open-clicky://welcome" {
+        if rawValue == "klick://welcome" || rawValue == "open-clicky://welcome" {
             loadWelcomePage()
             return true
         }
 
         guard let url = Self.url(from: rawValue) else {
-            updateActiveTab { $0.errorText = "OpenClicky could not understand that URL or local path." }
+            updateActiveTab { $0.errorText = "Klick could not understand that URL or local path." }
             return false
         }
         if url.isFileURL && !FileManager.default.fileExists(atPath: url.path) {
-            updateActiveTab { $0.errorText = "OpenClicky could not find that local file." }
+            updateActiveTab { $0.errorText = "Klick could not find that local file." }
             return false
         }
         updateActiveTab { tab in
@@ -1466,8 +1485,8 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
     func loadWelcomePage() {
         updateActiveTab { tab in
             tab.currentURL = nil
-            tab.title = "OpenClicky Browser Workspace"
-            tab.addressText = "open-clicky://welcome"
+            tab.title = "Klick Browser Workspace"
+            tab.addressText = "klick://welcome"
             tab.errorText = nil
             tab.selectedText = ""
             tab.readableText = Self.welcomeHTML
@@ -1475,7 +1494,7 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
             tab.contextStatus = "Local"
             tab.loadRequest = OpenClickyBrowserLoadRequest(html: Self.welcomeHTML)
         }
-        addressText = "open-clicky://welcome"
+        addressText = "klick://welcome"
     }
 
     func prefillLocalExample() {
@@ -1547,7 +1566,7 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
 
     func recordInspectorSelection(_ payload: [String: Any]) {
         let selector = payload["selector"] as? String ?? "unknown"
-        let sourceURL = payload["sourceURL"] as? String ?? activeTab.currentURL?.absoluteString ?? "open-clicky://welcome"
+        let sourceURL = payload["sourceURL"] as? String ?? activeTab.currentURL?.absoluteString ?? "klick://welcome"
         if payload["action"] as? String == "remove" {
             inspectorSelections.removeAll { $0.selector == selector && $0.sourceURL == sourceURL }
             return
@@ -1653,25 +1672,25 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
     func attachActiveTabScreenshot() {
         Task {
             guard let data = await captureActiveTabScreenshot() else {
-                await MainActor.run { self.messages.append(OpenClickyBrowserChatMessage(role: "OpenClicky", text: "OpenClicky could not capture the current browser viewport yet.", isUser: false)) }
+                await MainActor.run { self.messages.append(OpenClickyBrowserChatMessage(role: "Klick", text: "Klick could not capture the current browser viewport yet.", isUser: false)) }
                 return
             }
             await MainActor.run {
                 self.attachments.append(OpenClickyBrowserAttachment(displayName: "Viewport screenshot", detail: "\(data.count / 1024) KB captured from the active tab", systemImage: "camera.viewfinder"))
-                self.messages.append(OpenClickyBrowserChatMessage(role: "OpenClicky", text: "Attached the current browser viewport screenshot to this workspace chat.", isUser: false))
+                self.messages.append(OpenClickyBrowserChatMessage(role: "Klick", text: "Attached the current browser viewport screenshot to this workspace chat.", isUser: false))
             }
         }
     }
 
     private func addAttachment(url: URL) {
         attachments.append(OpenClickyBrowserAttachment(displayName: url.lastPathComponent, detail: url.path, systemImage: url.isFileURL ? "doc" : "link"))
-        messages.append(OpenClickyBrowserChatMessage(role: "OpenClicky", text: "Attached \(url.lastPathComponent).", isUser: false))
+        messages.append(OpenClickyBrowserChatMessage(role: "Klick", text: "Attached \(url.lastPathComponent).", isUser: false))
     }
 
     private func addAttachment(text: String) {
         let clipped = Self.truncatedContext(text, limit: 80)
         attachments.append(OpenClickyBrowserAttachment(displayName: "Dropped text", detail: clipped, systemImage: "text.quote"))
-        messages.append(OpenClickyBrowserChatMessage(role: "OpenClicky", text: "Attached dropped text to this workspace chat.", isUser: false))
+        messages.append(OpenClickyBrowserChatMessage(role: "Klick", text: "Attached dropped text to this workspace chat.", isUser: false))
     }
 
     private static func inspectorModeScript(enabled: Bool, nextOrder: Int, selectedSelectors: [String]) -> String {
@@ -1859,7 +1878,7 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
             selectedChromeProfileID = profiles.first?.id
         }
         chromeCookieStatus = profiles.isEmpty
-            ? "No readable Chrome cookie profiles found. OpenClicky may need Full Disk Access, or Chrome may not be installed."
+            ? "No readable Chrome cookie profiles found. Klick may need Full Disk Access, or Chrome may not be installed."
             : "Found \(profiles.count) Chrome profile\(profiles.count == 1 ? "" : "s"). Choose one and import the current site's cookies."
     }
 
@@ -1881,7 +1900,7 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
         let result = await OpenClickyChromeCookieImporter.importCookies(from: profile, matchingHost: host)
         isImportingChromeCookies = false
         chromeCookieStatus = result.summary
-        messages.append(OpenClickyBrowserChatMessage(role: "OpenClicky", text: result.summary, isUser: false))
+        messages.append(OpenClickyBrowserChatMessage(role: "Klick", text: result.summary, isUser: false))
     }
 
     private func inlineBrowserReply(for prompt: String) -> String {
@@ -1891,7 +1910,7 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
         let trimmedText = sourceText.trimmingCharacters(in: .whitespacesAndNewlines)
 
         guard !trimmedText.isEmpty else {
-            return "OpenClicky has full access to the browser instance, but this page is not exposing readable text yet. Try selecting text, refreshing context, or asking OpenClicky to click, type, search, or fill a page control."
+            return "Klick has full access to the browser instance, but this page is not exposing readable text yet. Try selecting text, refreshing context, or asking Klick to click, type, search, or fill a page control."
         }
 
         if lowercasedPrompt.contains("summar") {
@@ -1903,10 +1922,10 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
         }
 
         if lowercasedPrompt.contains("explain") {
-            return "OpenClicky can work from the visible page text here. The most relevant excerpt is: \(Self.truncatedContext(trimmedText, limit: 900))"
+            return "Klick can work from the visible page text here. The most relevant excerpt is: \(Self.truncatedContext(trimmedText, limit: 900))"
         }
 
-        return "OpenClicky is handling this in the Browser Workspace chat, with access to the current tab. For this first inline pass, I can summarize, pull key points, explain selected text, navigate, search, click, type, and fill page controls without starting a background agent."
+        return "Klick is handling this in the Browser Workspace chat, with access to the current tab. For this first inline pass, I can summarize, pull key points, explain selected text, navigate, search, click, type, and fill page controls without starting a background agent."
     }
 
     private static func summaryReply(from text: String, title: String) -> String {
@@ -2000,8 +2019,8 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
         if isSingleStepPrompt, let directAction = OpenClickyBrowserDirectPageAction(prompt: directActionPrompt) {
             if directAction.requiresExplicitConfirmation && !Self.hasExplicitConfirmation(prompt) {
                 messages.append(OpenClickyBrowserChatMessage(
-                    role: "OpenClicky",
-                    text: "This page action could submit or activate a control. Reply with `CONFIRM: \(prompt)` if you want OpenClicky to perform it.",
+                    role: "Klick",
+                    text: "This page action could submit or activate a control. Reply with `CONFIRM: \(prompt)` if you want Klick to perform it.",
                     isUser: false
                 ))
                 return
@@ -2048,9 +2067,9 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
             } else {
                 // No usable provider — be honest about why instead of
                 // dumping page text or claiming capability we don't have.
-                let diagnostic = "I can't run the autonomous browser agent because OpenClicky has no Anthropic API key and no Claude Agent SDK configured. Codex voice is not used here because it cannot execute the Browser Workspace tool loop and may answer from web search instead of the active tab."
+                let diagnostic = "I can't run the autonomous browser agent because Klick has no Anthropic API key and no Claude Agent SDK configured. Codex voice is not used here because it cannot execute the Browser Workspace tool loop and may answer from web search instead of the active tab."
                 messages.append(
-                    OpenClickyBrowserChatMessage(role: "OpenClicky", text: diagnostic, isUser: false)
+                    OpenClickyBrowserChatMessage(role: "Klick", text: diagnostic, isUser: false)
                 )
             }
             return
@@ -2067,8 +2086,8 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
                 agentPrompt,
                 source: "browser_workspace_untrusted_context"
             )
-            linkedAgentSummary = "Sent follow-up to the linked OpenClicky agent task."
-            messages.append(OpenClickyBrowserChatMessage(role: "OpenClicky", text: "Sent that follow-up to the linked OpenClicky Agent Mode task with the current browser origin and safety policy attached.", isUser: false))
+            linkedAgentSummary = "Sent follow-up to the linked Klick agent task."
+            messages.append(OpenClickyBrowserChatMessage(role: "Klick", text: "Sent that follow-up to the linked Klick Agent Mode task with the current browser origin and safety policy attached.", isUser: false))
             return
         }
 
@@ -2076,13 +2095,13 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
             agentPrompt,
             source: "browser_workspace_untrusted_context"
         ) else {
-            linkedAgentSummary = "Could not start an OpenClicky Agent Mode task for this page."
-            messages.append(OpenClickyBrowserChatMessage(role: "OpenClicky", text: "I could not start an Agent Mode task for this page, so the message stayed in the workspace chat.", isUser: false))
+            linkedAgentSummary = "Could not start a Klick Agent Mode task for this page."
+            messages.append(OpenClickyBrowserChatMessage(role: "Klick", text: "I could not start an Agent Mode task for this page, so the message stayed in the workspace chat.", isUser: false))
             return
         }
         linkedAgentSessionID = session.id
         linkedAgentSummary = "Started \(session.title). Future page-chat messages continue in that same task."
-        messages.append(OpenClickyBrowserChatMessage(role: "OpenClicky", text: "Started a linked OpenClicky Agent Mode task for this page. Future messages in this workspace will continue that same task with fresh page context.", isUser: false))
+        messages.append(OpenClickyBrowserChatMessage(role: "Klick", text: "Started a linked Klick Agent Mode task for this page. Future messages in this workspace will continue that same task with fresh page context.", isUser: false))
     }
 
 
@@ -2095,7 +2114,7 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
             toggleInspectorMode()
             messages.append(
                 OpenClickyBrowserChatMessage(
-                    role: "OpenClicky",
+                    role: "Klick",
                     text: isInspectorModeEnabled ? "Inspector mode is on. Click a page element, add an optional note, then save it into this chat." : "Inspector mode is off.",
                     isUser: false
                 )
@@ -2108,7 +2127,7 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
             if isRunningBrowserPlan, activeBrowserAgentRunner != nil {
                 cancelBrowserAgent()
             } else {
-                messages.append(OpenClickyBrowserChatMessage(role: "OpenClicky", text: "Nothing is running right now.", isUser: false))
+                messages.append(OpenClickyBrowserChatMessage(role: "Klick", text: "Nothing is running right now.", isUser: false))
             }
             return true
         default:
@@ -2122,7 +2141,7 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
         guard let runner = activeBrowserAgentRunner else { return }
         runner.cancel()
         browserAgentStatus = "Cancelling browser agent…"
-        messages.append(OpenClickyBrowserChatMessage(role: "OpenClicky", text: "Cancelling the browser plan…", isUser: false))
+        messages.append(OpenClickyBrowserChatMessage(role: "Klick", text: "Cancelling the browser plan…", isUser: false))
     }
 
     // MARK: - OpenClickyBrowserWorkspaceModelProtocol (status + history)
@@ -2167,12 +2186,12 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
 
     private func performBrowserResearchPlan(_ plan: OpenClickyBrowserResearchPlan) {
         guard !isRunningBrowserPlan else {
-            messages.append(OpenClickyBrowserChatMessage(role: "OpenClicky", text: "OpenClicky is already running a browser plan in this workspace. Let that finish, then send the next one.", isUser: false))
+            messages.append(OpenClickyBrowserChatMessage(role: "Klick", text: "Klick is already running a browser plan in this workspace. Let that finish, then send the next one.", isUser: false))
             return
         }
 
         isRunningBrowserPlan = true
-        messages.append(OpenClickyBrowserChatMessage(role: "OpenClicky", text: "Plan: search for “\(plan.query)”, open the first \(plan.resultCount) result\(plan.resultCount == 1 ? "" : "s") in Browser Workspace tabs, then summarize them here.", isUser: false))
+        messages.append(OpenClickyBrowserChatMessage(role: "Klick", text: "Plan: search for “\(plan.query)”, open the first \(plan.resultCount) result\(plan.resultCount == 1 ? "" : "s") in Browser Workspace tabs, then summarize them here.", isUser: false))
 
         Task { [weak self] in
             let outcome = await OpenClickyBrowserResearchRunner.run(plan)
@@ -2186,7 +2205,7 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
 
     private func applyBrowserResearchOutcome(_ outcome: OpenClickyBrowserResearchOutcome, plan: OpenClickyBrowserResearchPlan) {
         guard !outcome.items.isEmpty else {
-            messages.append(OpenClickyBrowserChatMessage(role: "OpenClicky", text: outcome.failureMessage ?? "OpenClicky could not find usable web results for “\(plan.query)” yet.", isUser: false))
+            messages.append(OpenClickyBrowserChatMessage(role: "Klick", text: outcome.failureMessage ?? "Klick could not find usable web results for “\(plan.query)” yet.", isUser: false))
             return
         }
 
@@ -2210,27 +2229,27 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
             let title = item.title.isEmpty ? item.url.absoluteString : item.title
             return "\(index + 1). \(title)\n\(item.summary)\n\(item.url.absoluteString)"
         }.joined(separator: "\n\n")
-        messages.append(OpenClickyBrowserChatMessage(role: "OpenClicky", text: "Opened \(outcome.items.count) result\(outcome.items.count == 1 ? "" : "s") for “\(plan.query)” in tabs and summarized them here:\n\n\(summary)", isUser: false))
+        messages.append(OpenClickyBrowserChatMessage(role: "Klick", text: "Opened \(outcome.items.count) result\(outcome.items.count == 1 ? "" : "s") for “\(plan.query)” in tabs and summarized them here:\n\n\(summary)", isUser: false))
     }
 
     private func performDirectPageAction(_ action: OpenClickyBrowserDirectPageAction) {
         if action.kind == .navigate {
             let destination = action.value ?? action.target
             if loadAddress(destination) {
-                messages.append(OpenClickyBrowserChatMessage(role: "OpenClicky", text: "Opened \(addressText) in the active tab.", isUser: false))
+                messages.append(OpenClickyBrowserChatMessage(role: "Klick", text: "Opened \(addressText) in the active tab.", isUser: false))
             } else {
-                messages.append(OpenClickyBrowserChatMessage(role: "OpenClicky", text: "OpenClicky could not understand that as a URL or local path.", isUser: false))
+                messages.append(OpenClickyBrowserChatMessage(role: "Klick", text: "Klick could not understand that as a URL or local path.", isUser: false))
             }
             return
         }
 
         guard let webView = webViews[activeTabID] else {
-            messages.append(OpenClickyBrowserChatMessage(role: "OpenClicky", text: "OpenClicky could not act on the page yet because the web view is still loading.", isUser: false))
+            messages.append(OpenClickyBrowserChatMessage(role: "Klick", text: "Klick could not act on the page yet because the web view is still loading.", isUser: false))
             return
         }
 
         guard let script = action.javascript() else {
-            messages.append(OpenClickyBrowserChatMessage(role: "OpenClicky", text: "OpenClicky could not prepare that page action.", isUser: false))
+            messages.append(OpenClickyBrowserChatMessage(role: "Klick", text: "Klick could not prepare that page action.", isUser: false))
             return
         }
 
@@ -2238,7 +2257,7 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
             DispatchQueue.main.async {
                 guard let self else { return }
                 if let error {
-                    self.messages.append(OpenClickyBrowserChatMessage(role: "OpenClicky", text: "OpenClicky could not complete that directly on the page: \(error.localizedDescription)", isUser: false))
+                    self.messages.append(OpenClickyBrowserChatMessage(role: "Klick", text: "Klick could not complete that directly on the page: \(error.localizedDescription)", isUser: false))
                     return
                 }
                 let payload = result as? [String: Any]
@@ -2246,8 +2265,8 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
                 let summary = payload?["summary"] as? String
                 self.messages.append(
                     OpenClickyBrowserChatMessage(
-                        role: "OpenClicky",
-                        text: summary ?? (ok ? "Done on the page." : "OpenClicky could not find a matching page control."),
+                        role: "Klick",
+                        text: summary ?? (ok ? "Done on the page." : "Klick could not find a matching page control."),
                         isUser: false
                     )
                 )
@@ -2342,12 +2361,12 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
         let trimmedURL = rawURL?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if !trimmedURL.isEmpty {
             guard loadAddress(trimmedURL) else {
-                return (false, "Opened a new tab, but OpenClicky could not understand '\(trimmedURL)' as a URL or local path.")
+                return (false, "Opened a new tab, but Klick could not understand '\(trimmedURL)' as a URL or local path.")
             }
             return (true, "Opened new tab \(tabs.count) at \(addressText).")
         }
 
-        return (true, "Opened new tab \(tabs.count) at open-clicky://welcome.")
+        return (true, "Opened new tab \(tabs.count) at the Klick start page.")
     }
 
     func browserAgentSwitchTab(index: Int) -> (success: Bool, summary: String) {
@@ -2430,12 +2449,12 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
     }
 
     func appendAgentMessage(text: String) {
-        messages.append(OpenClickyBrowserChatMessage(role: "OpenClicky", text: text, isUser: false))
+        messages.append(OpenClickyBrowserChatMessage(role: "Klick", text: text, isUser: false))
     }
 
     func updateLastAgentMessage(text: String) {
         if !messages.isEmpty, !messages.last!.isUser {
-            messages[messages.count - 1] = OpenClickyBrowserChatMessage(role: "OpenClicky", text: text, isUser: false)
+            messages[messages.count - 1] = OpenClickyBrowserChatMessage(role: "Klick", text: text, isUser: false)
         } else {
             appendAgentMessage(text: text)
         }
@@ -2511,12 +2530,12 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
     </head>
     <body>
       <main>
-        <div class="eyebrow">OpenClicky Local Page</div>
+        <div class="eyebrow">Klick Local Page</div>
         <h1>Browser workspace prototype</h1>
-        <p>This local page proves the left canvas can render local content while the right panel keeps OpenClicky's own chat, specialists, context actions, and composer visible.</p>
+        <p>This local page proves the left canvas can render local content while the right panel keeps Klick's own chat, specialists, context actions, and composer visible.</p>
         <section class="cards">
           <article class="card"><div class="icon">🌐</div><h3>Web or local</h3><p>Load URLs, localhost routes, and file paths from the address bar.</p></article>
-          <article class="card"><div class="icon">💬</div><h3>Collapsible chat</h3><p>OpenClicky's chat copy can collapse to a rail or resize from the divider.</p></article>
+          <article class="card"><div class="icon">💬</div><h3>Collapsible chat</h3><p>Klick's chat copy can collapse to a rail or resize from the divider.</p></article>
           <article class="card"><div class="icon">🧭</div><h3>Tabs and splits</h3><p>Tabs switch real WebViews, and dragging a tab into the page opens a split view.</p></article>
         </section>
       </main>
@@ -2689,7 +2708,7 @@ private struct OpenClickyBrowserDirectPageAction {
 
           if (action.kind === 'click') {
             const element = best(clickables(), action.target);
-            if (!element) return { ok: false, summary: `OpenClicky could not find a visible page control matching “${action.target}”.` };
+            if (!element) return { ok: false, summary: `Klick could not find a visible page control matching “${action.target}”.` };
             focusAndScroll(element);
             element.click();
             return { ok: true, summary: `Clicked “${describe(element)}” on the page.` };
@@ -2698,7 +2717,7 @@ private struct OpenClickyBrowserDirectPageAction {
           if (action.kind === 'type') {
             const editable = document.activeElement && (document.activeElement.matches?.('input, textarea, [contenteditable="true"], [role="textbox"]'));
             const element = best(fields(), action.target) || (editable ? document.activeElement : null) || fields().find(visible);
-            if (!element) return { ok: false, summary: `OpenClicky could not find a visible page field matching “${action.target}”.` };
+            if (!element) return { ok: false, summary: `Klick could not find a visible page field matching “${action.target}”.` };
             focusAndScroll(element);
             if (element.isContentEditable) {
               element.textContent = action.value || '';
@@ -2722,7 +2741,7 @@ private struct OpenClickyBrowserDirectPageAction {
             return { ok: true, summary: `Typed into “${describe(element)}” on the page.` };
           }
 
-          return { ok: false, summary: 'OpenClicky did not recognise that page action.' };
+          return { ok: false, summary: 'Klick did not recognise that page action.' };
         })();
         """
     }
@@ -2747,7 +2766,7 @@ private struct OpenClickyBrowserDirectPageAction {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !trimmed.contains(" ") else { return false }
         let lowercased = trimmed.lowercased()
-        return lowercased == "open-clicky://welcome"
+        return lowercased == "klick://welcome" || lowercased == "open-clicky://welcome"
             || lowercased.hasPrefix("~/")
             || lowercased.hasPrefix("/")
             || lowercased.hasPrefix("localhost:")
@@ -2840,14 +2859,14 @@ private enum OpenClickyBrowserResearchRunner {
 
     static func run(_ plan: OpenClickyBrowserResearchPlan) async -> OpenClickyBrowserResearchOutcome {
         guard let searchURL = searchURL(for: plan.query) else {
-            return OpenClickyBrowserResearchOutcome(items: [], failureMessage: "OpenClicky could not build a search URL for “\(plan.query)”.")
+            return OpenClickyBrowserResearchOutcome(items: [], failureMessage: "Klick could not build a search URL for “\(plan.query)”.")
         }
 
         do {
             let searchHTML = try await fetchText(from: searchURL, limit: 900_000)
             let results = parseDuckDuckGoResults(from: searchHTML, limit: plan.resultCount)
             guard !results.isEmpty else {
-                return OpenClickyBrowserResearchOutcome(items: [], failureMessage: "OpenClicky searched for “\(plan.query)”, but could not extract usable result links yet.")
+                return OpenClickyBrowserResearchOutcome(items: [], failureMessage: "Klick searched for “\(plan.query)”, but could not extract usable result links yet.")
             }
 
             var items: [OpenClickyBrowserResearchItem] = []
@@ -2862,7 +2881,7 @@ private enum OpenClickyBrowserResearchRunner {
 
             return OpenClickyBrowserResearchOutcome(items: items, failureMessage: nil)
         } catch {
-            return OpenClickyBrowserResearchOutcome(items: [], failureMessage: "OpenClicky could not complete that browser plan: \(error.localizedDescription)")
+            return OpenClickyBrowserResearchOutcome(items: [], failureMessage: "Klick could not complete that browser plan: \(error.localizedDescription)")
         }
     }
 
@@ -2959,7 +2978,7 @@ private enum OpenClickyBrowserResearchRunner {
             }
         if sentences.isEmpty {
             let clipped = source.count > 360 ? String(source.prefix(360)) + "…" : source
-            return clipped.isEmpty ? "OpenClicky opened this result, but it did not expose readable text." : clipped
+            return clipped.isEmpty ? "Klick opened this result, but it did not expose readable text." : clipped
         }
         return sentences.joined(separator: " ")
     }
@@ -3012,7 +3031,7 @@ private struct OpenClickyChromeCookieImportResult {
     let failed: Int
 
     var summary: String {
-        "Imported \(imported) Chrome cookie\(imported == 1 ? "" : "s") into OpenClicky. Skipped \(skipped), failed \(failed)."
+        "Imported \(imported) Chrome cookie\(imported == 1 ? "" : "s") into Klick. Skipped \(skipped), failed \(failed)."
     }
 }
 
@@ -3317,8 +3336,8 @@ private struct OpenClickyBrowserTab: Identifiable, Equatable {
             self.loadRequest = OpenClickyBrowserLoadRequest(url: initialURL)
         } else {
             self.currentURL = nil
-            self.addressText = "open-clicky://welcome"
-            self.title = "OpenClicky Browser Workspace"
+            self.addressText = "klick://welcome"
+            self.title = "Klick Browser Workspace"
             self.readableText = OpenClickyBrowserWorkspaceModel.welcomeHTMLForTabs
             self.readableTextCharacterCount = OpenClickyBrowserWorkspaceModel.welcomeHTMLCharacterCount
             self.loadRequest = OpenClickyBrowserLoadRequest(html: OpenClickyBrowserWorkspaceModel.welcomeHTMLForTabs)
@@ -3590,7 +3609,7 @@ private enum OpenClickyBrowserSpecialist: String, CaseIterable, Identifiable {
         case .writer:
             return "I can draft notes, posts, or concise rewrites from \(title) without moving you out of the browser workspace."
         case .dev:
-            return "I can inspect local pages, localhost previews, and implementation notes while keeping OpenClicky's tools on the right."
+            return "I can inspect local pages, localhost previews, and implementation notes while keeping Klick's tools on the right."
         }
     }
 }

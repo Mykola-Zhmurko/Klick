@@ -21,6 +21,9 @@ extension Notification.Name {
     static let clickyShowPanel = Notification.Name("clickyShowPanel")
     static let clickyPanelContentSizeDidChange = Notification.Name("clickyPanelContentSizeDidChange")
     static let clickyMainPanelResizeStateDidChange = Notification.Name("clickyMainPanelResizeStateDidChange")
+    static let clickyMainPanelFullScreenStateDidChange = Notification.Name("clickyMainPanelFullScreenStateDidChange")
+    static let openClickyMenuBarOverlayYield = Notification.Name("openClickyMenuBarOverlayYield")
+    static let openClickyMenuBarOverlayResume = Notification.Name("openClickyMenuBarOverlayResume")
 }
 
 /// Custom NSPanel subclass that can become the key window even with
@@ -41,6 +44,12 @@ final class MenuBarPanelManager: NSObject {
     private var isPanelPinned = false
     private var themeObserver: NSObjectProtocol?
     private var glassBackdrop: OpenClickyLiquidGlassBackdropView?
+    private weak var observedStatusItemWindow: NSWindow?
+    private var statusItemMoveObserver: NSObjectProtocol?
+    private var statusItemResizeObserver: NSObjectProtocol?
+    private var statusItemScreenObserver: NSObjectProtocol?
+    private var tourRefreshAnchorObserver: NSObjectProtocol?
+    private var isTourOverlayYielded = false
 
     private let companionManager: CompanionManager
     private let panelWidth: CGFloat = 356
@@ -116,6 +125,18 @@ final class MenuBarPanelManager: NSObject {
         if let observer = contentSizeObserver {
             NotificationCenter.default.removeObserver(observer)
         }
+        if let observer = statusItemMoveObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        if let observer = statusItemResizeObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        if let observer = statusItemScreenObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        if let observer = tourRefreshAnchorObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
         // Low: remove the menu-bar slot on dealloc for symmetry with the
         // observer cleanup above. Negligible today (app-lifetime owner) but
         // prevents a leaked slot if the manager is ever recreated.
@@ -136,6 +157,72 @@ final class MenuBarPanelManager: NSObject {
         button.action = #selector(statusItemClicked(_:))
         button.target = self
         button.sendAction(on: [.leftMouseUp, .rightMouseUp])
+
+        statusItemScreenObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.publishMenuBarIconAnchor()
+            }
+        }
+        tourRefreshAnchorObserver = NotificationCenter.default.addObserver(
+            forName: .openClickyTourRefreshAnchors,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.publishMenuBarIconAnchor()
+            }
+        }
+        publishMenuBarIconAnchor()
+        DispatchQueue.main.async { [weak self] in
+            self?.publishMenuBarIconAnchor()
+        }
+    }
+
+    private func publishMenuBarIconAnchor() {
+        guard let button = statusItem?.button,
+              let buttonWindow = button.window else {
+            return
+        }
+        attachStatusItemWindowObserversIfNeeded(for: buttonWindow)
+        let rectInWindow = button.convert(button.bounds, to: nil)
+        let screenRect = buttonWindow.convertToScreen(rectInWindow)
+        guard screenRect.width > 0, screenRect.height > 0 else { return }
+        KlickTourAnchorStore.shared.set(.menuBarIcon, screenRect: screenRect)
+    }
+
+    private func attachStatusItemWindowObserversIfNeeded(for window: NSWindow) {
+        guard observedStatusItemWindow !== window else { return }
+        if let observer = statusItemMoveObserver {
+            NotificationCenter.default.removeObserver(observer)
+            statusItemMoveObserver = nil
+        }
+        if let observer = statusItemResizeObserver {
+            NotificationCenter.default.removeObserver(observer)
+            statusItemResizeObserver = nil
+        }
+        observedStatusItemWindow = window
+        statusItemMoveObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didMoveNotification,
+            object: window,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.publishMenuBarIconAnchor()
+            }
+        }
+        statusItemResizeObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didResizeNotification,
+            object: window,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.publishMenuBarIconAnchor()
+            }
+        }
     }
 
     /// Draws the clicky triangle as a menu bar icon. Uses the same shape
@@ -207,29 +294,22 @@ final class MenuBarPanelManager: NSObject {
 
     private func showStatusItemContextMenu(from sender: NSStatusBarButton) {
         let menu = NSMenu()
+        menu.delegate = self
 
         let quickItem = NSMenuItem(
-            title: "Quick Ask OpenClicky",
+            title: "Quick Ask Klick",
             action: #selector(quickAskOpenClickyFromStatusMenu),
             keyEquivalent: ""
         )
         quickItem.target = self
         menu.addItem(quickItem)
 
-        let settingsItem = NSMenuItem(
-            title: "Settings",
-            action: #selector(openSettingsFromStatusMenu),
-            keyEquivalent: ""
-        )
-        settingsItem.target = self
-        menu.addItem(settingsItem)
-
         menu.addItem(.separator())
         menu.addItem(agentHistoryMenuItem())
 
         menu.addItem(.separator())
         let quitItem = NSMenuItem(
-            title: "OpenClicky beenden",
+            title: "Klick beenden",
             action: #selector(quitOpenClickyFromStatusMenu),
             keyEquivalent: "q"
         )
@@ -286,10 +366,6 @@ final class MenuBarPanelManager: NSObject {
         companionManager.showQuickTextInputFromMenuBar()
     }
 
-    @objc private func openSettingsFromStatusMenu() {
-        companionManager.showSettingsWindow()
-    }
-
     @objc private func openHistorySessionFromStatusMenu(_ sender: NSMenuItem) {
         guard let sessionID = sender.representedObject as? UUID else { return }
         companionManager.selectCodexAgentSession(sessionID)
@@ -297,8 +373,8 @@ final class MenuBarPanelManager: NSObject {
     }
 
     @objc private func quitOpenClickyFromStatusMenu() {
-        print("[OpenClicky][Quit] Status-menu quit item invoked.")
         CompanionAppDelegate.requestRealQuit(reason: "status_bar_menu")
+        print("[OpenClicky][Quit] Status-menu quit item invoked.")
     }
 
     // MARK: - Panel Lifecycle
@@ -336,6 +412,18 @@ final class MenuBarPanelManager: NSObject {
     func hidePanel() {
         panel?.orderOut(nil)
         removeClickOutsideMonitor()
+    }
+
+    private func postOverlayYield() {
+        guard !isTourOverlayYielded else { return }
+        isTourOverlayYielded = true
+        NotificationCenter.default.post(name: .openClickyMenuBarOverlayYield, object: self)
+    }
+
+    private func postOverlayResume() {
+        guard isTourOverlayYielded else { return }
+        isTourOverlayYielded = false
+        NotificationCenter.default.post(name: .openClickyMenuBarOverlayResume, object: self)
     }
 
     private func createPanel() {
@@ -409,7 +497,7 @@ final class MenuBarPanelManager: NSObject {
         )
     }
 
-    private func refreshThemeAppearance() {
+    func refreshThemeAppearance() {
         let theme = ClickyTheme.current
         let appearanceName: NSAppearance.Name?
         switch theme {
@@ -426,6 +514,7 @@ final class MenuBarPanelManager: NSObject {
         } else {
             panel?.appearance = nil
         }
+        glassBackdrop?.refreshAppearance()
     }
 
     private func positionPanelBelowStatusItem(allowFittingSize: Bool = true) {
@@ -642,6 +731,16 @@ final class MenuBarPanelManager: NSObject {
         panel.isExcludedFromWindowsMenu = true
         panel.isReleasedWhenClosed = false
         enforcePanelMinimumSize()
+    }
+}
+
+extension MenuBarPanelManager: NSMenuDelegate {
+    func menuWillOpen(_ menu: NSMenu) {
+        postOverlayYield()
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        postOverlayResume()
     }
 }
 
@@ -907,20 +1006,12 @@ final class AgentMenuBarStatusManager: NSObject {
         quickItem.representedObject = item.id
         menu.addItem(quickItem)
 
-        let settingsItem = NSMenuItem(
-            title: "Settings",
-            action: #selector(openSettingsFromAgentMenu),
-            keyEquivalent: ""
-        )
-        settingsItem.target = self
-        menu.addItem(settingsItem)
-
         menu.addItem(.separator())
         menu.addItem(agentHistoryMenuItem())
 
         menu.addItem(.separator())
         let quitItem = NSMenuItem(
-            title: "OpenClicky beenden",
+            title: "Klick beenden",
             action: #selector(quitOpenClickyFromAgentMenu),
             keyEquivalent: "q"
         )
@@ -935,7 +1026,7 @@ final class AgentMenuBarStatusManager: NSObject {
         let historyItem = NSMenuItem(title: "Task History", action: nil, keyEquivalent: "")
         let submenu = NSMenu(title: "Task History")
         guard let companionManager else {
-            let emptyItem = NSMenuItem(title: "OpenClicky is not ready", action: nil, keyEquivalent: "")
+            let emptyItem = NSMenuItem(title: "Klick is not ready", action: nil, keyEquivalent: "")
             emptyItem.isEnabled = false
             submenu.addItem(emptyItem)
             historyItem.submenu = submenu
@@ -989,10 +1080,6 @@ final class AgentMenuBarStatusManager: NSObject {
         }
     }
 
-    @objc private func openSettingsFromAgentMenu() {
-        companionManager?.showSettingsWindow()
-    }
-
     @objc private func openHistorySessionFromAgentMenu(_ sender: NSMenuItem) {
         guard let sessionID = sender.representedObject as? UUID else { return }
         companionManager?.selectCodexAgentSession(sessionID)
@@ -1005,8 +1092,8 @@ final class AgentMenuBarStatusManager: NSObject {
     }
 
     @objc private func quitOpenClickyFromAgentMenu() {
-        print("[OpenClicky][Quit] Agent-menu quit item invoked.")
         CompanionAppDelegate.requestRealQuit(reason: "agent_status_bar_menu")
+        print("[OpenClicky][Quit] Agent-menu quit item invoked.")
     }
 
     private func tooltip(for item: ClickyAgentDockItem) -> String {

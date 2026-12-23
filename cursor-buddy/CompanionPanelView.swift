@@ -185,8 +185,8 @@ struct CompanionPanelView: View {
 
     private var firstOnboardingHeader: some View {
         HStack {
-            Text("OpenClicky")
-                .font(.system(size: 14, weight: .bold))
+            Text("Klick")
+                .clickyInterfaceFont(size: 14, weight: .bold)
                 .foregroundColor(DS.Colors.textPrimary)
 
             Spacer()
@@ -202,8 +202,8 @@ struct CompanionPanelView: View {
     private var fullPanelHeader: some View {
         HStack {
             HStack(spacing: 6) {
-                Text("OpenClicky")
-                    .font(.system(size: 14, weight: .bold))
+                Text("Klick")
+                    .clickyInterfaceFont(size: 14, weight: .bold)
                     .foregroundColor(DS.Colors.textPrimary)
 
                 Circle()
@@ -214,7 +214,7 @@ struct CompanionPanelView: View {
             Spacer()
 
             Text(statusText)
-                .font(.system(size: 11, weight: .semibold))
+                .clickyInterfaceFont(size: 11, weight: .semibold)
                 .foregroundColor(DS.Colors.textTertiary)
 
             Button(action: {
@@ -223,7 +223,7 @@ struct CompanionPanelView: View {
                 setPanelPinned(nextPinnedState)
             }) {
                 Image(systemName: isPanelPinned ? "pin.fill" : "pin")
-                    .font(.system(size: 8, weight: .semibold))
+                    .clickyInterfaceFont(size: 8, weight: .semibold)
                     .foregroundColor(isPanelPinned ? DS.Colors.accentText : DS.Colors.textTertiary)
                     .frame(width: 20, height: 20)
                     .background(
@@ -248,7 +248,7 @@ struct CompanionPanelView: View {
             onPanelDismiss()
         }) {
             Image(systemName: "xmark")
-                .font(.system(size: 9, weight: .semibold))
+                .clickyInterfaceFont(size: 9, weight: .semibold)
                 .foregroundColor(DS.Colors.textTertiary)
                 .frame(width: 20, height: 20)
                 .background(
@@ -267,11 +267,11 @@ struct CompanionPanelView: View {
         if isReadyForFirstOnboarding {
             VStack(alignment: .leading, spacing: 4) {
                 Text("We're set")
-                    .font(.system(size: 14, weight: .bold))
+                    .clickyInterfaceFont(size: 14, weight: .bold)
                     .foregroundColor(DS.Colors.textPrimary)
 
-                Text("Permissions are ready. Start OpenClicky now, then choose local voice or agent provider details in Settings when you want them.")
-                    .font(.system(size: 10, weight: .semibold))
+                Text("Permissions are ready. Start Klick now, then choose local voice or agent provider details in Settings when you want them.")
+                    .clickyInterfaceFont(size: 10, weight: .semibold)
                     .foregroundColor(DS.Colors.textTertiary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -279,33 +279,33 @@ struct CompanionPanelView: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 5) {
                     Text("Hold")
-                        .font(.system(size: 12, weight: .bold))
+                        .clickyInterfaceFont(size: 12, weight: .bold)
                         .foregroundColor(DS.Colors.textSecondary)
 
                     keyChip(symbol: "⌃", label: "control")
 
                     Text("+")
-                        .font(.system(size: 10, weight: .bold))
+                        .clickyInterfaceFont(size: 10, weight: .bold)
                         .foregroundColor(DS.Colors.textTertiary)
 
                     keyChip(symbol: "⌥", label: "option")
 
                     Text("to talk.")
-                        .font(.system(size: 12, weight: .bold))
+                        .clickyInterfaceFont(size: 12, weight: .bold)
                         .foregroundColor(DS.Colors.textSecondary)
                 }
 
-                Text("Ask OpenClicky about anything on your screen.")
-                    .font(.system(size: 11, weight: .medium))
+                Text("Ask Klick about anything on your screen.")
+                    .clickyInterfaceFont(size: 11, weight: .medium)
                     .foregroundColor(DS.Colors.textTertiary)
 
-                Text("Ask naturally. OpenClicky handles quick voice and computer-use requests itself, and hands deeper research, writing, coding, or file work to an agent in the background.")
-                    .font(.system(size: 11, weight: .medium))
+                Text("Ask naturally. Klick handles quick voice and computer-use requests itself, and hands deeper research, writing, coding, or file work to an agent in the background.")
+                    .clickyInterfaceFont(size: 11, weight: .medium)
                     .foregroundColor(DS.Colors.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
 
                 Text("Also, you can press Control twice to enter text mode.")
-                    .font(.system(size: 11, weight: .medium))
+                    .clickyInterfaceFont(size: 11, weight: .medium)
                     .foregroundColor(DS.Colors.textTertiary)
             }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -313,28 +313,28 @@ struct CompanionPanelView: View {
             // Permissions were revoked after onboarding — tell user to re-grant
             VStack(alignment: .leading, spacing: 6) {
                 Text("Permissions needed")
-                    .font(.system(size: 12, weight: .bold))
+                    .clickyInterfaceFont(size: 12, weight: .bold)
                     .foregroundColor(DS.Colors.textSecondary)
 
-                Text("Some permissions were revoked. Grant all four below to keep using OpenClicky.")
-                    .font(.system(size: 11))
+                Text("Some permissions were revoked. Grant all four below to keep using Klick.")
+                    .clickyInterfaceFont(size: 11)
                     .foregroundColor(DS.Colors.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         } else {
             VStack(alignment: .leading, spacing: 6) {
-                Text("Hi, I'm Jason. This is OpenClicky.")
-                    .font(.system(size: 12, weight: .bold))
+                Text("Hi, I'm Jason. This is Klick.")
+                    .clickyInterfaceFont(size: 12, weight: .bold)
                     .foregroundColor(DS.Colors.textSecondary)
 
                 Text("A side project I made for fun to help me learn stuff as I use my computer.")
-                    .font(.system(size: 11))
+                    .clickyInterfaceFont(size: 11)
                     .foregroundColor(DS.Colors.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
 
-                Text("Nothing runs in the background. OpenClicky will only take a screenshot when you press the hot key. So, you can give that permission in peace. If you are still sus, eh, I can't do much there champ.")
-                    .font(.system(size: 11))
+                Text("Nothing runs in the background. Klick will only take a screenshot when you press the hot key. So, you can give that permission in peace. If you are still sus, eh, I can't do much there champ.")
+                    .clickyInterfaceFont(size: 11)
                     .foregroundColor(Color(red: 0.9, green: 0.4, blue: 0.4))
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -345,10 +345,10 @@ struct CompanionPanelView: View {
     private func keyChip(symbol: String, label: String) -> some View {
         HStack(spacing: 4) {
             Text(symbol)
-                .font(.system(size: 10, weight: .bold, design: .monospaced))
+                .clickyInterfaceFont(size: 10, weight: .bold, design: .monospaced)
 
             Text(label)
-                .font(.system(size: 11, weight: .bold, design: .monospaced))
+                .clickyInterfaceFont(size: 11, weight: .bold, design: .monospaced)
         }
         .foregroundColor(DS.Colors.textPrimary)
         .padding(.horizontal, 6)
@@ -371,8 +371,8 @@ struct CompanionPanelView: View {
             Button(action: {
                 startLocalFirstOnboarding()
             }) {
-                Text("Start OpenClicky")
-                    .font(.system(size: 14, weight: .bold))
+                Text("Start Klick")
+                    .clickyInterfaceFont(size: 14, weight: .bold)
                     .foregroundColor(DS.Colors.textOnAccent)
                     .frame(maxWidth: .infinity)
                     .frame(height: 34)
@@ -392,7 +392,7 @@ struct CompanionPanelView: View {
                 systemImageName: "waveform",
                 title: "Local voice",
                 detail: firstRunLocalSpeechDetail,
-                status: "Lokal (mlx-audio)"
+                status: "Local"
             )
 
             firstRunSetupRow(
@@ -433,7 +433,7 @@ struct CompanionPanelView: View {
     }
 
     private var firstRunLocalSpeechDetail: String {
-        "Uses local mlx-audio at \(AppBundleConfiguration.localAudioBaseURL()) for STT and TTS (no API key required)."
+        "Uses a local voice service at \(AppBundleConfiguration.localAudioBaseURL()) for STT and TTS, e.g. mlx-audio (no API key required)."
     }
 
     private var isCodexRuntimeDetected: Bool {
@@ -456,21 +456,21 @@ struct CompanionPanelView: View {
     ) -> some View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: systemImageName)
-                .font(.system(size: 11, weight: .semibold))
+                .clickyInterfaceFont(size: 11, weight: .semibold)
                 .foregroundColor(DS.Colors.accentText)
                 .frame(width: 15, alignment: .center)
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     Text(title)
-                        .font(.system(size: 11, weight: .bold))
+                        .clickyInterfaceFont(size: 11, weight: .bold)
                         .foregroundColor(DS.Colors.textSecondary)
                     Text(status)
-                        .font(.system(size: 9, weight: .semibold))
+                        .clickyInterfaceFont(size: 9, weight: .semibold)
                         .foregroundColor(DS.Colors.textTertiary)
                 }
                 Text(detail)
-                    .font(.system(size: 10, weight: .medium))
+                    .clickyInterfaceFont(size: 10, weight: .medium)
                     .foregroundColor(DS.Colors.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -536,11 +536,11 @@ struct CompanionPanelView: View {
             HStack(alignment: .top, spacing: 9) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(step.title)
-                        .font(.system(size: 14, weight: .bold))
+                        .clickyInterfaceFont(size: 14, weight: .bold)
                         .foregroundColor(DS.Colors.textPrimary)
 
                     Text(step.detail)
-                        .font(.system(size: 11, weight: .semibold))
+                        .clickyInterfaceFont(size: 11, weight: .semibold)
                         .foregroundColor(DS.Colors.textTertiary)
                 }
 
@@ -552,7 +552,7 @@ struct CompanionPanelView: View {
 
             Button(action: step.action) {
                 Text(step.actionTitle)
-                    .font(.system(size: 12, weight: .bold))
+                    .clickyInterfaceFont(size: 12, weight: .bold)
                     .foregroundColor(DS.Colors.textOnAccent)
                     .padding(.horizontal, 23)
                     .frame(height: 26)
@@ -570,7 +570,7 @@ struct CompanionPanelView: View {
     private func permissionOnboardingProgress(step: PermissionOnboardingStep) -> some View {
         HStack(spacing: 5) {
             Text("\(step.currentIndex) of \(step.totalCount)")
-                .font(.system(size: 10, weight: .bold))
+                .clickyInterfaceFont(size: 10, weight: .bold)
                 .foregroundColor(DS.Colors.textTertiary)
 
             HStack(spacing: 4) {
@@ -586,7 +586,7 @@ struct CompanionPanelView: View {
     private var settingsSection: some View {
         VStack(spacing: 2) {
             Text("PERMISSIONS")
-                .font(.system(size: 10, weight: .semibold, design: .rounded))
+                .clickyInterfaceFont(size: 10, weight: .semibold, design: .rounded)
                 .foregroundColor(DS.Colors.textTertiary)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.bottom, 6)
@@ -609,12 +609,12 @@ struct CompanionPanelView: View {
         return HStack {
             HStack(spacing: 4) {
                 Image(systemName: "hand.raised")
-                    .font(.system(size: 12, weight: .medium))
+                    .clickyInterfaceFont(size: 12, weight: .medium)
                     .foregroundColor(isGranted ? DS.Colors.textTertiary : DS.Colors.warning)
                     .frame(width: 16)
 
                 Text("Accessibility")
-                    .font(.system(size: 13, weight: .medium))
+                    .clickyInterfaceFont(size: 13, weight: .medium)
                     .foregroundColor(DS.Colors.textSecondary)
             }
 
@@ -626,7 +626,7 @@ struct CompanionPanelView: View {
                         .fill(DS.Colors.success)
                         .frame(width: 6, height: 6)
                     Text("Granted")
-                        .font(.system(size: 11, weight: .medium))
+                        .clickyInterfaceFont(size: 11, weight: .medium)
                         .foregroundColor(DS.Colors.success)
                 }
             } else {
@@ -635,7 +635,7 @@ struct CompanionPanelView: View {
                         showAccessibilityPermissionDragAssistant()
                     }) {
                         Text("Grant")
-                            .font(.system(size: 11, weight: .semibold))
+                            .clickyInterfaceFont(size: 11, weight: .semibold)
                             .foregroundColor(DS.Colors.textOnAccent)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 4)
@@ -651,7 +651,7 @@ struct CompanionPanelView: View {
                         showAccessibilityPermissionDragAssistantWithFinder()
                     }) {
                         Text("Find App")
-                            .font(.system(size: 11, weight: .semibold))
+                            .clickyInterfaceFont(size: 11, weight: .semibold)
                             .foregroundColor(DS.Colors.textSecondary)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 4)
@@ -673,19 +673,19 @@ struct CompanionPanelView: View {
         return HStack {
             HStack(spacing: 4) {
                 Image(systemName: "rectangle.dashed.badge.record")
-                    .font(.system(size: 12, weight: .medium))
+                    .clickyInterfaceFont(size: 12, weight: .medium)
                     .foregroundColor(isGranted ? DS.Colors.textTertiary : DS.Colors.warning)
                     .frame(width: 16)
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Screen Recording")
-                        .font(.system(size: 13, weight: .medium))
+                        .clickyInterfaceFont(size: 13, weight: .medium)
                         .foregroundColor(DS.Colors.textSecondary)
 
                     Text(isGranted
                          ? "Only takes a screenshot when you use the hotkey"
                          : "Quit and reopen after granting")
-                        .font(.system(size: 10))
+                        .clickyInterfaceFont(size: 10)
                         .foregroundColor(DS.Colors.textTertiary)
                 }
             }
@@ -698,7 +698,7 @@ struct CompanionPanelView: View {
                         .fill(DS.Colors.success)
                         .frame(width: 6, height: 6)
                     Text("Granted")
-                        .font(.system(size: 11, weight: .medium))
+                        .clickyInterfaceFont(size: 11, weight: .medium)
                         .foregroundColor(DS.Colors.success)
                 }
             } else {
@@ -707,7 +707,7 @@ struct CompanionPanelView: View {
                         showScreenRecordingPermissionDragAssistant()
                     }) {
                         Text("Grant")
-                            .font(.system(size: 11, weight: .semibold))
+                            .clickyInterfaceFont(size: 11, weight: .semibold)
                             .foregroundColor(DS.Colors.textOnAccent)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 4)
@@ -723,7 +723,7 @@ struct CompanionPanelView: View {
                         showScreenRecordingPermissionDragAssistantWithFinder()
                     }) {
                         Text("Find App")
-                            .font(.system(size: 11, weight: .semibold))
+                            .clickyInterfaceFont(size: 11, weight: .semibold)
                             .foregroundColor(DS.Colors.textSecondary)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 4)
@@ -745,12 +745,12 @@ struct CompanionPanelView: View {
         return HStack {
             HStack(spacing: 4) {
                 Image(systemName: "eye")
-                    .font(.system(size: 12, weight: .medium))
+                    .clickyInterfaceFont(size: 12, weight: .medium)
                     .foregroundColor(isGranted ? DS.Colors.textTertiary : DS.Colors.warning)
                     .frame(width: 16)
 
                 Text("Screen Content")
-                    .font(.system(size: 13, weight: .medium))
+                    .clickyInterfaceFont(size: 13, weight: .medium)
                     .foregroundColor(DS.Colors.textSecondary)
             }
 
@@ -762,7 +762,7 @@ struct CompanionPanelView: View {
                         .fill(DS.Colors.success)
                         .frame(width: 6, height: 6)
                     Text("Granted")
-                        .font(.system(size: 11, weight: .medium))
+                        .clickyInterfaceFont(size: 11, weight: .medium)
                         .foregroundColor(DS.Colors.success)
                 }
             } else {
@@ -770,7 +770,7 @@ struct CompanionPanelView: View {
                     companionManager.requestScreenContentPermission()
                 }) {
                     Text("Grant")
-                        .font(.system(size: 11, weight: .semibold))
+                        .clickyInterfaceFont(size: 11, weight: .semibold)
                         .foregroundColor(DS.Colors.textOnAccent)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)
@@ -791,12 +791,12 @@ struct CompanionPanelView: View {
         return HStack {
             HStack(spacing: 4) {
                 Image(systemName: "mic")
-                    .font(.system(size: 12, weight: .medium))
+                    .clickyInterfaceFont(size: 12, weight: .medium)
                     .foregroundColor(isGranted ? DS.Colors.textTertiary : DS.Colors.warning)
                     .frame(width: 16)
 
                 Text("Microphone")
-                    .font(.system(size: 13, weight: .medium))
+                    .clickyInterfaceFont(size: 13, weight: .medium)
                     .foregroundColor(DS.Colors.textSecondary)
             }
 
@@ -808,7 +808,7 @@ struct CompanionPanelView: View {
                         .fill(DS.Colors.success)
                         .frame(width: 6, height: 6)
                     Text("Granted")
-                        .font(.system(size: 11, weight: .medium))
+                        .clickyInterfaceFont(size: 11, weight: .medium)
                         .foregroundColor(DS.Colors.success)
                 }
             } else {
@@ -825,7 +825,7 @@ struct CompanionPanelView: View {
                     }
                 }) {
                     Text("Grant")
-                        .font(.system(size: 11, weight: .semibold))
+                        .clickyInterfaceFont(size: 11, weight: .semibold)
                         .foregroundColor(DS.Colors.textOnAccent)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)
@@ -850,12 +850,12 @@ struct CompanionPanelView: View {
         HStack {
             HStack(spacing: 4) {
                 Image(systemName: iconName)
-                    .font(.system(size: 12, weight: .medium))
+                    .clickyInterfaceFont(size: 12, weight: .medium)
                     .foregroundColor(isGranted ? DS.Colors.textTertiary : DS.Colors.warning)
                     .frame(width: 16)
 
                 Text(label)
-                    .font(.system(size: 13, weight: .medium))
+                    .clickyInterfaceFont(size: 13, weight: .medium)
                     .foregroundColor(DS.Colors.textSecondary)
             }
 
@@ -867,7 +867,7 @@ struct CompanionPanelView: View {
                         .fill(DS.Colors.success)
                         .frame(width: 6, height: 6)
                     Text("Granted")
-                        .font(.system(size: 11, weight: .medium))
+                        .clickyInterfaceFont(size: 11, weight: .medium)
                         .foregroundColor(DS.Colors.success)
                 }
             } else {
@@ -877,7 +877,7 @@ struct CompanionPanelView: View {
                     }
                 }) {
                     Text("Grant")
-                        .font(.system(size: 11, weight: .semibold))
+                        .clickyInterfaceFont(size: 11, weight: .semibold)
                         .foregroundColor(DS.Colors.textOnAccent)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)
@@ -959,12 +959,12 @@ struct CompanionPanelView: View {
         HStack {
             HStack(spacing: 4) {
                 Image(systemName: "cursorarrow")
-                    .font(.system(size: 12, weight: .medium))
+                    .clickyInterfaceFont(size: 12, weight: .medium)
                     .foregroundColor(DS.Colors.textTertiary)
                     .frame(width: 16)
 
-                Text("Show OpenClicky")
-                    .font(.system(size: 13, weight: .medium))
+                Text("Show Klick")
+                    .clickyInterfaceFont(size: 13, weight: .medium)
                     .foregroundColor(DS.Colors.textSecondary)
             }
 
@@ -986,19 +986,19 @@ struct CompanionPanelView: View {
         HStack {
             HStack(spacing: 4) {
                 Image(systemName: "waveform")
-                    .font(.system(size: 12, weight: .medium))
+                    .clickyInterfaceFont(size: 12, weight: .medium)
                     .foregroundColor(DS.Colors.textTertiary)
                     .frame(width: 16)
 
                 Text("Transcription provider")
-                    .font(.system(size: 13, weight: .medium))
+                    .clickyInterfaceFont(size: 13, weight: .medium)
                     .foregroundColor(DS.Colors.textSecondary)
             }
 
             Spacer()
 
             Text(companionManager.buddyDictationManager.transcriptionProviderDisplayName)
-                .font(.system(size: 11, weight: .medium))
+                .clickyInterfaceFont(size: 11, weight: .medium)
                 .foregroundColor(DS.Colors.textTertiary)
         }
         .padding(.vertical, 4)
@@ -1038,7 +1038,7 @@ struct CompanionPanelView: View {
 
             HStack {
                 Text(appVersionText)
-                    .font(.system(size: 9, weight: .medium))
+                    .clickyInterfaceFont(size: 9, weight: .medium)
                     .foregroundColor(DS.Colors.textTertiary)
 
                 Spacer()
@@ -1055,7 +1055,7 @@ struct CompanionPanelView: View {
     private var cursorColorSection: some View {
         VStack(alignment: .leading, spacing: 5) {
             Text("Cursor color")
-                .font(.system(size: 11, weight: .semibold))
+                .clickyInterfaceFont(size: 11, weight: .semibold)
                 .foregroundColor(DS.Colors.textSecondary)
 
             LazyVGrid(columns: cursorColorGridColumns, spacing: 4) {
@@ -1084,16 +1084,16 @@ struct CompanionPanelView: View {
     private var cursorBuddySection: some View {
         VStack(alignment: .leading, spacing: 5) {
             HStack {
-                Text("Cursor buddy")
-                    .font(.system(size: 11, weight: .semibold))
+                Text("Klick pets")
+                    .clickyInterfaceFont(size: 11, weight: .semibold)
                     .foregroundColor(DS.Colors.textSecondary)
                 Spacer()
                 Button(action: { presentHatchSheet() }) {
                     HStack(spacing: 4) {
                         Image(systemName: "sparkles")
-                            .font(.system(size: 9, weight: .semibold))
+                            .clickyInterfaceFont(size: 9, weight: .semibold)
                         Text("Hatch new")
-                            .font(.system(size: 10, weight: .semibold))
+                            .clickyInterfaceFont(size: 10, weight: .semibold)
                     }
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)
@@ -1128,11 +1128,11 @@ struct CompanionPanelView: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack {
                     Text("Buddy size")
-                        .font(.system(size: 10, weight: .medium))
+                        .clickyInterfaceFont(size: 10, weight: .medium)
                         .foregroundColor(DS.Colors.textSecondary)
                     Spacer()
                     Text("\(Int((cursorAvatarSizeScale * 100).rounded()))%")
-                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                        .clickyInterfaceFont(size: 10, weight: .semibold, design: .rounded)
                         .foregroundColor(DS.Colors.textTertiary)
                 }
 
@@ -1150,10 +1150,10 @@ struct CompanionPanelView: View {
         Button(action: { presentHatchSheet() }) {
             VStack(spacing: 2) {
                 Image(systemName: "plus")
-                    .font(.system(size: 12, weight: .semibold))
+                    .clickyInterfaceFont(size: 12, weight: .semibold)
                     .foregroundColor(DS.Colors.textTertiary)
                 Text("Hatch one")
-                    .font(.system(size: 9, weight: .medium))
+                    .clickyInterfaceFont(size: 9, weight: .medium)
                     .foregroundColor(DS.Colors.textTertiary)
             }
             .frame(width: 56, height: 39)
@@ -1239,16 +1239,16 @@ struct CompanionPanelView: View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("Hatch a new buddy")
-                    .font(.system(size: 14, weight: .semibold))
+                    .clickyInterfaceFont(size: 14, weight: .semibold)
                 Text("This launches a Codex Agent Mode session that runs the hatch-pet skill. It can take several minutes and consumes OpenAI image-gen credits.")
-                    .font(.system(size: 11))
+                    .clickyInterfaceFont(size: 11)
                     .foregroundColor(DS.Colors.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
             VStack(alignment: .leading, spacing: 4) {
                 Text("Name")
-                    .font(.system(size: 10, weight: .semibold))
+                    .clickyInterfaceFont(size: 10, weight: .semibold)
                     .foregroundColor(DS.Colors.textSecondary)
                 TextField("e.g. Pixel", text: $hatchPetName)
                     .textFieldStyle(.roundedBorder)
@@ -1256,7 +1256,7 @@ struct CompanionPanelView: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 Text("Description (optional)")
-                    .font(.system(size: 10, weight: .semibold))
+                    .clickyInterfaceFont(size: 10, weight: .semibold)
                     .foregroundColor(DS.Colors.textSecondary)
                 TextField("A friendly pixel-art companion", text: $hatchPetDescription)
                     .textFieldStyle(.roundedBorder)
@@ -1327,7 +1327,7 @@ struct CompanionPanelView: View {
 
             HStack {
                 Text(appVersionText)
-                    .font(.system(size: 9, weight: .medium))
+                    .clickyInterfaceFont(size: 9, weight: .medium)
                     .foregroundColor(DS.Colors.textTertiary)
 
                 Spacer()
@@ -1357,7 +1357,7 @@ struct CompanionPanelView: View {
 
                     footerIconButton(
                         systemImageName: "power",
-                        helpText: "Quit OpenClicky",
+                        helpText: "Quit Klick",
                         action: onQuit
                     )
                 }
@@ -1378,7 +1378,7 @@ struct CompanionPanelView: View {
     ) -> some View {
         Button(action: action) {
             Image(systemName: systemImageName)
-                .font(.system(size: 9, weight: .semibold))
+                .clickyInterfaceFont(size: 9, weight: .semibold)
                 .foregroundColor(isActive ? DS.Colors.textOnAccent : DS.Colors.textTertiary)
                 .frame(width: 22, height: 22)
                 .background(
@@ -1398,9 +1398,9 @@ struct CompanionPanelView: View {
             Button(action: onQuit) {
                 HStack(spacing: 6) {
                     Image(systemName: "power")
-                        .font(.system(size: 11, weight: .medium))
-                    Text("Quit OpenClicky")
-                        .font(.system(size: 12, weight: .medium))
+                        .clickyInterfaceFont(size: 11, weight: .medium)
+                    Text("Quit Klick")
+                        .clickyInterfaceFont(size: 12, weight: .medium)
                 }
                 .foregroundColor(DS.Colors.textTertiary)
             }
@@ -1453,7 +1453,7 @@ struct CompanionPanelView: View {
     }
 
     private static func openFeedbackInbox() {
-        guard let url = URL(string: "https://github.com/jasonkneen/openclicky/issues") else {
+        guard let url = URL(string: "https://github.com/Mykola-Zhmurko/openclickyWithAllModells/issues") else {
             return
         }
         NSWorkspace.shared.open(url)

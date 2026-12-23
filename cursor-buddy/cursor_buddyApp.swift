@@ -14,6 +14,10 @@ import SwiftUI
 import Sparkle
 import OCBrowser
 
+extension Notification.Name {
+    static let openClickyKlickTourActiveDidChange = Notification.Name("openClickyKlickTourActiveDidChange")
+}
+
 @main
 struct cursor_buddyApp: App {
     @NSApplicationDelegateAdaptor(CompanionAppDelegate.self) var appDelegate
@@ -40,7 +44,7 @@ struct cursor_buddyApp: App {
                 }
                 .keyboardShortcut("q", modifiers: .command)
 
-                Button("OpenClicky beenden") {
+                Button("Klick beenden") {
                     appDelegate.quitApplication(reason: "app_menu_option_cmd_q")
                 }
                 .keyboardShortcut("q", modifiers: [.command, .option])
@@ -96,36 +100,76 @@ struct cursor_buddyApp: App {
 /// the companion voice pipeline on launch.
 @MainActor
 final class CompanionAppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate, SPUStandardUserDriverDelegate {
+    static weak var shared: CompanionAppDelegate?
     private static let sparkleFeedOverrideDefaultsKey = "OpenClickySparkleFeedURLOverride"
     private var menuBarPanelManager: MenuBarPanelManager?
     private let companionManager = CompanionManager()
+    /// Read by AppActivationPolicyController: while the guided tour runs, Klick must
+    /// stay .regular so closing the Settings window does not deactivate the app.
+    var isKlickTourActive: Bool { companionManager.isKlickTourActive }
+    var isMainChatPanelVisible: Bool { companionManager.notchCaptureWindowManager.isMainPanelVisible }
+
+    func refreshActivationPolicy(reason: String) {
+        activationPolicyController.scheduleRecompute(reason: reason)
+    }
     private var sparkleUpdaterController: SPUStandardUpdaterController?
     private let activationPolicyController = AppActivationPolicyController()
     private var allowRealTermination = false
     private var realQuitReason: String?
     private var isShuttingDown = false
+    private var quitInFlight = false
+    private var dataRetentionTimer: Timer?
+    private var systemAppearanceObservation: NSKeyValueObservation?
+    private var systemThemeDistributedObserver: NSObjectProtocol?
+
+    deinit {
+        systemAppearanceObservation?.invalidate()
+        if let observer = systemThemeDistributedObserver {
+            DistributedNotificationCenter.default().removeObserver(observer)
+        }
+    }
 
     /// Triggers a full application termination (including stopping child
     /// processes such as the local mlx-audio server). Standard `NSApp.terminate`
     /// and ⌘Q are intercepted in `applicationShouldTerminate(_:)` to close
     /// windows only.
     static func requestRealQuit(reason: String) {
-        if let delegate = NSApp.delegate as? CompanionAppDelegate {
+        if let delegate = CompanionAppDelegate.shared ?? (NSApp.delegate as? CompanionAppDelegate) {
             delegate.quitApplication(reason: reason)
         } else {
-            print("[OpenClicky][Quit] Real quit requested without CompanionAppDelegate (reason: \(reason)); calling NSApp.terminate.")
-            NSApp.terminate(nil)
+            LocalMLXAudioServerController.armHardQuitWatchdog(
+                processGroupIDs: LocalMLXAudioServerController.snapshotTrackedProcessGroupIDs(),
+                delay: 1.0
+            )
+            print("[OpenClicky][Quit] Real quit requested without CompanionAppDelegate (reason: \(reason)); armed hard-quit watchdog.")
         }
     }
 
     func quitApplication(reason: String) {
+        guard !quitInFlight else { return }
+        quitInFlight = true
         allowRealTermination = true
         realQuitReason = reason
+        let pgids = LocalMLXAudioServerController.snapshotTrackedProcessGroupIDs()
+        LocalMLXAudioServerController.armHardQuitWatchdog(processGroupIDs: pgids, delay: 1.0)
         print("[OpenClicky][Quit] Explicit real quit requested (reason: \(reason)); initiating full shutdown (app + local mlx-audio server).")
-        // AppKit's terminate reply can be dropped while the status-item menu is
-        // still tracking, so the real quit stops the companion itself and exits
-        // the process directly.
-        shutdownAndExit()
+        // Defer teardown and NSApp.terminate until AppKit finishes menu tracking.
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                self?.performRealQuit()
+            }
+        }
+    }
+
+    private func performRealQuit() {
+        print("[OpenClicky][Quit] Real quit running outside the menu tracking loop.")
+        stopCompanionOnce()
+        print("[OpenClicky][Quit] Cleanup finished; asking AppKit to terminate.")
+        NSApp.terminate(nil)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            LocalMLXAudioServerController.forceStopForHardQuit(reason: "quit_after_cleanup")
+            _exit(EXIT_SUCCESS)
+        }
     }
 
     private func stopCompanionOnce() {
@@ -133,25 +177,22 @@ final class CompanionAppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDel
         isShuttingDown = true
 
         DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 4) {
-            print("[OpenClicky][Quit] Shutdown took too long; forcing exit.")
-            exit(EXIT_SUCCESS)
+            _exit(EXIT_SUCCESS)
         }
 
+        stopSystemAppearanceObservation()
         menuBarPanelManager?.hidePanel()
         companionManager.stop()
     }
 
-    private func shutdownAndExit() {
-        stopCompanionOnce()
-        print("[OpenClicky][Quit] Shutdown sequence finished; exiting process.")
-        exit(EXIT_SUCCESS)
-    }
-
     func applicationDidFinishLaunching(_ notification: Notification) {
+        Self.shared = self
         print("OpenClicky: Starting...")
         print("OpenClicky: Version \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown")")
 
-        // Run as a menu-bar accessory app until a real titled app window is visible.
+        resetGuidedTourForNewBuild()
+
+        // Track window lifecycle to demote to .accessory when no real titled app window remains.
         activationPolicyController.start()
 
         // Terminate any duplicate running instances of OpenClicky to prevent port (error 48) and permission conflicts
@@ -159,35 +200,189 @@ final class CompanionAppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDel
         let runningApps = NSWorkspace.shared.runningApplications
         if let bundleID = currentApp.bundleIdentifier {
             let duplicateApps = runningApps.filter { app in
-                app.bundleIdentifier == bundleID && app.processIdentifier != currentApp.processIdentifier
+                app.bundleIdentifier == bundleID && app.processIdentifier < currentApp.processIdentifier
             }
             for app in duplicateApps {
                 print("OpenClicky: Terminating duplicate running instance (PID: \(app.processIdentifier)) to free resources/ports.")
-                app.terminate()
+                app.forceTerminate()
             }
             if !duplicateApps.isEmpty {
-                // Give the system a brief moment to release TCP sockets and file handles
-                Thread.sleep(forTimeInterval: 0.3)
+                let deadline = DispatchTime.now() + 1.0
+                while DispatchTime.now() < deadline && duplicateApps.contains(where: { !$0.isTerminated }) {
+                    Thread.sleep(forTimeInterval: 0.05)
+                }
             }
         }
 
         UserDefaults.standard.register(defaults: ["NSInitialToolTipDelay": 0])
         AppBundleConfiguration.registerDefaults()
 
-        // H15: prune old voice-transcript message logs on launch so the plaintext
-        // PII on disk doesn't grow unbounded.
-        OpenClickyMessageLogStore.shared.pruneOldMessageLogs()
+        startDataRetentionSchedule()
 
         ClickyAnalytics.configure()
         ClickyAnalytics.trackAppOpened()
         OpenClickyDesktopNotificationCenter.shared.configure()
 
         menuBarPanelManager = MenuBarPanelManager(companionManager: companionManager)
+        startSystemAppearanceObservation()
         companionManager.start()
+        companionManager.notchCaptureWindowManager.showMainInterfacePanel(companionManager: companionManager)
+        // First launch after install: open the live tour that highlights the real settings.
+        Task { @MainActor [weak companionManager] in
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            companionManager?.startKlickTutorialIfNeeded()
+        }
         companionManager.scheduleWidgetSnapshotPublish()
         registerAsLoginItemIfNeeded()
         startSparkleUpdater()
+        installFullScreenMenuItemIfNeeded()
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                self?.installFullScreenMenuItemIfNeeded()
+            }
+        }
         activationPolicyController.scheduleRecompute(reason: "launch")
+    }
+
+    private func startSystemAppearanceObservation() {
+        guard systemAppearanceObservation == nil, systemThemeDistributedObserver == nil else { return }
+
+        systemAppearanceObservation = NSApplication.shared.observe(
+            \.effectiveAppearance,
+            options: [.new]
+        ) { [weak self] _, _ in
+            Task { @MainActor [weak self] in
+                self?.handleSystemAppearanceDidChange()
+            }
+        }
+
+        systemThemeDistributedObserver = DistributedNotificationCenter.default().addObserver(
+            forName: Notification.Name("AppleInterfaceThemeChangedNotification"),
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.handleSystemAppearanceDidChange()
+            }
+        }
+    }
+
+    private func stopSystemAppearanceObservation() {
+        systemAppearanceObservation?.invalidate()
+        systemAppearanceObservation = nil
+        if let observer = systemThemeDistributedObserver {
+            DistributedNotificationCenter.default().removeObserver(observer)
+            systemThemeDistributedObserver = nil
+        }
+    }
+
+    private func handleSystemAppearanceDidChange() {
+        guard ClickyTheme.current == .system else { return }
+        companionManager.notchCaptureWindowManager.refreshThemeAppearance()
+        menuBarPanelManager?.refreshThemeAppearance()
+        companionManager.codexHUDWindowManager.refreshThemeAppearance()
+    }
+
+    private func installFullScreenMenuItemIfNeeded() {
+        guard let mainMenu = NSApp.mainMenu else { return }
+        let action = #selector(NSWindow.toggleFullScreen(_:))
+        guard !Self.menuContainsAction(mainMenu, action: action) else { return }
+
+        let fullScreenItem = NSMenuItem(
+            title: "Enter Full Screen",
+            action: action,
+            keyEquivalent: "f"
+        )
+        fullScreenItem.keyEquivalentModifierMask = [.command, .control]
+        fullScreenItem.target = nil
+
+        if let viewMenuItem = mainMenu.items.first(where: { $0.title == "View" }) {
+            let viewSubmenu = viewMenuItem.submenu ?? {
+                let menu = NSMenu(title: "View")
+                viewMenuItem.submenu = menu
+                return menu
+            }()
+            if !viewSubmenu.items.isEmpty, viewSubmenu.items.last?.isSeparatorItem == false {
+                viewSubmenu.addItem(.separator())
+            }
+            viewSubmenu.addItem(fullScreenItem)
+        } else {
+            let viewMenuItem = NSMenuItem(title: "View", action: nil, keyEquivalent: "")
+            let viewSubmenu = NSMenu(title: "View")
+            viewSubmenu.addItem(fullScreenItem)
+            viewMenuItem.submenu = viewSubmenu
+
+            if let windowIndex = mainMenu.items.firstIndex(where: { $0.title == "Window" }) {
+                mainMenu.insertItem(viewMenuItem, at: windowIndex)
+            } else {
+                mainMenu.addItem(viewMenuItem)
+            }
+        }
+    }
+
+    private static func menuContainsAction(_ menu: NSMenu, action: Selector) -> Bool {
+        for item in menu.items {
+            if item.action == action {
+                return true
+            }
+            if let submenu = item.submenu, menuContainsAction(submenu, action: action) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func startDataRetentionSchedule() {
+        runDataRetentionCleanup()
+        let timer = Timer.scheduledTimer(withTimeInterval: 6 * 60 * 60, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.runDataRetentionCleanup()
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        dataRetentionTimer = timer
+    }
+
+    private func runDataRetentionCleanup() {
+        let result = companionManager.codexHomeManager.pruneExpiredData()
+        let conversationRecords = OpenClickyConversationArchive.shared.pruneExpiredRecords()
+        let compactedArchiveCleared = companionManager.clearExpiredCompactedVoiceArchive()
+        let audioLogs = LocalMLXAudioServerController.pruneOldAudioLogs()
+        OpenClickyMessageLogStore.shared.pruneOldMessageLogs()
+        OpenClickyMessageLogStore.shared.append(
+            lane: "app",
+            direction: "internal",
+            event: "openclicky.retention.cleaned",
+            fields: [
+                "archivedItems": result.archivedItems,
+                "sessionFiles": result.sessionFiles,
+                "memoryReset": result.memoryReset ? 1 : 0,
+                "conversationRecords": conversationRecords,
+                "compactedArchiveCleared": compactedArchiveCleared ? 1 : 0,
+                "audioLogs": audioLogs
+            ]
+        )
+    }
+
+    private func resetGuidedTourForNewBuild() {
+        guard let executableURL = Bundle.main.executableURL,
+              let resourceValues = try? executableURL.resourceValues(forKeys: [.contentModificationDateKey]),
+              let modificationDate = resourceValues.contentModificationDate else {
+            return
+        }
+
+        let currentStamp = modificationDate.timeIntervalSince1970
+        let defaults = UserDefaults.standard
+        let buildStampKey = "openClickyTourBuildStamp"
+        let storedStamp = defaults.object(forKey: buildStampKey) as? TimeInterval
+
+        if let storedStamp, abs(currentStamp - storedStamp) <= 1.0 {
+            return
+        }
+
+        defaults.removeObject(forKey: "openClickyTutorialCompleted")
+        defaults.set(currentStamp, forKey: buildStampKey)
+        print("[OpenClicky][Tour] new build detected; tutorial reset")
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -260,6 +455,17 @@ final class CompanionAppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDel
             0x73687574  // 'shut'
         ]
         return systemQuitReasons.contains(reason)
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if companionManager.notchCaptureWindowManager.isMainPanelVisible {
+            print("[OpenClicky][Activation] reopen -> already visible")
+            companionManager.notchCaptureWindowManager.bringMainPanelToFront()
+        } else {
+            print("[OpenClicky][Activation] reopen -> main panel")
+            companionManager.notchCaptureWindowManager.showMainInterfacePanel(companionManager: companionManager)
+        }
+        return false
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -393,11 +599,6 @@ private final class AppActivationPolicyController: NSObject {
         guard !isStarted else { return }
         isStarted = true
 
-        if NSApp.activationPolicy() != .accessory,
-           NSApp.setActivationPolicy(.accessory) {
-            print("[OpenClicky][Activation] policy -> .accessory (launch)")
-        }
-
         let center = NotificationCenter.default
         // AppKit does not provide `NSWindow.didBecomeVisibleNotification` (UIKit-only);
         // key/main and occlusion-state notifications cover showing and hiding windows
@@ -431,6 +632,12 @@ private final class AppActivationPolicyController: NSObject {
             name: NSApplication.didUnhideNotification,
             object: nil
         )
+        center.addObserver(
+            self,
+            selector: #selector(handleKlickTourStateDidChange),
+            name: .openClickyKlickTourActiveDidChange,
+            object: nil
+        )
     }
 
     func scheduleRecompute(triggerWindow: NSWindow? = nil, reason: String? = nil) {
@@ -461,6 +668,10 @@ private final class AppActivationPolicyController: NSObject {
         scheduleRecompute()
     }
 
+    @objc private func handleKlickTourStateDidChange() {
+        scheduleRecompute(reason: "klick tour state changed")
+    }
+
     private func performRecompute() {
         isRecomputeScheduled = false
         let triggerWindow = pendingTriggerWindow
@@ -468,8 +679,20 @@ private final class AppActivationPolicyController: NSObject {
         pendingTriggerWindow = nil
         pendingReason = nil
 
+        // AppKit throws when the activation policy changes while a window owns a fullscreen Space.
+        if NSApp.windows.contains(where: { $0.styleMask.contains(.fullScreen) }) {
+            return
+        }
+
         let visibleWindows = NSApp.windows.filter(Self.isVisibleManagedAppWindow)
-        let targetPolicy: NSApplication.ActivationPolicy = visibleWindows.isEmpty ? .accessory : .regular
+        // "Restart tutorial" closes the Settings window right away. Dropping to
+        // .accessory then deactivates Klick; another app becomes frontmost and the
+        // tour pauses hidden before it is ever seen. Keep .regular while it runs.
+        let tourKeepsAppActive = visibleWindows.isEmpty
+            && NSApp.activationPolicy() == .regular
+            && CompanionAppDelegate.shared?.isKlickTourActive == true
+        let chatPanelVisible = CompanionAppDelegate.shared?.isMainChatPanelVisible == true
+        let targetPolicy: NSApplication.ActivationPolicy = (visibleWindows.isEmpty && !tourKeepsAppActive && !chatPanelVisible) ? .accessory : .regular
         guard NSApp.activationPolicy() != targetPolicy else { return }
         guard NSApp.setActivationPolicy(targetPolicy) else { return }
 
@@ -477,7 +700,9 @@ private final class AppActivationPolicyController: NSObject {
         case .regular:
             let causeWindow = triggerWindow.flatMap { Self.isVisibleManagedAppWindow($0) ? $0 : nil }
                 ?? visibleWindows.first
-            print("[OpenClicky][Activation] policy -> .regular (window: \(Self.windowDescription(causeWindow)))")
+            let causeDescription = causeWindow.map { Self.windowDescription($0) }
+                ?? (chatPanelVisible ? "main chat panel" : Self.windowDescription(nil))
+            print("[OpenClicky][Activation] policy -> .regular (window: \(causeDescription))")
             NSApp.activate(ignoringOtherApps: true)
         case .accessory:
             if let reason {

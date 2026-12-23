@@ -68,13 +68,13 @@ enum PermissionGuideAssistant {
         var detail: String {
             switch self {
             case .accessibility:
-                return "Lets OpenClicky follow the cursor and respond to the global hotkey."
+                return "Lets Klick follow the cursor and respond to the global hotkey."
             case .screenRecording:
-                return "Lets OpenClicky capture a screenshot only when you ask for help."
+                return "Lets Klick capture a screenshot only when you ask for help."
             case .microphone:
-                return "Lets OpenClicky hear your push-to-talk request."
+                return "Lets Klick hear your push-to-talk request."
             case .camera:
-                return "Lets OpenClicky use the camera for Visual Intelligence and meeting notes."
+                return "Lets Klick use the camera for Visual Intelligence and meeting notes."
             case .screenContent:
                 return "Confirms ScreenCaptureKit can read the selected screen."
             }
@@ -115,9 +115,9 @@ enum PermissionGuideAssistant {
         let headline = primaryStep == nil ? "Permissions ready" : "Permissions needed"
         let summary: String
         if let primaryStep {
-            summary = "Start with \(primaryStep.title). OpenClicky needs all five checks before voice, Visual Intelligence, and Agent Mode can run cleanly."
+            summary = "Start with \(primaryStep.title). Klick needs all five checks before voice, Visual Intelligence, and Agent Mode can run cleanly."
         } else {
-            summary = "OpenClicky can listen, see the active screen and camera when invoked, and hand work to Agent Mode."
+            summary = "Klick can listen, see the active screen and camera when invoked, and hand work to Agent Mode."
         }
         return ViewState(headline: headline, summary: summary, steps: steps, primaryStep: primaryStep, entryContext: entryContext)
     }
@@ -249,7 +249,7 @@ struct ClickyResponseCard: Identifiable, Equatable {
     static func displayTitle(from rawTitle: String) -> String {
         let trimmedTitle = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedTitle.isEmpty else {
-            return "CLICKY"
+            return "KLICK"
         }
 
         let flattenedTitle = trimmedTitle
@@ -389,5 +389,199 @@ struct HandoffQueuedRegionScreenshot: Identifiable, Equatable {
             "imageByteCount": imageByteCount,
             "commentSource": commentSource == .typed ? "typed" : "none"
         ]
+    }
+}
+
+enum OpenClickyConversationSource: String, Codable, Equatable, Sendable {
+    case voice
+    case quickAsk
+    case panelChat
+    case panelAgent
+    case chatWindow
+    case agentTask
+
+    var label: String {
+        switch self {
+        case .voice: return "Voice"
+        case .quickAsk: return "Ask"
+        case .panelChat: return "Chat"
+        case .panelAgent: return "Agent"
+        case .chatWindow: return "Chat"
+        case .agentTask: return "Agent"
+        }
+    }
+}
+
+/// Context-window occupancy of one Klick surface, shown by the context meter.
+struct OpenClickyContextUsage: Equatable, Codable {
+    var usedTokens: Int
+    var maxTokens: Int
+    var isEstimated: Bool
+
+    var percent: Int {
+        guard maxTokens > 0 else { return 0 }
+        return min(100, max(0, Int((Double(usedTokens) / Double(maxTokens) * 100).rounded())))
+    }
+
+    /// Rough occupancy estimate from character counts (about 4 characters per
+    /// token, about 1,000 tokens per attached image). Marked estimated until a
+    /// backend reports real token usage.
+    static func estimated(textCharacters: Int, imageCount: Int = 0, maxTokens: Int) -> OpenClickyContextUsage {
+        OpenClickyContextUsage(
+            usedTokens: max(1, textCharacters / 4 + imageCount * 1_000),
+            maxTokens: maxTokens,
+            isEstimated: true
+        )
+    }
+}
+
+/// Shared in-memory context reading for the small Ask-Klick window
+/// (voice / text response path). Starts empty on launch.
+@MainActor
+final class OpenClickyContextUsageStore: ObservableObject {
+    static let shared = OpenClickyContextUsageStore()
+
+    @Published var ask: OpenClickyContextUsage?
+
+    private init() {}
+}
+
+/// One voice / quick-ask exchange from `CompanionManager.conversationHistory`.
+/// `conversationID` is the UUID string of the agent session that was active
+/// when the exchange was archived, so the sidebar can open that conversation.
+struct VoiceConversationExchange {
+    let id: UUID = UUID()
+    let userTranscript: String
+    let assistantResponse: String
+    let conversationID: String
+    var customTitle: String? = nil
+
+    var displayTitle: String {
+        if let customTitle = customTitle?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !customTitle.isEmpty {
+            return customTitle
+        }
+        return userTranscript
+    }
+}
+
+struct OpenClickyConversationRecord: Identifiable, Codable, Equatable, Sendable {
+    let id: String
+    var role: CodexTranscriptEntry.Role
+    var text: String
+    var source: OpenClickyConversationSource
+    var conversationID: String?
+    var createdAt: Date
+}
+
+@MainActor
+final class OpenClickyConversationArchive: ObservableObject {
+    static let shared = OpenClickyConversationArchive()
+    static let maximumRecordCount = 400
+    static let historyRetentionDays = 30
+
+    @discardableResult
+    func pruneExpiredRecords(olderThanDays days: Int = OpenClickyConversationArchive.historyRetentionDays, now: Date = Date()) -> Int {
+        let cutoff = now.addingTimeInterval(-Double(days) * 86_400)
+        let before = records.count
+        records.removeAll { $0.createdAt < cutoff }
+        let removed = before - records.count
+        if removed > 0 {
+            saveToDisk()
+        }
+        return removed
+    }
+
+    @Published private(set) var records: [OpenClickyConversationRecord] = []
+
+    private let fileManager: FileManager
+    private let fileURL: URL
+
+    init(fileManager: FileManager = .default, fileURL: URL? = nil) {
+        self.fileManager = fileManager
+        if let fileURL {
+            self.fileURL = fileURL
+        } else {
+            let base = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+                ?? fileManager.homeDirectoryForCurrentUser
+                    .appendingPathComponent("Library", isDirectory: true)
+                    .appendingPathComponent("Application Support", isDirectory: true)
+            self.fileURL = base
+                .appendingPathComponent("OpenClicky", isDirectory: true)
+                .appendingPathComponent("Conversations", isDirectory: true)
+                .appendingPathComponent("history.json", isDirectory: false)
+        }
+        loadFromDisk()
+    }
+
+    func append(
+        id: String,
+        role: CodexTranscriptEntry.Role,
+        text: String,
+        source: OpenClickyConversationSource,
+        conversationID: String,
+        createdAt: Date = Date()
+    ) {
+        guard role != .command else { return }
+        let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedText.isEmpty else { return }
+
+        if let last = records.last {
+            if last.id == id {
+                return
+            }
+            if last.role == role,
+               last.source == source,
+               last.text == trimmedText,
+               abs(createdAt.timeIntervalSince(last.createdAt)) < 4 {
+                return
+            }
+        }
+
+        records.append(
+            OpenClickyConversationRecord(
+                id: id,
+                role: role,
+                text: trimmedText,
+                source: source,
+                conversationID: conversationID,
+                createdAt: createdAt
+            )
+        )
+        if records.count > Self.maximumRecordCount {
+            records.removeFirst(records.count - Self.maximumRecordCount)
+        }
+        saveToDisk()
+    }
+
+    func loadFromDisk() {
+        guard fileManager.fileExists(atPath: fileURL.path),
+              let data = try? Data(contentsOf: fileURL) else {
+            records = []
+            return
+        }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        if let decoded = try? decoder.decode([OpenClickyConversationRecord].self, from: data) {
+            let filtered = decoded.filter {
+                $0.role != .command && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            }
+            if filtered.count > Self.maximumRecordCount {
+                records = Array(filtered.suffix(Self.maximumRecordCount))
+            } else {
+                records = filtered
+            }
+        } else {
+            records = []
+        }
+    }
+
+    private func saveToDisk() {
+        let directoryURL = fileURL.deletingLastPathComponent()
+        try? fileManager.createDirectory(at: directoryURL, withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        guard let data = try? encoder.encode(records) else { return }
+        try? data.write(to: fileURL, options: .atomic)
     }
 }
