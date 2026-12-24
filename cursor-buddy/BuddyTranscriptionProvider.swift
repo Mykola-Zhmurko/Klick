@@ -153,7 +153,7 @@ enum BuddyTranscriptionProviderFactory {
         if rawValue == BuddyTranscriptionProviderID.appleSpeech.rawValue {
             return .appleSpeech
         }
-        return .localMLXAudio
+        return .appleSpeech
     }
 
     private static var resolvedMainCloudEndpoint: OpenAIEndpointResolver.ResolvedEndpoint {
@@ -171,15 +171,30 @@ enum BuddyTranscriptionProviderFactory {
         resolvedMainCloudEndpoint.modelID
     }
 
+    private static var isMainModelOpenAICompatible: Bool {
+        let selectedModelID = UserDefaults.standard.string(forKey: "selectedVoiceResponseModel")
+            ?? UserDefaults.standard.string(forKey: "selectedClaudeModel")
+            ?? OpenClickyModelCatalog.defaultVoiceResponseModelID
+        return OpenClickyModelCatalog.voiceResponseModel(withID: selectedModelID).provider == .openAI
+    }
+
     private static func resolveProviderSelection(preferredProvider: BuddyTranscriptionProviderID? = nil) -> ProviderSelection {
+        Task { @MainActor in
+            OpenClickyLocalVoiceAvailability.shared.refreshIfStale()
+        }
         if preferredProvider == .localEndpoint {
-            let provider = LocalMLXAudioTranscriptionProvider(
-                displayName: "Local",
-                baseURLString: AppBundleConfiguration.localEndpointSTTBaseURL() ?? "http://127.0.0.1:11434/v1",
-                modelID: AppBundleConfiguration.localEndpointSTTModelID() ?? "",
-                apiKey: nil,
-                requiresLocalServer: false
-            )
+            let provider: any BuddyTranscriptionProvider
+            if OpenClickyLocalVoiceAvailabilityStore.sttReady {
+                provider = LocalMLXAudioTranscriptionProvider(
+                    displayName: "Local",
+                    baseURLString: AppBundleConfiguration.localEndpointSTTBaseURL() ?? "http://127.0.0.1:11434/v1",
+                    modelID: AppBundleConfiguration.localEndpointSTTModelID() ?? "",
+                    apiKey: nil,
+                    requiresLocalServer: false
+                )
+            } else {
+                provider = AppleSpeechTranscriptionProvider()
+            }
             return ProviderSelection(
                 requestedProviderID: .localEndpoint,
                 displayedProviderID: .localEndpoint,
@@ -190,7 +205,15 @@ enum BuddyTranscriptionProviderFactory {
             let trimmedCloudSTTModelID = AppBundleConfiguration.cloudSTTModelID()?
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             let cloudSTTModelID = (trimmedCloudSTTModelID?.isEmpty == false) ? trimmedCloudSTTModelID : nil
-            let provider: LocalMLXAudioTranscriptionProvider
+            if cloudSTTModelID == nil,
+               CompanionManager.isMainModelLocal() || !Self.isMainModelOpenAICompatible {
+                return ProviderSelection(
+                    requestedProviderID: .cloud,
+                    displayedProviderID: .cloud,
+                    provider: AppleSpeechTranscriptionProvider()
+                )
+            }
+            let provider: any BuddyTranscriptionProvider
             if let cloudSTTModelID {
                 provider = LocalMLXAudioTranscriptionProvider(
                     displayName: "Cloud",
@@ -223,31 +246,75 @@ enum BuddyTranscriptionProviderFactory {
             )
         }
         if preferredProvider == .mainModel {
+            if CompanionManager.isMainModelLocal() {
+                let localProvider: any BuddyTranscriptionProvider = OpenClickyLocalVoiceAvailabilityStore.sttReady
+                    ? LocalMLXAudioTranscriptionProvider(
+                        displayName: "Main model",
+                        baseURLString: AppBundleConfiguration.localEndpointSTTBaseURL() ?? "http://127.0.0.1:11434/v1",
+                        modelID: AppBundleConfiguration.localEndpointSTTModelID() ?? "",
+                        apiKey: nil,
+                        requiresLocalServer: false
+                    )
+                    : AppleSpeechTranscriptionProvider()
+                return ProviderSelection(
+                    requestedProviderID: .mainModel,
+                    displayedProviderID: .mainModel,
+                    provider: localProvider
+                )
+            }
             let mainEndpoint = resolvedMainCloudEndpoint
-            let mainAPIKey = ClickyCodexBackend.isLoopbackBaseURL(mainEndpoint.baseURL)
-                ? nil
-                : AppBundleConfiguration.openAIAPIKey()
-            let provider: any BuddyTranscriptionProvider = LocalMLXAudioTranscriptionProvider(
-                displayName: "Main model",
-                baseURLString: mainEndpoint.baseURL.absoluteString,
-                modelID: mainEndpoint.modelID,
-                apiKey: mainAPIKey,
-                requiresLocalServer: false,
-                transcribeViaResponsesAudioInput: true
-            )
+            let trimmedCloudSTTModelID = AppBundleConfiguration.cloudSTTModelID()?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let cloudSTTModelID = (trimmedCloudSTTModelID?.isEmpty == false) ? trimmedCloudSTTModelID : nil
+            let provider: any BuddyTranscriptionProvider
+            if let cloudSTTModelID {
+                provider = LocalMLXAudioTranscriptionProvider(
+                    displayName: "Main model",
+                    baseURLString: AppBundleConfiguration.cloudSTTBaseURL() ?? mainCloudBaseURLString,
+                    modelID: cloudSTTModelID,
+                    apiKey: AppBundleConfiguration.cloudSTTAPIKey() ?? AppBundleConfiguration.openAIAPIKey(),
+                    requiresLocalServer: false
+                )
+            } else {
+                guard Self.isMainModelOpenAICompatible else {
+                    return ProviderSelection(
+                        requestedProviderID: .mainModel,
+                        displayedProviderID: .mainModel,
+                        provider: AppleSpeechTranscriptionProvider()
+                    )
+                }
+                let mainAPIKey = ClickyCodexBackend.isLoopbackBaseURL(mainEndpoint.baseURL)
+                    ? nil
+                    : AppBundleConfiguration.openAIAPIKey()
+                provider = LocalMLXAudioTranscriptionProvider(
+                    displayName: "Main model",
+                    baseURLString: mainEndpoint.baseURL.absoluteString,
+                    modelID: mainEndpoint.modelID,
+                    apiKey: mainAPIKey,
+                    requiresLocalServer: false,
+                    transcribeViaResponsesAudioInput: true
+                )
+            }
             return ProviderSelection(
                 requestedProviderID: .mainModel,
                 displayedProviderID: .mainModel,
                 provider: provider
             )
         }
-        // Built-in / cloud STT providers (OpenAI Whisper, Apple Speech, FluidAudio/Parakeet,
-        // Deepgram, AssemblyAI) remain compiled in the codebase but unreachable so no
-        // OpenAI key prompt, Apple Speech authorization, or FluidAudio model load occurs.
+        if preferredProvider == .localMLXAudio {
+            let provider: any BuddyTranscriptionProvider = OpenClickyLocalVoiceAvailabilityStore.sttReady
+                ? LocalMLXAudioTranscriptionProvider()
+                : AppleSpeechTranscriptionProvider()
+            return ProviderSelection(
+                requestedProviderID: .localMLXAudio,
+                displayedProviderID: .localMLXAudio,
+                provider: provider
+            )
+        }
         return ProviderSelection(
-            requestedProviderID: .localMLXAudio,
-            displayedProviderID: .localMLXAudio,
-            provider: LocalMLXAudioTranscriptionProvider()
+            requestedProviderID: .appleSpeech,
+            displayedProviderID: .appleSpeech,
+            provider: AppleSpeechTranscriptionProvider()
         )
     }
 }

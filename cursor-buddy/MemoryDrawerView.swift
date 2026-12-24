@@ -185,14 +185,12 @@ struct MemoryDrawerView: View {
     }
   }
 
+  /// Appends a curated fact entry (separated by `§`, no timestamps).
   private func addEntry() {
     let trimmed = draftAddition.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return }
     do {
-      try companion.codexHomeManager.appendPersistentMemoryEvent(
-        userRequest: "(manual add via memory drawer)",
-        agentResponse: trimmed
-      )
+      try companion.codexHomeManager.appendPersistentMemoryFact(trimmed)
       draftAddition = ""
       refreshKey &+= 1
     } catch {

@@ -85,6 +85,7 @@ nonisolated enum AppBundleConfiguration {
     static let userDeepgramAPIKeyDefaultsKey = "openClickyDeepgramAPIKey"
     static let userVoiceTranscriptionProviderDefaultsKey = "openClickyVoiceTranscriptionProvider"
     static let userVoiceActivationModeDefaultsKey = "openClickyVoiceActivationMode"
+    static let userWakePhraseDefaultsKey = "openClickyWakeWordPhrase"
     static let userCameraDeviceIDDefaultsKey = "openClickyCameraDeviceID"
     static let userCameraVoiceContextEnabledDefaultsKey = "openClickyCameraVoiceContextEnabled"
     static let userAdvancedModeDefaultsKey = "openClickyAdvancedModeEnabled"
@@ -385,9 +386,9 @@ nonisolated enum AppBundleConfiguration {
         userDefaultsValue(forKey: userLocalEndpointSTTModelIDDefaultsKey)
     }
 
-    /// Selected playback engine — defaults to "local_mlx_audio".
+    /// Selected playback engine — defaults to "system_voice".
     static func ttsProviderRaw() -> String {
-        userDefaultsValue(forKey: userTTSProviderDefaultsKey) ?? "local_mlx_audio"
+        userDefaultsValue(forKey: userTTSProviderDefaultsKey) ?? "system_voice"
     }
 
     /// Returns any explicitly configured Python path override (before tilde expansion),

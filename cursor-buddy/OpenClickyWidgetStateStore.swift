@@ -233,6 +233,22 @@ final class OpenClickyWidgetStateStore {
 
     private func latestMemorySummary(from fileURL: URL) -> String? {
         guard let text = try? String(contentsOf: fileURL, encoding: .utf8) else { return nil }
+        if text.contains("§") {
+            let entries = text
+                .components(separatedBy: "§")
+                .map { entry in
+                    entry
+                        .components(separatedBy: .newlines)
+                        .map { $0.trimmingCharacters(in: .whitespaces) }
+                        .filter { !$0.isEmpty && !$0.hasPrefix("#") }
+                        .joined(separator: " ")
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+                .filter { !$0.isEmpty }
+            if let last = entries.last {
+                return sanitizedSnippet(last, maxLength: 160)
+            }
+        }
         let paragraphs = text
             .components(separatedBy: "\n\n")
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }

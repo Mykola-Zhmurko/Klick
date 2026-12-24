@@ -716,6 +716,78 @@ enum OpenClickyComputerUsePermissionProbe {
     }
 }
 
+enum OpenClickyPostEventAccessProbe {
+    /// macOS 27.3 split Accessibility from "System & App Protection Override":
+    /// AXIsProcessTrusted() can be true while posted events are dropped.
+    /// CGPreflightPostEventAccess() proves the full grant ("Override System Protections").
+    /// Under "Choose Apps" it stays false even for the allowed apps, and its value
+    /// is fixed at launch (a grant made while Klick runs shows after a relaunch).
+    static var isGranted: Bool { CGPreflightPostEventAccess() }
+
+    static var isMacOS27_3OrLater: Bool {
+        let version = ProcessInfo.processInfo.operatingSystemVersion
+        return version.majorVersion > 27 || (version.majorVersion == 27 && version.minorVersion >= 3)
+    }
+
+    static func request() {
+        _ = CGRequestPostEventAccess()
+    }
+
+    static var overrideSettingsURL: URL {
+        URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
+    }
+
+    enum ControlAccess: Equatable {
+        case allowed
+        case denied
+        case unknown
+    }
+
+    /// Under "Choose Apps" macOS reports AX trust true but CGPreflightPostEventAccess()
+    /// false even for the allowed apps. The target app's Accessibility element answers
+    /// .apiDisabled when Klick may not control it; for an app set to Ask First the same
+    /// query brings up the system alert, so only call this when Klick really wants to act.
+    static func controlAccess(forPid pid: pid_t) -> ControlAccess {
+        guard isMacOS27_3OrLater else { return .allowed }
+        if isGranted { return .allowed }
+        guard pid > 0, pid != getpid() else { return .unknown }
+        let element = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(element, 0.5)
+        var focusedElement: AnyObject?
+        let error = AXUIElementCopyAttributeValue(
+            element,
+            kAXFocusedUIElementAttribute as CFString,
+            &focusedElement
+        )
+        if error == .apiDisabled { return .denied }
+        if error == .success {
+            if let application = NSRunningApplication(processIdentifier: pid),
+               let name = application.localizedName {
+                noteAllowedApp(name: name)
+            }
+            return .allowed
+        }
+        return .unknown
+    }
+
+    private static let allowedAppNamesDefaultsKey = "openClickyControlAllowedAppNames"
+
+    /// Chosen apps Klick was allowed to control (recorded by controlAccess). Shown in Settings.
+    static func allowedAppNames() -> [String] {
+        UserDefaults.standard.stringArray(forKey: allowedAppNamesDefaultsKey) ?? []
+    }
+
+    private static func noteAllowedApp(name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        var names = allowedAppNames()
+        guard !names.contains(trimmed) else { return }
+        names.append(trimmed)
+        if names.count > 30 { names.removeFirst(names.count - 30) }
+        UserDefaults.standard.set(names, forKey: allowedAppNamesDefaultsKey)
+    }
+}
+
 enum OpenClickyMacPrivacyPermissionProbe {
     static let fullDiskAccessSettingsURL = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!
     static let automationSettingsURL = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation")!
@@ -1015,7 +1087,7 @@ enum OpenClickyComputerUseKeyboardInput {
             throw OpenClickyComputerUseError.eventCreationFailed("code=\(code) down=\(down)")
         }
         event.flags = flags
-        post(event, toPid: pid)
+        try post(event, toPid: pid)
     }
 
     private static func sendUnicodeCharacter(_ character: Character, toPid pid: pid_t?) throws {
@@ -1029,16 +1101,23 @@ enum OpenClickyComputerUseKeyboardInput {
                     event.keyboardSetUnicodeString(stringLength: buffer.count, unicodeString: baseAddress)
                 }
             }
-            post(event, toPid: pid)
+            try post(event, toPid: pid)
         }
     }
 
-    private static func post(_ event: CGEvent, toPid pid: pid_t?) {
+    private static func post(_ event: CGEvent, toPid pid: pid_t?) throws {
         if let pid {
             if !OpenClickySkyLightEventPost.postToPid(pid, event: event) {
                 event.postToPid(pid)
             }
         } else {
+            if OpenClickyPostEventAccessProbe.isMacOS27_3OrLater,
+               !OpenClickyPostEventAccessProbe.isGranted,
+               let frontmost = NSWorkspace.shared.frontmostApplication,
+               frontmost.processIdentifier != getpid(),
+               OpenClickyPostEventAccessProbe.controlAccess(forPid: frontmost.processIdentifier) == .denied {
+                throw OpenClickyComputerUseError.postEventAccessDenied
+            }
             event.post(tap: .cghidEventTap)
         }
     }
@@ -1108,10 +1187,60 @@ enum OpenClickyComputerUseMouseInput {
         // into its frame, and convert. If no screen exists at all, we throw.
         let clampedPoint = Self.clampToNearestScreen(point)
         let quartzPoint = try Self.quartzPoint(fromAppKitPoint: clampedPoint)
+        if OpenClickyPostEventAccessProbe.isMacOS27_3OrLater,
+           !OpenClickyPostEventAccessProbe.isGranted,
+           let ownerPid = windowOwnerPid(atQuartzPoint: quartzPoint),
+           ownerPid != getpid(),
+           OpenClickyPostEventAccessProbe.controlAccess(forPid: ownerPid) == .denied {
+            throw OpenClickyComputerUseError.postEventAccessDenied
+        }
+        activateAppUnderPointIfNeeded(atQuartzPoint: quartzPoint)
         try postMouseEvent(type: .mouseMoved, at: quartzPoint)
         try postMouseEvent(type: .leftMouseDown, at: quartzPoint)
         usleep(35_000)
         try postMouseEvent(type: .leftMouseUp, at: quartzPoint)
+    }
+
+    private static func activateAppUnderPointIfNeeded(atQuartzPoint point: CGPoint) {
+        guard let ownerPid = windowOwnerPid(atQuartzPoint: point),
+              ownerPid != getpid(),
+              ownerPid != NSWorkspace.shared.frontmostApplication?.processIdentifier,
+              let app = NSRunningApplication(processIdentifier: ownerPid) else {
+            return
+        }
+        _ = app.activate(options: [.activateIgnoringOtherApps])
+        usleep(120_000)
+        OpenClickyMessageLogStore.shared.append(
+            lane: "computer-use",
+            direction: "internal",
+            event: "native_cua.click_activation",
+            fields: [
+                "app": app.localizedName ?? "",
+                "pid": Int(ownerPid)
+            ]
+        )
+    }
+
+    /// Owning app of the frontmost window under a Quartz point (top-left origin).
+    private static func windowOwnerPid(atQuartzPoint point: CGPoint) -> pid_t? {
+        guard let windows = CGWindowListCopyWindowInfo(
+            [.optionOnScreenOnly, .excludeDesktopElements],
+            kCGNullWindowID
+        ) as? [[String: Any]] else { return nil }
+        let ownPid = getpid()
+        for window in windows {
+            let layer = (window[kCGWindowLayer as String] as? NSNumber)?.intValue ?? 0
+            guard layer == 0,
+                  let pid = (window[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
+                  pid != ownPid,
+                  let boundsDictionary = window[kCGWindowBounds as String] as? NSDictionary,
+                  let bounds = CGRect(dictionaryRepresentation: boundsDictionary as CFDictionary),
+                  bounds.contains(point) else {
+                continue
+            }
+            return pid
+        }
+        return nil
     }
 
     /// Clamp a point to the nearest screen's frame (used when a model-derived
@@ -1350,6 +1479,199 @@ enum OpenClickyAccessibilitySnapshot {
         } catch {
             return nil
         }
+    }
+
+    static let textInputRoles: Set<String> = [
+        "AXTextField", "AXTextArea", "AXSearchField", "AXComboBox", "AXSecureTextField"
+    ]
+
+    struct TextInputFocusResult {
+        let clicked: Bool
+        let role: String
+        let label: String
+        let method: String
+    }
+
+    static func focusedElementRole(forPid pid: pid_t) -> String? {
+        guard AXIsProcessTrusted(), pid > 0 else { return nil }
+        let appElement = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(appElement, 0.5)
+        var focusedValue: CFTypeRef?
+        let result = AXUIElementCopyAttributeValue(appElement, kAXFocusedUIElementAttribute as CFString, &focusedValue)
+        guard result == .success,
+              let focusedValue,
+              CFGetTypeID(focusedValue) == AXUIElementGetTypeID() else { return nil }
+        return axString(focusedValue as! AXUIElement, attribute: kAXRoleAttribute as String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func focusTextInputIfNeeded(forPid pid: pid_t, targetWindowFrame: CGRect?, hintedText: String?) -> TextInputFocusResult? {
+        guard AXIsProcessTrusted(), pid > 0 else { return nil }
+        if let role = focusedElementRole(forPid: pid), textInputRoles.contains(role) {
+            return TextInputFocusResult(clicked: false, role: role, label: "", method: "already_focused")
+        }
+        let candidates = textInputCandidates(forPid: pid, targetWindowFrame: targetWindowFrame)
+        guard let target = bestTextInputCandidate(from: candidates, hintedText: hintedText) else { return nil }
+        let center = CGPoint(x: target.frame.midX, y: target.frame.midY)
+        do {
+            try OpenClickyComputerUseMouseInput.leftClick(at: center)
+            usleep(200_000)
+            return TextInputFocusResult(clicked: true, role: target.role, label: target.label, method: "centerClick")
+        } catch {
+            if AXUIElementSetAttributeValue(target.element, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success {
+                usleep(150_000)
+                return TextInputFocusResult(clicked: false, role: target.role, label: target.label, method: "axFocus")
+            }
+            return TextInputFocusResult(clicked: false, role: target.role, label: target.label, method: "none")
+        }
+    }
+
+    private struct TextInputCandidate {
+        let element: AXUIElement
+        let role: String
+        let label: String
+        let frame: CGRect
+    }
+
+    private static func textInputCandidates(forPid pid: pid_t, targetWindowFrame: CGRect?) -> [TextInputCandidate] {
+        let appElement = AXUIElementCreateApplication(pid)
+        let allWindows = axWindows(appElement)
+        let windows: [AXUIElement]
+        if let targetWindowFrame {
+            let matchingWindows = allWindows.filter { window in
+                guard let frame = axFrameInAppKitCoordinates(window) else { return false }
+                return abs(frame.origin.x - targetWindowFrame.origin.x) <= 8
+                    && abs(frame.origin.y - targetWindowFrame.origin.y) <= 8
+                    && abs(frame.width - targetWindowFrame.width) <= 8
+                    && abs(frame.height - targetWindowFrame.height) <= 8
+            }
+            windows = matchingWindows.isEmpty ? allWindows : matchingWindows
+        } else {
+            windows = allWindows
+        }
+        guard !windows.isEmpty else { return [] }
+
+        let maxDepth = 14
+        let maxVisitedNodes = 4000
+        let maxCandidates = 60
+
+        var queue: [(element: AXUIElement, depth: Int)] = windows.map { ($0, 0) }
+        var head = 0
+        var visited = 0
+        var candidates: [TextInputCandidate] = []
+        candidates.reserveCapacity(16)
+
+        while head < queue.count, candidates.count < maxCandidates, visited < maxVisitedNodes {
+            let (current, depth) = queue[head]
+            head += 1
+            visited += 1
+
+            if let role = axString(current, attribute: kAXRoleAttribute as String)?
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+               textInputRoles.contains(role),
+               let frame = axFrameInAppKitCoordinates(current),
+               frame.width >= 40,
+               frame.height >= 12 {
+                var isEnabled = true
+                var enabledValue: CFTypeRef?
+                if AXUIElementCopyAttributeValue(current, kAXEnabledAttribute as CFString, &enabledValue) == .success,
+                   let enabledValue,
+                   CFGetTypeID(enabledValue) == CFBooleanGetTypeID() {
+                    isEnabled = CFBooleanGetValue(enabledValue as! CFBoolean)
+                }
+
+                if isEnabled {
+                    var settable: DarwinBoolean = true
+                    let settableResult = AXUIElementIsAttributeSettable(current, kAXValueAttribute as CFString, &settable)
+                    if settableResult != .success || settable.boolValue {
+                        let label = [
+                            axString(current, attribute: kAXTitleAttribute as String),
+                            axString(current, attribute: kAXDescriptionAttribute as String),
+                            axString(current, attribute: kAXPlaceholderValueAttribute as String),
+                            axString(current, attribute: kAXValueAttribute as String)
+                        ]
+                        .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        .first { !$0.isEmpty } ?? ""
+
+                        candidates.append(
+                            TextInputCandidate(
+                                element: current,
+                                role: role,
+                                label: label,
+                                frame: frame
+                            )
+                        )
+                    }
+                }
+            }
+
+            if depth < maxDepth, candidates.count < maxCandidates {
+                for child in axChildren(current) {
+                    queue.append((child, depth + 1))
+                }
+            }
+        }
+
+        return candidates
+    }
+
+    private static func bestTextInputCandidate(from candidates: [TextInputCandidate], hintedText: String?) -> TextInputCandidate? {
+        guard !candidates.isEmpty else { return nil }
+
+        let keywords = [
+            "search", "suche", "such", "eingabe", "input", "adresse", "address",
+            "url", "feld", "field", "box", "chat", "titel", "title", "query"
+        ]
+        let hintTokens: Set<String> = {
+            guard let hintedText, !hintedText.isEmpty else { return [] }
+            return Set(
+                hintedText
+                    .lowercased()
+                    .components(separatedBy: CharacterSet.alphanumerics.inverted)
+                    .filter { $0.count >= 4 }
+            )
+        }()
+
+        var bestCandidate: TextInputCandidate?
+        var bestScore = Int.min
+
+        for candidate in candidates {
+            var score = 0
+            switch candidate.role {
+            case "AXSearchField":
+                score += 3
+            case "AXTextField":
+                score += 2
+            case "AXComboBox":
+                score += 1
+            case "AXTextArea":
+                score += 0
+            case "AXSecureTextField":
+                score -= 1
+            default:
+                break
+            }
+
+            let lowercasedLabel = candidate.label.lowercased()
+            if keywords.contains(where: { lowercasedLabel.contains($0) }) {
+                score += 4
+            }
+
+            for token in hintTokens where lowercasedLabel.contains(token) {
+                score += 3
+            }
+
+            if candidate.frame.height <= 48 {
+                score += 1
+            }
+
+            if score > bestScore {
+                bestScore = score
+                bestCandidate = candidate
+            }
+        }
+
+        return bestCandidate
     }
 
     // MARK: - AX helpers

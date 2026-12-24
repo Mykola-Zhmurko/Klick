@@ -302,7 +302,7 @@ final class LocalMLXAudioTTSClient: OpenClickyTTSClient {
     }
 
     private var isMainModelCloudEndpoint: Bool {
-        !ClickyCodexBackend.isLoopbackBaseURL(resolvedMainCloudEndpoint.baseURL)
+        !CompanionManager.isMainModelLocal()
     }
 
     private var cloudBaseURLString: String {
@@ -310,7 +310,10 @@ final class LocalMLXAudioTTSClient: OpenClickyTTSClient {
             return AppBundleConfiguration.localEndpointTTSBaseURL() ?? "http://127.0.0.1:11434/v1"
         }
         if selectedTTSProvider == .mainModel {
-            return resolvedMainCloudEndpoint.baseURL.absoluteString
+            if isMainModelCloudEndpoint {
+                return resolvedMainCloudEndpoint.baseURL.absoluteString
+            }
+            return AppBundleConfiguration.localEndpointTTSBaseURL() ?? "http://127.0.0.1:11434/v1"
         }
         return (selectedTTSProvider == .cloud ? AppBundleConfiguration.cloudTTSBaseURL() : nil)
             ?? resolvedMainCloudEndpoint.baseURL.absoluteString
@@ -321,7 +324,11 @@ final class LocalMLXAudioTTSClient: OpenClickyTTSClient {
             return AppBundleConfiguration.localEndpointTTSModelID() ?? "tts-1"
         }
         if selectedTTSProvider == .mainModel {
-            return resolvedMainCloudEndpoint.modelID
+            if isMainModelCloudEndpoint {
+                return resolvedMainCloudEndpoint.modelID
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            return AppBundleConfiguration.localEndpointTTSModelID() ?? "tts-1"
         }
         if selectedTTSProvider == .cloud {
             return (AppBundleConfiguration.cloudTTSModelID() ?? "")
@@ -335,9 +342,10 @@ final class LocalMLXAudioTTSClient: OpenClickyTTSClient {
             return nil
         }
         if selectedTTSProvider == .mainModel {
-            return ClickyCodexBackend.isLoopbackBaseURL(resolvedMainCloudEndpoint.baseURL)
-                ? nil
-                : AppBundleConfiguration.openAIAPIKey()
+            if isMainModelCloudEndpoint {
+                return AppBundleConfiguration.openAIAPIKey()
+            }
+            return nil
         }
         return (selectedTTSProvider == .cloud ? AppBundleConfiguration.cloudTTSAPIKey() : nil)
             ?? AppBundleConfiguration.openAIAPIKey()
@@ -462,6 +470,13 @@ final class LocalMLXAudioTTSClient: OpenClickyTTSClient {
         let resolvedAPIKey = cloudAPIKeyForRequest
         let resolvedUsesCloud = usesCloudEndpoint
         let resolvedPreferredLanguageCode = Self.responseLanguageCode
+
+        if selectedTTSProvider == .mainModel && !OpenClickyModelCatalog.isSpeechModelID(resolvedModelID) {
+            throw LocalMLXAudioTTSError(
+                code: -1,
+                message: "This model has no speech (TTS). Pick a speech model as the Main model, or choose the Mac voice."
+            )
+        }
 
         if (selectedTTSProvider == .mainModel || selectedTTSProvider == .cloud) && resolvedUsesCloud && resolvedModelID.isEmpty {
             throw LocalMLXAudioTTSError(
@@ -767,9 +782,9 @@ final class LocalMLXAudioTTSClient: OpenClickyTTSClient {
         if trimmed.range(of: "\\p{Cyrillic}", options: .regularExpression) != nil {
             voiceName = "ru_RU-irina-medium"
         } else if trimmed.range(of: "[äöüÄÖÜß]", options: .regularExpression) != nil {
-            voiceName = "de_DE-thorsten-medium"
+            voiceName = "de_DE-thorsten-high"
         } else {
-            voiceName = "de_DE-thorsten-medium"
+            voiceName = "de_DE-thorsten-high"
         }
         let voicePath = voicesDir.appendingPathComponent("\(voiceName).onnx", isDirectory: false).path
         guard fileManager.fileExists(atPath: voicePath) else {

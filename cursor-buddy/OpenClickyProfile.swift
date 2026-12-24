@@ -45,11 +45,11 @@ nonisolated enum OpenClickyProfileCatalog {
     static let local = OpenClickyProfile(
         id: "local",
         displayName: "Local",
-        sttProvider: BuddyTranscriptionProviderID.localMLXAudio.rawValue,
+        sttProvider: BuddyTranscriptionProviderID.appleSpeech.rawValue,
         // Anthropic provider -> Claude Agent SDK first (local Code sign-in,
         // no per-token key) per the money rule. Fable keeps it fast/cheap.
         responseModelID: OpenClickyModelCatalog.defaultAnthropicResponseModelID,
-        ttsProvider: OpenClickyTTSProvider.localMLXAudio.rawValue,
+        ttsProvider: OpenClickyTTSProvider.systemVoice.rawValue,
         activationMode: OpenClickyVoiceActivationMode.pushToTalk.rawValue,
         ttsVoiceID: nil,
         agentModelID: nil

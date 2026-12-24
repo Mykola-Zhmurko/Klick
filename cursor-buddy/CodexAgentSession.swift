@@ -438,7 +438,6 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
     private var hasInitializedProcess = false
     private var lastSubmittedPrompt: String?
     private var latestAssistantResponseForCompletedTurn: String?
-    private var hasPersistedCompletedTurnMemory = false
     var lastSubmittedPromptText: String? {
         lastSubmittedPrompt
     }
@@ -587,7 +586,22 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
         appendActivityStatusLine("Follow-up queued")
     }
 
-    private func startPromptTurn(_ prompt: String, screenContext: CodexAgentScreenContext? = nil) {
+    func resubmitEditedPrompt(entryID: String, newText: String) {
+        let trimmed = newText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if let index = entries.firstIndex(where: { $0.id == entryID && $0.role == .user }) {
+            entries[index].text = trimmed
+            if index + 1 < entries.count {
+                entries.removeSubrange((index + 1)...)
+            }
+        } else {
+            entries = [CodexTranscriptEntry(role: .user, text: trimmed)]
+        }
+        stop(reason: "edit_prompt")
+        startPromptTurn(trimmed, screenContext: nil, appendsUserEntry: false)
+    }
+
+    private func startPromptTurn(_ prompt: String, screenContext: CodexAgentScreenContext? = nil, appendsUserEntry: Bool = true) {
         guard CodexRuntimeLocator.isRuntimeAvailable() else {
             OpenClickyMessageLogStore.shared.append(
                 lane: "computer-use",
@@ -621,31 +635,32 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
 
         lastSubmittedPrompt = prompt
         latestAssistantResponseForCompletedTurn = nil
-        hasPersistedCompletedTurnMemory = false
-        let userEntry = CodexTranscriptEntry(role: .user, text: prompt)
-        entries.append(userEntry)
-        OpenClickyConversationArchive.shared.append(
-            id: userEntry.id,
-            role: .user,
-            text: prompt,
-            source: conversationSource,
-            conversationID: id.uuidString,
-            createdAt: userEntry.createdAt
-        )
-        OpenClickyMessageLogStore.shared.appendConversationTurn(
-            lane: "agent",
-            direction: "incoming",
-            role: "user",
-            text: prompt,
-            source: "codex_agent_session",
-            sessionID: id.uuidString,
-            title: title,
-            extraFields: [
-                "model": model,
-                "workingDirectory": workingDirectoryPath,
-                "screenContextAttached": screenContext != nil
-            ]
-        )
+        if appendsUserEntry {
+            let userEntry = CodexTranscriptEntry(role: .user, text: prompt)
+            entries.append(userEntry)
+            OpenClickyConversationArchive.shared.append(
+                id: userEntry.id,
+                role: .user,
+                text: prompt,
+                source: conversationSource,
+                conversationID: id.uuidString,
+                createdAt: userEntry.createdAt
+            )
+            OpenClickyMessageLogStore.shared.appendConversationTurn(
+                lane: "agent",
+                direction: "incoming",
+                role: "user",
+                text: prompt,
+                source: "codex_agent_session",
+                sessionID: id.uuidString,
+                title: title,
+                extraFields: [
+                    "model": model,
+                    "workingDirectory": workingDirectoryPath,
+                    "screenContextAttached": screenContext != nil
+                ]
+            )
+        }
         // The task title and transcript already preserve the user's request.
         // Echoing it here made the parked status look like OpenClicky was
         // forwarding the instruction to somebody else, and made fallback TTS
@@ -882,7 +897,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
         - Log review JSONL file: \(OpenClickyMessageLogStore.shared.reviewCommentsFile.path)
         - Log review comments file: \(OpenClickyMessageLogStore.shared.agentReviewCommentsFile.path)
         - Widget snapshot file: \(OpenClickyWidgetStateStore.snapshotURL.path)
-        - Before working, read the runtime map if it exists. The budgeted persistent memory is already inlined in AGENTS.md; do not re-read the memory file for it, open it only for details beyond that budget.
+        - Before working, read the runtime map if it exists. The persistent memory is already inlined in AGENTS.md; do not re-read the memory file for it, open it only when editing it.
         - Treat the Klick persona already inlined in AGENTS.md as Klick's operating identity. Do not open SOUL.md at task start unless the user explicitly asks to view or edit persona/storage files.
         - If the user asks where Klick stores logs, memory, skills, widgets, config, sessions, or review comments, answer from the runtime map and include exact paths.
         - If the user asks to view or edit Klick's logs, memory, learned skills, runtime map, widget state, or review comments, use the local filesystem paths above directly instead of claiming you cannot access them.
@@ -891,7 +906,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
         - If the user asks you to fix Klick behavior, tune prompts, or review flagged logs, read the log review comments file and address those comments as concrete issues.
         - If the user asks about widgets or desktop task/status display, read the widget snapshot file to understand the current widget state.
         - Do not say you cannot remember outside the current conversation. Use the persistent memory file.
-        - Update persistent memory only for stable preferences, useful project facts, task outcomes, or workflow context that will clearly help future sessions.
+        - Maintain `memory.md` yourself (add, replace, delete) with curated durable fact entries separated by a line with `§` (one fact per entry) — no dates, timestamps, or task logs. Consolidate (merge or prune stale entries) to stay within the 6,000-character budget.
         - Use or update learned skills only when the user asks to inspect, optimize, or learn from skills/logs, or when a repeated workflow would materially speed up future work. Create curated skills directly with specific names; do not create request-shaped `workflow_*` skills. Do not mention skill creation in progress or final answers unless the user asked about skills.
         - When working on the Klick app repo, do not run terminal `xcodebuild`. Use Xcode for app builds and permission testing, and use `swiftc -parse <relevant Swift source files>` for lightweight Swift syntax checks.
         - Proceed autonomously. Choose sensible defaults and keep working without asking the user unless critical information is truly missing or the action would be destructive, credential-related, or permission-sensitive.
@@ -984,9 +999,9 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
 
         Klick's persona is at \(preparedLayout.soulFile.path). Read it before task work. Treat it as the operating identity for voice-first behavior, autonomy, memory, archive-first changes, and plain-English progress. SOUL.md belongs to the user: never edit \(preparedLayout.soulFile.path) unless the user has switched on "Allow the assistant to edit SOUL.md" in Klick settings (UserDefaults key `openClickyModelCanEditSoul`); otherwise tell the user the file is theirs to edit.
 
-        Archive-first is mandatory. When replacing, optimizing, pruning, or superseding Klick memory, skills, runtime notes, prompts, config, or log-derived artifacts, copy or move the old version into \(preparedLayout.archivesDirectory.path) first. Do not delete old artifacts unless the user explicitly asks for deletion and understands it is destructive.
+        Archive-first applies to skills, runtime notes, prompts, config, and log-derived artifacts: copy or move the old version into \(preparedLayout.archivesDirectory.path) before replacing or superseding them. Do not delete old artifacts unless the user explicitly asks for deletion and understands it is destructive. (This archive-first rule does not apply to `memory.md`, which you edit directly in place.)
 
-        Persistent memory is available and its budgeted content is already inlined in AGENTS.md (do not re-read it); open \(preparedLayout.persistentMemoryFile.path) only for details beyond that budget, then update it only when useful durable context is learned. Never tell the user you cannot remember outside the current conversation; use this memory file instead.
+        Persistent memory (`\(preparedLayout.persistentMemoryFile.path)`) contains only curated durable fact entries (one fact per entry, separated by a line with `§`) — no dates, timestamps, task logs, or conversation summaries. Its content is already embedded in `AGENTS.md` at session start; do not re-read it for details, open it only when editing. Maintain `memory.md` yourself (add, replace, delete) when stable preferences, project facts, or conventions change, and consolidate (merge or prune stale entries) to stay within the 6,000-character budget. Never tell the user you cannot remember outside the current conversation; use `memory.md` instead.
 
         Learned skills live at \(preparedLayout.learnedSkillsDirectory.path). Use or update them when the user asks to inspect, optimize, or learn from skills/logs, or when a repeated workflow would materially speed up future work. Create curated skills directly with specific names; do not create request-shaped `workflow_*` skills. Do not announce learned-skill checks or skill creation in progress or final answers unless the user asked about skills.
 
@@ -1698,7 +1713,6 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
     // it can be sequenced behind any in-flight TTS playback.
 
     private func persistCompletedTurnMemoryIfNeeded() {
-        guard !hasPersistedCompletedTurnMemory else { return }
         guard let lastSubmittedPrompt else { return }
         guard let rawAgentResponse = latestAssistantResponseForCompletedTurn?
             .trimmingCharacters(in: .whitespacesAndNewlines) else {
@@ -1717,16 +1731,10 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
             conversationID: id.uuidString
         )
 
-        hasPersistedCompletedTurnMemory = true
-
         do {
-            try homeManager.appendPersistentMemoryEvent(
-                userRequest: lastSubmittedPrompt,
-                agentResponse: agentResponse
-            )
             try createLearnedSkillIfApplicable(userRequest: lastSubmittedPrompt, agentResponse: agentResponse)
         } catch {
-            entries.append(CodexTranscriptEntry(role: .system, text: "Klick could not update persistent memory or learned skills: \(error.localizedDescription)"))
+            entries.append(CodexTranscriptEntry(role: .system, text: "Klick could not update learned skills: \(error.localizedDescription)"))
         }
     }
 
@@ -1750,7 +1758,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
                 3. Use AppleScript through `osascript` to create the note in Apple Notes. Prefer the default account and the standard Notes folder.
                 4. Open or focus Notes only when useful for confirmation.
                 5. Keep the final response short: say the note was created and include the title.
-                6. Update `memory.md` with any durable preference or reusable detail learned during the note workflow.
+                6. Only if a stable new user preference was learned, add a short fact entry to `memory.md` (entries separated by a line with `§`, no dates or timestamps); otherwise leave `memory.md` unchanged.
 
                 ## AppleScript Pattern
 

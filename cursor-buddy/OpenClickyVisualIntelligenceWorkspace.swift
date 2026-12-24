@@ -20,7 +20,7 @@ final class OpenClickyVisualIntelligenceWindowManager {
     func show(companionManager: CompanionManager) {
         if let panel {
             panel.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
+            OpenClickySelfActivation.activateFromInside("show_existing_visual_intelligence")
             return
         }
 
@@ -41,7 +41,7 @@ final class OpenClickyVisualIntelligenceWindowManager {
         )
         self.panel = panel
         panel.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        OpenClickySelfActivation.activateFromInside("show_visual_intelligence")
     }
 
     func hide() {

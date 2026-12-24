@@ -250,6 +250,15 @@ public struct ClickyMemoryWindowView: View {
                         .font(.system(size: 11))
                         .foregroundColor(DS.Colors.textTertiary)
                         .lineLimit(1)
+
+                    if entry.isBuiltIn {
+                        Text("Built-in")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundColor(DS.Colors.textTertiary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Capsule().fill(Color.white.opacity(0.06)))
+                    }
                 }
 
                 Spacer(minLength: 0)
@@ -294,7 +303,7 @@ public struct ClickyMemoryWindowView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     HStack(spacing: 10) {
-                        Text(selectedEntry.kind.label.uppercased())
+                        Text(selectedEntry.kindLabel.uppercased())
                             .font(.system(size: 10, weight: .heavy))
                             .foregroundColor(selectedEntry.kind == .article ? DS.Colors.accentText : DS.Colors.warning)
                             .padding(.horizontal, 9)

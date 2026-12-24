@@ -39,12 +39,12 @@ struct cursor_buddyApp: App {
             }
 
             CommandGroup(replacing: .appTermination) {
-                Button("Fenster schließen") {
+                Button("Close Window") {
                     NSApp.terminate(nil)
                 }
                 .keyboardShortcut("q", modifiers: .command)
 
-                Button("Klick beenden") {
+                Button("Quit Klick") {
                     appDelegate.quitApplication(reason: "app_menu_option_cmd_q")
                 }
                 .keyboardShortcut("q", modifiers: [.command, .option])
@@ -63,13 +63,6 @@ struct cursor_buddyApp: App {
 
                 Divider()
 
-                Button("Browser Workspace…") {
-                    appDelegate.showBrowserWorkspaceFromApplicationMenu()
-                }
-                .keyboardShortcut("b", modifiers: [.command, .option])
-
-                Divider()
-
                 Button("Memory Browser…") {
                     appDelegate.showMemoryWindowFromApplicationMenu()
                 }
@@ -80,10 +73,6 @@ struct cursor_buddyApp: App {
 
                 Button("Open Skills Folder") {
                     appDelegate.openSkillsFolderFromApplicationMenu()
-                }
-
-                Button("Log Viewer…") {
-                    appDelegate.showLogViewerFromApplicationMenu()
                 }
 
                 Divider()
@@ -107,6 +96,7 @@ final class CompanionAppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDel
     /// Read by AppActivationPolicyController: while the guided tour runs, Klick must
     /// stay .regular so closing the Settings window does not deactivate the app.
     var isKlickTourActive: Bool { companionManager.isKlickTourActive }
+    var isKlickTourPaused: Bool { companionManager.klickTourIsPaused }
     var isMainChatPanelVisible: Bool { companionManager.notchCaptureWindowManager.isMainPanelVisible }
 
     func refreshActivationPolicy(reason: String) {
@@ -187,6 +177,7 @@ final class CompanionAppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDel
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Self.shared = self
+        OpenClickyLocalVoiceAvailability.shared.startMonitoring()
         print("OpenClicky: Starting...")
         print("OpenClicky: Version \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown")")
 
@@ -216,6 +207,7 @@ final class CompanionAppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDel
 
         UserDefaults.standard.register(defaults: ["NSInitialToolTipDelay": 0])
         AppBundleConfiguration.registerDefaults()
+        KlickSelectionHighlight.install()
 
         startDataRetentionSchedule()
 
@@ -226,7 +218,9 @@ final class CompanionAppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDel
         menuBarPanelManager = MenuBarPanelManager(companionManager: companionManager)
         startSystemAppearanceObservation()
         companionManager.start()
-        companionManager.notchCaptureWindowManager.showMainInterfacePanel(companionManager: companionManager)
+        if !companionManager.willStartKlickTourIfNeeded {
+            companionManager.notchCaptureWindowManager.showMainInterfacePanel(companionManager: companionManager)
+        }
         // First launch after install: open the live tour that highlights the real settings.
         Task { @MainActor [weak companionManager] in
             try? await Task.sleep(nanoseconds: 1_200_000_000)
@@ -468,6 +462,28 @@ final class CompanionAppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDel
         return false
     }
 
+    var mainPanelWindow: NSWindow? { companionManager.notchCaptureWindowManager.mainPanelWindow }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        reopenMainInterfaceFromUserActivation()
+    }
+
+    /// ⌘-Tab and the Dock bring Klick forward from outside: AppKit only sends
+    /// `applicationShouldHandleReopen` for Dock/Finder clicks, so the main window
+    /// is reopened here.
+    private func reopenMainInterfaceFromUserActivation() {
+        guard !OpenClickySelfActivation.wasRecent else { return }
+        guard !isKlickTourActive, !companionManager.willStartKlickTourIfNeeded else { return }
+        guard !activationPolicyController.hasVisibleNonMainManagedWindow else { return }
+        let windows = companionManager.notchCaptureWindowManager
+        if windows.isMainPanelVisible {
+            windows.bringMainPanelToFront()
+        } else {
+            print("[OpenClicky][Activation] user activation -> main panel")
+            windows.showMainInterfacePanel(companionManager: companionManager)
+        }
+    }
+
     func application(_ application: NSApplication, open urls: [URL]) {
         urls.forEach { companionManager.handleApplicationOpenURL($0) }
     }
@@ -494,10 +510,6 @@ final class CompanionAppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDel
 
     func openSkillsFolderFromApplicationMenu() {
         NSWorkspace.shared.open(companionManager.codexHomeManager.learnedSkillsDirectory)
-    }
-
-    func showLogViewerFromApplicationMenu() {
-        companionManager.showLogViewerWindow()
     }
 
     /// Registers the app as a login item so it launches automatically on
@@ -559,7 +571,7 @@ final class CompanionAppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDel
         state: SPUUserUpdateState
     ) {
         guard handleShowingUpdate, !state.userInitiated else { return }
-        NSApp.activate(ignoringOtherApps: true)
+        OpenClickySelfActivation.activateFromInside("sparkle_update")
         menuBarPanelManager?.showPanelOnLaunch()
     }
 
@@ -685,11 +697,9 @@ private final class AppActivationPolicyController: NSObject {
         }
 
         let visibleWindows = NSApp.windows.filter(Self.isVisibleManagedAppWindow)
-        // "Restart tutorial" closes the Settings window right away. Dropping to
-        // .accessory then deactivates Klick; another app becomes frontmost and the
-        // tour pauses hidden before it is ever seen. Keep .regular while it runs.
+        // While the guided tour runs, keep Klick .regular (Dock icon + Cmd+Tab)
+        // so the user can switch back to Klick and resume the tour.
         let tourKeepsAppActive = visibleWindows.isEmpty
-            && NSApp.activationPolicy() == .regular
             && CompanionAppDelegate.shared?.isKlickTourActive == true
         let chatPanelVisible = CompanionAppDelegate.shared?.isMainChatPanelVisible == true
         let targetPolicy: NSApplication.ActivationPolicy = (visibleWindows.isEmpty && !tourKeepsAppActive && !chatPanelVisible) ? .accessory : .regular
@@ -703,7 +713,7 @@ private final class AppActivationPolicyController: NSObject {
             let causeDescription = causeWindow.map { Self.windowDescription($0) }
                 ?? (chatPanelVisible ? "main chat panel" : Self.windowDescription(nil))
             print("[OpenClicky][Activation] policy -> .regular (window: \(causeDescription))")
-            NSApp.activate(ignoringOtherApps: true)
+            OpenClickySelfActivation.activateFromInside("activation_policy_regular")
         case .accessory:
             if let reason {
                 print("[OpenClicky][Activation] policy -> .accessory (\(reason))")
@@ -716,6 +726,15 @@ private final class AppActivationPolicyController: NSObject {
             print("[OpenClicky][Activation] policy -> .prohibited")
         @unknown default:
             print("[OpenClicky][Activation] policy -> unknown (\(targetPolicy.rawValue))")
+        }
+    }
+
+    /// A visible real Klick window other than the main chat panel; macOS shows it on
+    /// activation by itself, so ⌘-Tab must not pop the main panel on top of it.
+    var hasVisibleNonMainManagedWindow: Bool {
+        let mainPanel = CompanionAppDelegate.shared?.mainPanelWindow
+        return NSApp.windows.contains { window in
+            window !== mainPanel && window.isVisible && Self.isManagedAppWindow(window)
         }
     }
 
@@ -743,4 +762,42 @@ private final class AppActivationPolicyController: NSObject {
         }
         return NSStringFromClass(type(of: window))
     }
+}
+
+/// App activations Klick requested itself (opening its own notch, panel or HUD)
+/// so `applicationDidBecomeActive` only reacts to the user switching to Klick
+/// from outside (⌘-Tab, Dock).
+@MainActor
+enum OpenClickySelfActivation {
+    private static var lastInternalActivation: TimeInterval = 0
+    private static let window: TimeInterval = 1.0
+
+    static func activateFromInside(_ reason: String) {
+        lastInternalActivation = ProcessInfo.processInfo.systemUptime
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    static var wasRecent: Bool {
+        ProcessInfo.processInfo.systemUptime - lastInternalActivation < window
+    }
+}
+
+/// Fixed selection color for marked text: orange, clearly different from the blue glass interface.
+enum KlickSelectionHighlight {
+    /// #CC5803 — readable with white and with black text.
+    static let color = NSColor(srgbRed: 0xCC / 255.0, green: 0x58 / 255.0, blue: 0x03 / 255.0, alpha: 1.0)
+
+    /// Makes NSColor.selectedTextBackgroundColor (used by selectable text in this app) return
+    /// the Klick selection color instead of the system accent color.
+    static func install() {
+        let originalSelector = #selector(getter: NSColor.selectedTextBackgroundColor)
+        let replacementSelector = #selector(getter: NSColor.klickSelectedTextBackgroundColor)
+        guard let original = class_getClassMethod(NSColor.self, originalSelector),
+              let replacement = class_getClassMethod(NSColor.self, replacementSelector) else { return }
+        method_exchangeImplementations(original, replacement)
+    }
+}
+
+extension NSColor {
+    @objc(klickSelectedTextBackgroundColor) class var klickSelectedTextBackgroundColor: NSColor { KlickSelectionHighlight.color }
 }

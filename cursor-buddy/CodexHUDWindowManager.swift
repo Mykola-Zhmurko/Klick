@@ -78,7 +78,7 @@ final class CodexHUDWindowManager: NSObject, NSWindowDelegate {
             OpenClickyWindowLevels.applyMainPanelLevel(to: panel)
         }
         panel?.orderFrontRegardless()
-        NSApp.activate(ignoringOtherApps: true)
+        OpenClickySelfActivation.activateFromInside("show_codex_hud")
     }
 
     func hide() {
@@ -315,6 +315,8 @@ struct CodexHUDView: View {
     @State private var timestampNow = Date()
     @State private var isTranscriptPinnedToBottom = true
     @State private var pendingStopAgentSessionID: UUID?
+    @State private var copiedTranscriptEntryID: String?
+    @FocusState private var isComposerFocused: Bool
 
     private var session: CodexAgentSession {
         companionManager.codexAgentSession
@@ -749,75 +751,118 @@ struct CodexHUDView: View {
     }
 
     private func transcriptBubble(_ entry: CodexTranscriptEntry, isUser: Bool) -> some View {
-        VStack(alignment: isUser ? .trailing : .leading, spacing: 5) {
-            HStack(spacing: 6) {
-                Text(label(for: entry.role))
-                    .font(appUIFont(size: max(10, subtextFontSize - 1), weight: .bold))
-                    .foregroundColor(color(for: entry.role))
-                Text(Self.relativeTimeString(from: entry.createdAt, now: timestampNow))
-                    .font(appUIFont(size: max(9, subtextFontSize - 2), weight: .semibold))
-                    .foregroundColor(DS.Colors.textTertiary)
-            }
-
-            Text(entry.text)
-                .font(entry.role == .command
-                    ? .system(size: max(10, bodyFontSize - 2), weight: .medium, design: .monospaced)
-                    : appUIFont(size: max(12, bodyFontSize), weight: .medium))
-                .foregroundColor(DS.Colors.textPrimary)
-                .multilineTextAlignment(.leading)
-                .textSelection(.enabled)
-                .lineSpacing(appTextLineSpacing)
-                .fixedSize(horizontal: false, vertical: true)
-
-            let openableLinks = OpenClickyOpenableLinkExtractor.links(in: entry.text, limit: 2)
-            if !openableLinks.isEmpty {
+        VStack(alignment: isUser ? .trailing : .leading, spacing: 6) {
+            VStack(alignment: isUser ? .trailing : .leading, spacing: 5) {
                 HStack(spacing: 6) {
-                    ForEach(openableLinks) { link in
-                        Button {
-                            NSWorkspace.shared.open(link.url)
-                        } label: {
-                            Label(link.buttonTitle, systemImage: link.systemImageName)
-                                .font(appUIFont(size: max(10, subtextFontSize), weight: .semibold))
+                    Text(label(for: entry.role))
+                        .font(appUIFont(size: max(10, subtextFontSize - 1), weight: .bold))
+                        .foregroundColor(color(for: entry.role))
+                    Text(Self.relativeTimeString(from: entry.createdAt, now: timestampNow))
+                        .font(appUIFont(size: max(9, subtextFontSize - 2), weight: .semibold))
+                        .foregroundColor(DS.Colors.textTertiary)
+                }
+
+                Text(entry.text)
+                    .font(entry.role == .command
+                        ? .system(size: max(10, bodyFontSize - 2), weight: .medium, design: .monospaced)
+                        : appUIFont(size: max(12, bodyFontSize), weight: .medium))
+                    .foregroundColor(DS.Colors.textPrimary)
+                    .multilineTextAlignment(.leading)
+                    .textSelection(.enabled)
+                    .lineSpacing(appTextLineSpacing)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                let openableLinks = OpenClickyOpenableLinkExtractor.links(in: entry.text, limit: 2)
+                if !openableLinks.isEmpty {
+                    HStack(spacing: 6) {
+                        ForEach(openableLinks) { link in
+                            Button {
+                                NSWorkspace.shared.open(link.url)
+                            } label: {
+                                Label(link.buttonTitle, systemImage: link.systemImageName)
+                                    .font(appUIFont(size: max(10, subtextFontSize), weight: .semibold))
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundColor(DS.Colors.textPrimary)
+                            .padding(.horizontal, max(8, subtextFontSize * 0.72))
+                            .padding(.vertical, max(5, subtextFontSize * 0.44))
+                            .background(Capsule().fill(DS.Colors.surface3))
+                            .overlay(Capsule().stroke(DS.Colors.borderSubtle, lineWidth: 0.5))
+                            .pointerCursor()
                         }
-                        .buttonStyle(.plain)
-                        .foregroundColor(DS.Colors.textPrimary)
-                        .padding(.horizontal, max(8, subtextFontSize * 0.72))
-                        .padding(.vertical, max(5, subtextFontSize * 0.44))
-                        .background(Capsule().fill(DS.Colors.surface3))
-                        .overlay(Capsule().stroke(DS.Colors.borderSubtle, lineWidth: 0.5))
-                        .pointerCursor()
                     }
                 }
-            }
 
-            HStack(spacing: 6) {
-                Button {
-                    prompt = Self.replyDraft(for: entry)
-                } label: {
-                    Label("Reply", systemImage: "arrowshape.turn.up.left")
-                        .font(appUIFont(size: max(9, subtextFontSize - 1), weight: .semibold))
+                HStack(spacing: 6) {
+                    Button {
+                        prompt = Self.replyDraft(for: entry)
+                    } label: {
+                        Label("Reply", systemImage: "arrowshape.turn.up.left")
+                            .font(appUIFont(size: max(9, subtextFontSize - 1), weight: .semibold))
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundColor(DS.Colors.textSecondary)
+                    .padding(.horizontal, max(7, subtextFontSize * 0.64))
+                    .padding(.vertical, max(4, subtextFontSize * 0.38))
+                    .background(Capsule(style: .continuous).fill(DS.Colors.surface3))
+                    .overlay(Capsule(style: .continuous).stroke(DS.Colors.borderSubtle, lineWidth: 0.5))
+                    .pointerCursor()
+                    .accessibilityLabel("Reply to \(label(for: entry.role).lowercased()) message")
                 }
-                .buttonStyle(.plain)
-                .foregroundColor(DS.Colors.textSecondary)
-                .padding(.horizontal, max(7, subtextFontSize * 0.64))
-                .padding(.vertical, max(4, subtextFontSize * 0.38))
-                .background(Capsule(style: .continuous).fill(DS.Colors.surface3))
-                .overlay(Capsule(style: .continuous).stroke(DS.Colors.borderSubtle, lineWidth: 0.5))
-                .pointerCursor()
-                .accessibilityLabel("Reply to \(label(for: entry.role).lowercased()) message")
+            }
+            .padding(.horizontal, max(10, bodyFontSize * 0.86))
+            .padding(.vertical, max(10, bodyFontSize * 0.72))
+            .frame(maxWidth: 430, alignment: isUser ? .trailing : .leading)
+            .background(
+                RoundedRectangle(cornerRadius: max(13, bodyFontSize + 2), style: .continuous)
+                    .fill(background(for: entry.role))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: max(13, bodyFontSize + 2), style: .continuous)
+                    .stroke(isUser ? DS.Colors.accentText.opacity(0.24) : DS.Colors.borderSubtle, lineWidth: 0.8)
+            )
+
+            if isUser {
+                HStack(spacing: 6) {
+                    Button {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(entry.text, forType: .string)
+                        let copiedID = entry.id
+                        copiedTranscriptEntryID = copiedID
+                        Task { @MainActor in
+                            try? await Task.sleep(nanoseconds: 1_500_000_000)
+                            if copiedTranscriptEntryID == copiedID {
+                                copiedTranscriptEntryID = nil
+                            }
+                        }
+                    } label: {
+                        Image(systemName: copiedTranscriptEntryID == entry.id ? "checkmark" : "doc.on.doc")
+                            .font(appUIFont(size: max(10, subtextFontSize - 1), weight: .semibold))
+                            .foregroundColor(DS.Colors.textSecondary)
+                    }
+                    .buttonStyle(.plain)
+                    .pointerCursor()
+                    .help("Copy prompt")
+                    .accessibilityLabel("Copy prompt")
+
+                    Button {
+                        prompt = entry.text
+                        droppedAttachments.removeAll()
+                        Task { @MainActor in
+                            isComposerFocused = true
+                        }
+                    } label: {
+                        Image(systemName: "pencil")
+                            .font(appUIFont(size: max(10, subtextFontSize - 1), weight: .semibold))
+                            .foregroundColor(DS.Colors.textSecondary)
+                    }
+                    .buttonStyle(.plain)
+                    .pointerCursor()
+                    .help("Edit prompt")
+                    .accessibilityLabel("Edit prompt")
+                }
             }
         }
-        .padding(.horizontal, max(10, bodyFontSize * 0.86))
-        .padding(.vertical, max(10, bodyFontSize * 0.72))
-        .frame(maxWidth: 430, alignment: isUser ? .trailing : .leading)
-        .background(
-            RoundedRectangle(cornerRadius: max(13, bodyFontSize + 2), style: .continuous)
-                .fill(background(for: entry.role))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: max(13, bodyFontSize + 2), style: .continuous)
-                .stroke(isUser ? DS.Colors.accentText.opacity(0.24) : DS.Colors.borderSubtle, lineWidth: 0.8)
-        )
     }
 
     private var reasoningStatusRow: some View {
@@ -1029,6 +1074,7 @@ struct CodexHUDView: View {
 
             HStack(alignment: .bottom, spacing: 8) {
                 TextField(droppedAttachments.isEmpty ? "Ask Chat..." : "Ask Chat about the attachment...", text: $prompt, axis: .vertical)
+                    .focused($isComposerFocused)
                     .lineLimit(1...8)
                     .textFieldStyle(.plain)
                     .font(appUIFont(size: max(12, bodyFontSize - 1), weight: .medium))

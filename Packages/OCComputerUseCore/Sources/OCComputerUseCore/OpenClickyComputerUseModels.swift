@@ -429,6 +429,7 @@ public enum OpenClickyComputerUseError: Error, LocalizedError, Equatable {
     case imageEncodingFailed
     case unknownKey(String)
     case eventCreationFailed(String)
+    case postEventAccessDenied
 
     public var errorDescription: String? {
         switch self {
@@ -444,6 +445,8 @@ public enum OpenClickyComputerUseError: Error, LocalizedError, Equatable {
             return "Unknown key name: \(key)"
         case .eventCreationFailed(let detail):
             return "Failed to create keyboard event: \(detail)"
+        case .postEventAccessDenied:
+            return "macOS has not allowed Klick to control this app yet. Open System Settings > Privacy & Security > System & App Protection Override, allow Klick there (At Any Time or Bypass System Protections), then try again."
         }
     }
 }

@@ -110,6 +110,7 @@ struct OpenClickySettingsView: View {
     @ObservedObject private var localMLXAudioServerController = LocalMLXAudioServerController.shared
     @ObservedObject private var petLibrary = ClickyBuddyPetLibrary.shared
     @StateObject private var openPetsCatalog = OpenPetsCatalogStore()
+    @StateObject private var localVoiceAvailability = OpenClickyLocalVoiceAvailability.shared
     @AppStorage(ClickyAccentTheme.userDefaultsKey) private var selectedAccentThemeID = ClickyAccentTheme.blue.rawValue
     @AppStorage(ClickyCursorAvatarStyle.userDefaultsKey) private var avatarStyleRawValue = ClickyCursorAvatarStyle.default.storageValue
     @State private var userAnthropicAPIKey = ""
@@ -132,10 +133,12 @@ struct OpenClickySettingsView: View {
     @State private var localEndpointTTSModelID = ""
     @State private var localEndpointSTTBaseURL = ""
     @State private var localEndpointSTTModelID = ""
+    @State private var wakeWordDraft: String = ""
     private enum SettingsEditGroup: Hashable {
         case mainEndpoint
         case tts
         case stt
+        case wakeWord
     }
 
     @FocusState private var focusedEditGroup: SettingsEditGroup?
@@ -143,17 +146,19 @@ struct OpenClickySettingsView: View {
     @State private var appliedEndpointBaseURL = ""
     @State private var appliedEndpointModelID = ""
     @State private var appliedEndpointAPIKey = ""
-    @State private var draftTTSProvider: OpenClickyTTSProvider = .localMLXAudio
+    @State private var isWakeWordLocked = true
+    @State private var appliedWakeWordPhrase = ""
+    @State private var draftTTSProvider: OpenClickyTTSProvider = .systemVoice
     @State private var isTTSMethodLocked = true
-    @State private var appliedTTSProvider: OpenClickyTTSProvider = .localMLXAudio
+    @State private var appliedTTSProvider: OpenClickyTTSProvider = .systemVoice
     @State private var appliedTTSLocalBaseURL = ""
     @State private var appliedTTSLocalModelID = ""
     @State private var appliedTTSCloudBaseURL = ""
     @State private var appliedTTSCloudModelID = ""
     @State private var appliedTTSCloudAPIKey = ""
-    @State private var draftTranscriptionProviderID: BuddyTranscriptionProviderID = .localMLXAudio
+    @State private var draftTranscriptionProviderID: BuddyTranscriptionProviderID = .appleSpeech
     @State private var isSTTMethodLocked = true
-    @State private var appliedSTTProvider: BuddyTranscriptionProviderID = .localMLXAudio
+    @State private var appliedSTTProvider: BuddyTranscriptionProviderID = .appleSpeech
     @State private var appliedSTTLocalBaseURL = ""
     @State private var appliedSTTLocalModelID = ""
     @State private var appliedSTTCloudBaseURL = ""
@@ -385,11 +390,6 @@ struct OpenClickySettingsView: View {
             keywords: ["permission", "actions", "refresh", "check", "system events", "automation", "access"]
         ),
         OpenClickySettingsSearchEntry(
-            title: "Allowed in macOS, but Klick says missing",
-            section: .system,
-            keywords: ["permission", "access", "tcc", "stale", "privacy", "troubleshoot", "fix", "re-prompt", "old entries", "duplicate", "missing"]
-        ),
-        OpenClickySettingsSearchEntry(
             title: "Google Workspace",
             section: .integrations,
             keywords: ["google", "workspace", "gmail", "drive", "calendar", "gog", "gogcli", "oauth", "actions", "refresh", "setup"]
@@ -400,24 +400,14 @@ struct OpenClickySettingsView: View {
             keywords: ["mcp", "server", "composio", "github", "cuadriver", "docs", "config.toml", "actions", "sync", "refresh", "setup"]
         ),
         OpenClickySettingsSearchEntry(
-            title: "Persona (SOUL.md)",
+            title: "Persona & memory",
             section: .system,
-            keywords: ["soul", "persona", "personality", "soul.md", "rules", "prompt"]
-        ),
-        OpenClickySettingsSearchEntry(
-            title: "Persistent memory",
-            section: .system,
-            keywords: ["memory", "remember", "skills", "knowledge", "index", "persistent"]
-        ),
-        OpenClickySettingsSearchEntry(
-            title: "Memory tools",
-            section: .system,
-            keywords: ["memory", "remember", "browser", "archive", "skills", "tools"]
+            keywords: ["soul", "persona", "personality", "soul.md", "rules", "prompt", "memory", "remember", "skills", "knowledge", "persistent", "browser", "archive", "tools"]
         ),
         OpenClickySettingsSearchEntry(
             title: "Logs",
             section: .system,
-            keywords: ["logs", "log file", "message log", "viewer", "debug", "diagnostics", "widget"]
+            keywords: ["logs", "log file", "folder", "diagnostics"]
         ),
         OpenClickySettingsSearchEntry(
             title: "Support",
@@ -567,11 +557,22 @@ struct OpenClickySettingsView: View {
             }
         }
         .onAppear {
+            wakeWordDraft = companionManager.wakeWordPhrase
+            appliedWakeWordPhrase = companionManager.wakeWordPhrase
             refreshNotificationAuthorizationStatus()
             loadConfiguredSecretsForEditing()
             installEditEscapeMonitor()
             if companionManager.isKlickTutorialActive {
                 syncTutorialSection(for: companionManager.klickTutorialStepIndex)
+            }
+        }
+        .onChange(of: focusedEditGroup) { oldValue, newValue in
+            handleEditGroupFocusChange(from: oldValue, to: newValue)
+        }
+        .onChange(of: companionManager.wakeWordPhrase) { _, newValue in
+            if isWakeWordLocked {
+                wakeWordDraft = newValue
+                appliedWakeWordPhrase = newValue
             }
         }
         .onDisappear {
@@ -677,6 +678,9 @@ struct OpenClickySettingsView: View {
         isEndpointLocked = true
         isTTSMethodLocked = true
         isSTTMethodLocked = true
+        isWakeWordLocked = true
+        wakeWordDraft = companionManager.wakeWordPhrase
+        appliedWakeWordPhrase = companionManager.wakeWordPhrase
         appliedEndpointBaseURL = codexAgentBaseURL
         appliedEndpointModelID = customProviderModelID
         appliedEndpointAPIKey = customEndpointAPIKey
@@ -975,7 +979,7 @@ struct OpenClickySettingsView: View {
                     ForEach(OpenClickyVoiceActivationMode.allCases) { mode in
                         optionButton(
                             title: mode.label,
-                            subtitle: mode.subtitle,
+                            subtitle: mode == .alwaysWakeWord ? "\(wakeWordManager.wakePhrase) stays armed" : mode.subtitle,
                             isSelected: companionManager.voiceActivationMode == mode,
                             action: { companionManager.setVoiceActivationMode(mode) }
                         )
@@ -983,6 +987,48 @@ struct OpenClickySettingsView: View {
                 }
                 .padding(14)
                 .klickTutorialAnchor(.voiceControls)
+
+                if companionManager.voiceActivationMode == .alwaysWakeWord {
+                    editableFieldRow(
+                        title: "Wake word",
+                        subtitle: "Say this phrase to start talking without the keys.",
+                        systemImageName: "waveform.badge.mic"
+                    ) {
+                        TextField(OpenClickyWakeWordManager.defaultWakePhrase, text: $wakeWordDraft)
+                            .textFieldStyle(.roundedBorder)
+                            .font(appUIFont(size: max(11, bodyFontSize - 1), weight: .regular))
+                            .focused($focusedEditGroup, equals: .wakeWord)
+                            .disabled(isWakeWordLocked)
+                    }
+
+                    HStack(spacing: 8) {
+                        Spacer()
+                        Button("Edit") {
+                            isWakeWordLocked = false
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .disabled(!isWakeWordLocked)
+                        Button("Apply") {
+                            applyWakeWordDraft()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .disabled(isWakeWordLocked || !wakeWordDraftHasChanges)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 11)
+
+                    if !companionManager.hasSpeechRecognitionPermission {
+                        permissionRow(
+                            title: "Speech Recognition",
+                            statusText: "Klick needs it to hear the wake word.",
+                            isGranted: false,
+                            actionTitle: "Grant",
+                            action: { companionManager.requestSpeechRecognitionPermission() }
+                        )
+                    }
+                }
 
                 if let wakeWordError = wakeWordManager.lastErrorMessage,
                    !wakeWordError.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -1682,17 +1728,17 @@ struct OpenClickySettingsView: View {
 
     private func visibleTTSSource(_ provider: OpenClickyTTSProvider) -> OpenClickyTTSProvider {
         if visiblePlaybackProviders.contains(provider) { return provider }
-        return .localEndpoint
+        return .systemVoice
     }
 
     private func visibleSTTSource(_ provider: BuddyTranscriptionProviderID) -> BuddyTranscriptionProviderID {
         if visibleTranscriptionProviders.contains(provider) { return provider }
-        return .localEndpoint
+        return .appleSpeech
     }
 
     private var selectedTranscriptionProviderID: BuddyTranscriptionProviderID {
         BuddyTranscriptionProviderID(rawValue: companionManager.buddyDictationManager.transcriptionProviderID)
-            ?? .localMLXAudio
+            ?? .appleSpeech
     }
 
     private var shouldShowOpenAIKey: Bool {
@@ -1906,6 +1952,7 @@ struct OpenClickySettingsView: View {
         DispatchQueue.main.async {
             manager.syncLocalMLXAudioServerLifecycle(stopReason: "voice_method_applied")
         }
+        localVoiceAvailability.refresh()
     }
 
     private func applySTTMethodSelection() {
@@ -1943,6 +1990,7 @@ struct OpenClickySettingsView: View {
         DispatchQueue.main.async {
             manager.syncLocalMLXAudioServerLifecycle(stopReason: "voice_method_applied")
         }
+        localVoiceAvailability.refresh()
     }
 
     private var endpointDraftHasChanges: Bool {
@@ -1951,6 +1999,10 @@ struct OpenClickySettingsView: View {
             || customProviderModelID.trimmingCharacters(in: .whitespacesAndNewlines)
             != appliedEndpointModelID.trimmingCharacters(in: .whitespacesAndNewlines)
             || customEndpointAPIKey != appliedEndpointAPIKey
+    }
+
+    private var wakeWordDraftHasChanges: Bool {
+        OpenClickyWakeWordManager.normalizedWakePhrase(wakeWordDraft) != appliedWakeWordPhrase
     }
 
     private var ttsMethodDraftHasChanges: Bool {
@@ -1989,10 +2041,13 @@ struct OpenClickySettingsView: View {
         if oldValue == .stt && newValue != .stt && !sttMethodDraftHasChanges {
             isSTTMethodLocked = true
         }
+        if oldValue == .wakeWord && newValue != .wakeWord && !wakeWordDraftHasChanges {
+            isWakeWordLocked = true
+        }
     }
 
     private func cancelActiveEdits() {
-        guard !isEndpointLocked || !isTTSMethodLocked || !isSTTMethodLocked else {
+        guard !isEndpointLocked || !isTTSMethodLocked || !isSTTMethodLocked || !isWakeWordLocked else {
             return
         }
         if !isEndpointLocked {
@@ -2019,6 +2074,10 @@ struct OpenClickySettingsView: View {
             cloudSTTAPIKey = appliedSTTCloudAPIKey
             isSTTMethodLocked = true
         }
+        if !isWakeWordLocked {
+            wakeWordDraft = appliedWakeWordPhrase
+            isWakeWordLocked = true
+        }
         focusedEditGroup = nil
     }
 
@@ -2027,7 +2086,7 @@ struct OpenClickySettingsView: View {
         editEscapeMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { event in
             guard event.keyCode == 53,
                   event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
-                  (!isEndpointLocked || !isTTSMethodLocked || !isSTTMethodLocked) else {
+                  (!isEndpointLocked || !isTTSMethodLocked || !isSTTMethodLocked || !isWakeWordLocked) else {
                 return event
             }
             cancelActiveEdits()
@@ -2259,23 +2318,40 @@ struct OpenClickySettingsView: View {
                 .opacity(0.45)
 
             VStack(alignment: .leading, spacing: 14) {
-                settingsGroup("Voice — speak (TTS)") {
-                    ForEach(visiblePlaybackProviders) { provider in
-                        actionRow(
-                            title: provider.displayName,
-                            systemImageName: draftTTSProvider == provider ? "checkmark.circle" : "circle",
-                            subtitle: ttsProviderSubtitle(for: provider)
-                        ) {
-                            draftTTSProvider = provider
+                VStack(alignment: .leading, spacing: 6) {
+                    settingsGroup("Voice — speak (TTS)") {
+                        ForEach(visiblePlaybackProviders) { provider in
+                            actionRow(
+                                title: provider.displayName,
+                                systemImageName: draftTTSProvider == provider ? "checkmark.circle" : "circle",
+                                subtitle: ttsProviderSubtitle(for: provider)
+                            ) {
+                                draftTTSProvider = provider
+                            }
+                            .disabled(isTTSMethodLocked)
                         }
-                        .disabled(isTTSMethodLocked)
                     }
                     if draftTTSProvider == .mainModel {
-                        valueRow(
-                            title: "Status",
-                            subtitle: mainModelVoiceEndpointStatusText,
-                            systemImageName: "checkmark.circle"
-                        )
+                        Text(mainModelVoiceEndpointStatusText)
+                            .font(appUIFont(size: subtextFontSize, weight: .regular))
+                            .foregroundColor(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, 4)
+                    }
+                    if draftTTSProvider == .mainModel,
+                       !OpenClickyModelCatalog.isSpeechModelID(OpenAIEndpointResolver.resolve(modelID: companionManager.selectedModel).modelID) {
+                        Text("This model has no speech (TTS). Pick a speech model as the Main model, or choose the Mac voice.")
+                            .font(appUIFont(size: subtextFontSize, weight: .regular))
+                            .foregroundColor(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, 4)
+                    }
+                    if draftTTSProvider == .localEndpoint && !localVoiceAvailability.ttsReady {
+                        Text("No local model connected — Klick speaks with the Mac voice.")
+                            .font(appUIFont(size: subtextFontSize, weight: .regular))
+                            .foregroundColor(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, 4)
                     }
                 }
 
@@ -2382,23 +2458,32 @@ struct OpenClickySettingsView: View {
                 .opacity(0.45)
 
             VStack(alignment: .leading, spacing: 14) {
-                settingsGroup("Voice — listen (STT)") {
-                    ForEach(visibleTranscriptionProviders) { provider in
-                        actionRow(
-                            title: provider.label,
-                            systemImageName: draftTranscriptionProviderID == provider ? "checkmark.circle" : "circle",
-                            subtitle: sttProviderSubtitle(for: provider)
-                        ) {
-                            draftTranscriptionProviderID = provider
+                VStack(alignment: .leading, spacing: 6) {
+                    settingsGroup("Voice — listen (STT)") {
+                        ForEach(visibleTranscriptionProviders) { provider in
+                            actionRow(
+                                title: provider.label,
+                                systemImageName: draftTranscriptionProviderID == provider ? "checkmark.circle" : "circle",
+                                subtitle: sttProviderSubtitle(for: provider)
+                            ) {
+                                draftTranscriptionProviderID = provider
+                            }
+                            .disabled(isSTTMethodLocked)
                         }
-                        .disabled(isSTTMethodLocked)
                     }
                     if draftTranscriptionProviderID == .mainModel {
-                        valueRow(
-                            title: "Status",
-                            subtitle: mainModelVoiceEndpointStatusText,
-                            systemImageName: "checkmark.circle"
-                        )
+                        Text(mainModelVoiceEndpointStatusText)
+                            .font(appUIFont(size: subtextFontSize, weight: .regular))
+                            .foregroundColor(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, 4)
+                    }
+                    if draftTranscriptionProviderID == .localEndpoint && !localVoiceAvailability.sttReady {
+                        Text("No local model connected — Klick listens with the Mac voice.")
+                            .font(appUIFont(size: subtextFontSize, weight: .regular))
+                            .foregroundColor(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, 4)
                     }
                 }
 
@@ -2510,10 +2595,8 @@ struct OpenClickySettingsView: View {
                 draftTranscriptionProviderID = visibleSTTSource(selectedTranscriptionProviderID)
                 appliedSTTProvider = draftTranscriptionProviderID
             }
+            localVoiceAvailability.refresh()
             triggerReasoningEffortRefresh()
-        }
-        .onChange(of: focusedEditGroup) { oldValue, newValue in
-            handleEditGroupFocusChange(from: oldValue, to: newValue)
         }
         .onChange(of: companionManager.selectedModel) { _, _ in
             triggerReasoningEffortRefresh()
@@ -2696,6 +2779,12 @@ struct OpenClickySettingsView: View {
                 )
                 .klickTutorialAnchor(.microphone)
                 permissionRow(
+                    title: "Speech Recognition",
+                    isGranted: companionManager.hasSpeechRecognitionPermission,
+                    actionTitle: "Grant",
+                    action: { companionManager.requestSpeechRecognitionPermission() }
+                )
+                permissionRow(
                     title: "Camera",
                     isGranted: companionManager.hasCameraPermission,
                     settingsURL: URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera")!
@@ -2718,6 +2807,33 @@ struct OpenClickySettingsView: View {
                 )
             }
             .klickTourAnchor(.settingsPermissionsSection)
+
+            settingsGroup("Control other apps") {
+                permissionRow(
+                    title: "Control other apps",
+                    statusText: controlOtherAppsStatusText,
+                    isGranted: controlOtherAppsGranted,
+                    actionTitle: "Request",
+                    action: { requestControlOtherAppsPermission() }
+                )
+                permissionRow(
+                    title: "Clicking and typing in other apps",
+                    statusText: clickingAndTypingReady
+                        ? "Ready"
+                        : "Needs Control other apps, Accessibility and Screen Recording",
+                    isGranted: clickingAndTypingReady,
+                    actionTitle: "Open Settings",
+                    action: { openPrivacyAndSecuritySettings() }
+                )
+                valueRow(
+                    title: "How do I allow all apps?",
+                    subtitle: "Ask Klick — for example: \u{201C}How do I set up Klick\u{2019}s permissions?\u{201D} It explains every step.",
+                    systemImageName: "questionmark.circle"
+                )
+                actionRow(title: "Open Privacy & Security settings", systemImageName: "gearshape.2") {
+                    openPrivacyAndSecuritySettings()
+                }
+            }
 
             settingsGroup("Desktop notifications") {
                 permissionRow(
@@ -2777,31 +2893,61 @@ struct OpenClickySettingsView: View {
                     companionManager.requestSystemEventsAutomationPermission()
                 }
             }
-
-            settingsGroup("Allowed in macOS, but Klick says missing") {
-                actionRow(
-                    title: "Open Accessibility settings",
-                    systemImageName: "hand.raised",
-                    subtitle: "Keep the current Klick entry on. Remove older duplicates, then reopen Klick."
-                ) {
-                    NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
-                }
-                actionRow(
-                    title: "Open Full Disk Access settings",
-                    systemImageName: "externaldrive",
-                    subtitle: "Remove older Klick duplicates here."
-                ) {
-                    NSWorkspace.shared.open(OpenClickyMacPrivacyPermissionProbe.fullDiskAccessSettingsURL)
-                }
-                actionRow(
-                    title: "Open Automation settings",
-                    systemImageName: "gearshape.2",
-                    subtitle: "Remove older Klick duplicates here."
-                ) {
-                    NSWorkspace.shared.open(OpenClickyMacPrivacyPermissionProbe.automationSettingsURL)
-                }
-            }
         }
+    }
+
+    private var usesSystemAndAppProtectionOverridePane: Bool {
+        let version = ProcessInfo.processInfo.operatingSystemVersion
+        return version.majorVersion > 27 || (version.majorVersion == 27 && version.minorVersion >= 3)
+    }
+
+    private var clickingAndTypingReady: Bool {
+        let permissions = nativeComputerUseController.status.permissions
+        return permissions.accessibilityGranted && permissions.screenRecordingGranted
+    }
+
+    private var controlOtherAppsFullAccess: Bool {
+        guard usesSystemAndAppProtectionOverridePane else {
+            return companionManager.hasAccessibilityPermission
+        }
+        return companionManager.hasAccessibilityPermission && OpenClickyPostEventAccessProbe.isGranted
+    }
+
+    private var controlOtherAppsGranted: Bool {
+        companionManager.hasAccessibilityPermission
+    }
+
+    private var controlOtherAppsStatusText: String {
+        guard companionManager.hasAccessibilityPermission else {
+            return usesSystemAndAppProtectionOverridePane
+                ? "Needs approval — press Request, then add Klick with +"
+                : "Needs permission"
+        }
+        guard usesSystemAndAppProtectionOverridePane else { return "Granted" }
+        if controlOtherAppsFullAccess { return "Full Access" }
+        let allowedApps = OpenClickyPostEventAccessProbe.allowedAppNames()
+        if allowedApps.isEmpty { return "Chosen apps — none yet" }
+        return "Chosen apps: \(allowedApps.joined(separator: ", "))"
+    }
+
+    private func openPrivacyAndSecuritySettings() {
+        if usesSystemAndAppProtectionOverridePane {
+            NSWorkspace.shared.open(OpenClickyPostEventAccessProbe.overrideSettingsURL)
+        } else if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    private func requestControlOtherAppsPermission() {
+        // Triggers the macOS request for this app: on macOS 27.2 and earlier the
+        // system alert appears; on 27.3+ it registers Klick so the app shows up
+        // in the System & App Protection Override list under "Recently requested".
+        _ = WindowPositionManager.requestAccessibilityPermission()
+        if usesSystemAndAppProtectionOverridePane {
+            OpenClickyPostEventAccessProbe.request()
+            NSWorkspace.shared.open(OpenClickyPostEventAccessProbe.overrideSettingsURL)
+        }
+        companionManager.refreshAllPermissions()
     }
 
     private var computerUsePanel: some View {
@@ -3002,16 +3148,13 @@ struct OpenClickySettingsView: View {
 
     private var connectionsPanel: some View {
         VStack(alignment: .leading, spacing: 14) {
-            settingsGroup("Persona (SOUL.md)") {
-                valueRow(
+            settingsGroup("Persona & memory") {
+                memoryPathRow(
                     title: "SOUL file",
                     subtitle: companionManager.codexHomeManager.soulFile.path,
                     systemImageName: "text.book.closed",
-                    openPath: companionManager.codexHomeManager.soulFile.path
+                    url: companionManager.codexHomeManager.soulFile
                 )
-                actionRow(title: "Open SOUL.md", systemImageName: "doc.text") {
-                    companionManager.openOpenClickyDocument(companionManager.codexHomeManager.soulFile)
-                }
                 toggleRow(
                     title: "Allow the assistant to edit SOUL.md",
                     subtitle: "Off: only you can edit it. On: Klick may edit it when you ask.",
@@ -3021,62 +3164,27 @@ struct OpenClickySettingsView: View {
                         set: { UserDefaults.standard.set($0, forKey: CodexHomeManager.soulEditingAllowedDefaultsKey) }
                     )
                 )
-            }
-
-            settingsGroup("Persistent memory") {
-                valueRow(
+                memoryPathRow(
                     title: "Memory file",
                     subtitle: companionManager.codexHomeManager.persistentMemoryFile.path,
                     systemImageName: "doc.text",
-                    openPath: companionManager.codexHomeManager.persistentMemoryFile.path
+                    url: companionManager.codexHomeManager.persistentMemoryFile
                 )
-                valueRow(
-                    title: "Learned skills",
+                memoryPathRow(
+                    title: "Skills folder",
                     subtitle: companionManager.codexHomeManager.learnedSkillsDirectory.path,
                     systemImageName: "wand.and.stars",
-                    openPath: companionManager.codexHomeManager.learnedSkillsDirectory.path
+                    url: companionManager.codexHomeManager.learnedSkillsDirectory,
+                    showsEditButton: false
                 )
-                valueRow(
-                    title: "Built-in knowledge",
-                    subtitle: "\(companionManager.bundledKnowledgeIndex.articles.count) articles · \(companionManager.bundledKnowledgeIndex.skills.count) skills",
-                    systemImageName: "books.vertical"
-                )
-            }
-
-            settingsGroup("Memory tools") {
                 actionRow(title: "Memory browser", systemImageName: "books.vertical") {
                     companionManager.showMemoryWindow()
-                }
-                actionRow(title: "Memory file", systemImageName: "doc.text") {
-                    companionManager.openOpenClickyDocument(companionManager.codexHomeManager.persistentMemoryFile)
-                }
-                actionRow(title: "Memory archive", systemImageName: "archivebox") {
-                    NSWorkspace.shared.open(companionManager.codexHomeManager.persistentMemoryArchivesDirectory)
-                }
-                actionRow(title: "Learned skills folder", systemImageName: "folder") {
-                    NSWorkspace.shared.open(companionManager.codexHomeManager.learnedSkillsDirectory)
                 }
             }
 
             settingsGroup("Logs") {
-                valueRow(
-                    title: "Message log",
-                    subtitle: OpenClickyMessageLogStore.shared.currentLogFile.path,
-                    systemImageName: "doc.text.magnifyingglass",
-                    openPath: OpenClickyMessageLogStore.shared.currentLogFile.path
-                )
-                actionRow(title: "Log viewer", systemImageName: "list.bullet.rectangle") {
-                    companionManager.showLogViewerWindow()
-                }
-                actionRow(title: "Raw log file", systemImageName: "doc.text") {
-                    openMessageLog()
-                }
                 actionRow(title: "Logs folder", systemImageName: "folder") {
                     openLogsFolder()
-                }
-                actionRow(title: "Widget snapshot", systemImageName: "rectangle.grid.1x2") {
-                    companionManager.publishWidgetSnapshot()
-                    NSWorkspace.shared.open(OpenClickyWidgetStateStore.snapshotURL)
                 }
             }
 
@@ -3471,6 +3579,71 @@ struct OpenClickySettingsView: View {
         .padding(.vertical, 11)
     }
 
+    private func memoryPathRow(
+        title: String,
+        subtitle: String,
+        systemImageName: String,
+        url: URL,
+        showsEditButton: Bool = true
+    ) -> some View {
+        HStack(spacing: 12) {
+            rowIcon(systemImageName)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(appUIFont(size: bodyFontSize, weight: .medium))
+                Text(subtitle)
+                    .font(appUIFont(size: subtextFontSize, weight: .regular))
+                    .foregroundColor(.secondary)
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+            }
+            Spacer()
+            HStack(spacing: 6) {
+                if showsEditButton {
+                    Button {
+                        openSettingsFile(url)
+                    } label: {
+                        Image(systemName: "square.and.pencil")
+                            .font(appUIFont(size: max(11, bodyFontSize - 1), weight: .semibold))
+                            .frame(width: 24, height: 24)
+                    }
+                    .buttonStyle(.borderless)
+                    .help("Edit file")
+                    .accessibilityLabel("Edit file")
+                }
+                Button {
+                    revealSettingsPathInFinder(url)
+                } label: {
+                    Image(systemName: "folder")
+                        .font(appUIFont(size: max(11, bodyFontSize - 1), weight: .semibold))
+                        .frame(width: 24, height: 24)
+                }
+                .buttonStyle(.borderless)
+                .help("Show in Finder")
+                .accessibilityLabel("Show in Finder")
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 11)
+    }
+
+    private func revealSettingsPathInFinder(_ url: URL) {
+        let soulPath = companionManager.codexHomeManager.soulFile.path
+        let memoryPath = companionManager.codexHomeManager.persistentMemoryFile.path
+        if url.path == soulPath || url.path == memoryPath {
+            _ = try? companionManager.codexHomeManager.ensurePersonaFiles(bundle: .main)
+        }
+        var isDirectory: ObjCBool = false
+        if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), isDirectory.boolValue {
+            NSWorkspace.shared.open(url)
+            return
+        }
+        if FileManager.default.fileExists(atPath: url.path) {
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        } else {
+            NSWorkspace.shared.activateFileViewerSelecting([url.deletingLastPathComponent()])
+        }
+    }
+
     private func warningRow(title: String, subtitle: String) -> some View {
         HStack(alignment: .top, spacing: 12) {
             rowIcon("exclamationmark.triangle")
@@ -3731,6 +3904,14 @@ struct OpenClickySettingsView: View {
             return "Open in Klick Markdown viewer"
         }
         return "Open in TextEdit"
+    }
+
+    private func applyWakeWordDraft() {
+        companionManager.setWakeWordPhrase(wakeWordDraft)
+        wakeWordDraft = companionManager.wakeWordPhrase
+        appliedWakeWordPhrase = companionManager.wakeWordPhrase
+        isWakeWordLocked = true
+        focusedEditGroup = nil
     }
 
     private func refreshNotificationAuthorizationStatus() {
@@ -4193,15 +4374,6 @@ struct OpenClickySettingsView: View {
     private func openFeedbackInbox() {
         guard let url = URL(string: "https://github.com/Mykola-Zhmurko/openclickyWithAllModells/issues") else { return }
         NSWorkspace.shared.open(url)
-    }
-
-    private func openMessageLog() {
-        OpenClickyMessageLogStore.shared.append(
-            lane: "app",
-            direction: "internal",
-            event: "settings.open_message_log"
-        )
-        NSWorkspace.shared.open(OpenClickyMessageLogStore.shared.currentLogFile)
     }
 
     private func openLogsFolder() {

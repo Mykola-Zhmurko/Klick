@@ -232,36 +232,51 @@ struct OpenClickyNotchEmptyState: View {
     }
 }
 
-/// Compact context-usage meter: small fill bar + percent, tooltip with tokens.
+/// Compact context-usage meter: small fill bar + percent, tooltip with tokens,
+/// plus optional active model names below the bar.
 struct OpenClickyContextIndicatorView: View {
     let usage: OpenClickyContextUsage?
     var textColor: Color = DS.Colors.textSecondary
+    var models: [String] = []
 
     var body: some View {
-        if let usage, usage.maxTokens > 0 {
-            HStack(spacing: 8) {
-                Capsule()
-                    .fill(tint(usage.percent).opacity(0.22))
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 5)
-                    .overlay(alignment: .leading) {
-                        GeometryReader { geometry in
-                            Capsule()
-                                .fill(tint(usage.percent))
-                                .frame(width: max(2, geometry.size.width * CGFloat(usage.percent) / 100))
+        VStack(alignment: .leading, spacing: 4) {
+            if let usage, usage.maxTokens > 0 {
+                HStack(spacing: 8) {
+                    Capsule()
+                        .fill(tint(usage.percent).opacity(0.22))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 5)
+                        .overlay(alignment: .leading) {
+                            GeometryReader { geometry in
+                                Capsule()
+                                    .fill(tint(usage.percent))
+                                    .frame(width: max(2, geometry.size.width * CGFloat(usage.percent) / 100))
+                            }
                         }
-                    }
-                Text(usageLabel(usage))
-                    .clickyInterfaceFont(size: 10, weight: .semibold)
+                    Text(usageLabel(usage))
+                        .clickyInterfaceFont(size: 10, weight: .semibold)
+                        .monospacedDigit()
+                        .foregroundStyle(textColor)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .help(helpText(usage))
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(helpText(usage))
+            }
+
+            if !models.isEmpty {
+                Text(models.joined(separator: " · "))
+                    .clickyInterfaceFont(size: 10, weight: .medium)
                     .monospacedDigit()
                     .foregroundStyle(textColor)
                     .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
+                    .truncationMode(.tail)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .allowsHitTesting(false)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .help(helpText(usage))
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(helpText(usage))
         }
     }
 
@@ -287,6 +302,73 @@ struct OpenClickyContextIndicatorView: View {
         if tokens >= 1_000_000 { return String(format: "%.1fM", Double(tokens) / 1_000_000) }
         if tokens >= 1_000 { return String(format: "%.1fk", Double(tokens) / 1_000) }
         return "\(tokens)"
+    }
+}
+
+enum OpenClickyActiveModels {
+    static func labels(sessionModel: String? = nil) -> [String] {
+        var result: [String] = []
+
+        func appendUnique(_ value: String) {
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, !result.contains(trimmed) else { return }
+            result.append(trimmed)
+        }
+
+        if let sessionModel {
+            let trimmedSessionModel = sessionModel.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedSessionModel.isEmpty {
+                let normalized = OpenClickyModelCatalog.normalizedModelID(trimmedSessionModel)
+                let catalog = OpenClickyModelCatalog.voiceResponseModels
+                    + OpenClickyModelCatalog.speechModels
+                    + OpenClickyModelCatalog.codexActionsModels
+                let resolvedLabel = catalog.first(where: { $0.id == normalized })?.label ?? trimmedSessionModel
+                appendUnique(resolvedLabel)
+            } else {
+                let selectedID = UserDefaults.standard.string(forKey: "selectedVoiceResponseModel")
+                    ?? OpenClickyModelCatalog.defaultVoiceResponseModelID
+                appendUnique(OpenClickyModelCatalog.voiceResponseModel(withID: selectedID).label)
+            }
+        } else {
+            let selectedID = UserDefaults.standard.string(forKey: "selectedVoiceResponseModel")
+                ?? OpenClickyModelCatalog.defaultVoiceResponseModelID
+            appendUnique(OpenClickyModelCatalog.voiceResponseModel(withID: selectedID).label)
+        }
+
+        if let ttsProvider = OpenClickyTTSProvider(rawValue: AppBundleConfiguration.ttsProviderRaw()),
+           ttsProvider == .localMLXAudio || ttsProvider == .localEndpoint {
+            if hasPiperBinary() {
+                appendUnique("Piper")
+            } else {
+                appendUnique(shortModelName(AppBundleConfiguration.localAudioTTSModelID()))
+            }
+        }
+
+        let sttProviderRaw = UserDefaults.standard.string(
+            forKey: AppBundleConfiguration.userVoiceTranscriptionProviderDefaultsKey
+        ) ?? "automatic"
+        if sttProviderRaw == "local_mlx_audio" || sttProviderRaw == "parakeet" || sttProviderRaw == "automatic" {
+            appendUnique(shortModelName(AppBundleConfiguration.localAudioSTTModelID()))
+        }
+
+        return result
+    }
+
+    private static func hasPiperBinary() -> Bool {
+        let fileManager = FileManager.default
+        let home = fileManager.homeDirectoryForCurrentUser
+        let candidates = [
+            home.appendingPathComponent("piper/.venv/bin/piper").path,
+            "/opt/homebrew/bin/piper",
+            "/usr/local/bin/piper"
+        ]
+        return candidates.contains { fileManager.isExecutableFile(atPath: $0) }
+    }
+
+    private static func shortModelName(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        return trimmed.split(separator: "/").last.map(String.init) ?? trimmed
     }
 }
 

@@ -554,6 +554,45 @@ final class OpenClickyConversationArchive: ObservableObject {
         saveToDisk()
     }
 
+    @discardableResult
+    func removeConversationTail(conversationID: String, fromRecordID recordID: String) -> [OpenClickyConversationRecord] {
+        guard let startIndex = records.firstIndex(where: { $0.id == recordID && $0.conversationID == conversationID }) else {
+            return []
+        }
+        var removed: [OpenClickyConversationRecord] = []
+        var kept: [OpenClickyConversationRecord] = []
+        kept.reserveCapacity(records.count)
+        for (idx, record) in records.enumerated() {
+            if idx >= startIndex && record.conversationID == conversationID {
+                removed.append(record)
+            } else {
+                kept.append(record)
+            }
+        }
+        records = kept
+        saveToDisk()
+        return removed
+    }
+
+    func rewriteConversationTail(conversationID: String, replacingRecordID recordID: String, with text: String) {
+        guard let index = records.firstIndex(where: { $0.id == recordID && $0.conversationID == conversationID }) else {
+            return
+        }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        records[index].text = trimmed
+        var kept: [OpenClickyConversationRecord] = []
+        kept.reserveCapacity(records.count)
+        for (idx, record) in records.enumerated() {
+            if idx > index && record.conversationID == conversationID {
+                continue
+            }
+            kept.append(record)
+        }
+        records = kept
+        saveToDisk()
+    }
+
     func loadFromDisk() {
         guard fileManager.fileExists(atPath: fileURL.path),
               let data = try? Data(contentsOf: fileURL) else {

@@ -166,7 +166,7 @@ final class MiniChatPanelManager: NSObject {
     if let existing = panels[session.id] {
       OpenClickyWindowLevels.applyPanelDialogLevel(to: existing)
       existing.orderFrontRegardless()
-      NSApp.activate(ignoringOtherApps: true)
+      OpenClickySelfActivation.activateFromInside("show_existing_mini_chat")
       return
     }
 
@@ -216,7 +216,7 @@ final class MiniChatPanelManager: NSObject {
     delegates[session.id] = delegate
     panels[session.id] = panel
     panel.orderFrontRegardless()
-    NSApp.activate(ignoringOtherApps: true)
+    OpenClickySelfActivation.activateFromInside("show_mini_chat")
   }
 
   func close(sessionID: UUID) {

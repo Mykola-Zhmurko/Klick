@@ -48,12 +48,40 @@ enum OpenClickyVoiceActivationMode: String, CaseIterable, Identifiable {
 
 @MainActor
 final class OpenClickyWakeWordManager: NSObject, ObservableObject {
-    static let wakePhraseDisplayText = "Hey Klick"
+    static let defaultWakePhrase = "Hey Klick"
 
+    @Published private(set) var wakePhrase: String = OpenClickyWakeWordManager.storedWakePhrase()
     @Published private(set) var isListening = false
     @Published private(set) var isStarting = false
     @Published private(set) var lastErrorMessage: String?
     @Published private(set) var latestTranscript = ""
+
+    private static func storedWakePhrase() -> String {
+        normalizedWakePhrase(UserDefaults.standard.string(forKey: AppBundleConfiguration.userWakePhraseDefaultsKey) ?? "")
+    }
+
+    static func normalizedWakePhrase(_ raw: String) -> String {
+        let collapsed = raw
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        let clipped = String(collapsed.prefix(48)).trimmingCharacters(in: .whitespacesAndNewlines)
+        return clipped.isEmpty ? defaultWakePhrase : clipped
+    }
+
+    func setWakePhrase(_ raw: String) {
+        let normalized = Self.normalizedWakePhrase(raw)
+        guard normalized != wakePhrase else { return }
+        wakePhrase = normalized
+        UserDefaults.standard.set(normalized, forKey: AppBundleConfiguration.userWakePhraseDefaultsKey)
+        OpenClickyMessageLogStore.shared.append(
+            lane: "voice",
+            direction: "internal",
+            event: "voice.wake_phrase.changed",
+            fields: ["wakePhrase": normalized]
+        )
+    }
 
     var onWakeWordDetected: ((String) -> Void)?
 
@@ -62,10 +90,13 @@ final class OpenClickyWakeWordManager: NSObject, ObservableObject {
     private var recognitionTask: SFSpeechRecognitionTask?
     private var hasInstalledInputTap = false
     private var sessionID = UUID()
+    private var restartTask: Task<Void, Never>?
 
     func start() async {
         guard !isListening, !isStarting else { return }
 
+        restartTask?.cancel()
+        restartTask = nil
         isStarting = true
         lastErrorMessage = nil
         latestTranscript = ""
@@ -102,7 +133,7 @@ final class OpenClickyWakeWordManager: NSObject, ObservableObject {
                 event: "voice.wake_listener.started",
                 fields: [
                     "engine": "apple_speech_on_device",
-                    "wakePhrase": Self.wakePhraseDisplayText
+                    "wakePhrase": wakePhrase
                 ]
             )
         } catch {
@@ -124,6 +155,8 @@ final class OpenClickyWakeWordManager: NSObject, ObservableObject {
     }
 
     func stop(reason: String = "stopped") {
+        restartTask?.cancel()
+        restartTask = nil
         let hadActiveSession = isListening || isStarting || recognitionTask != nil || (audioEngine?.isRunning ?? false)
         // Invalidate an in-flight async permission/start sequence before
         // changing the visible state. Without this, granting a permission
@@ -189,22 +222,60 @@ final class OpenClickyWakeWordManager: NSObject, ObservableObject {
         if let result {
             let transcript = result.bestTranscription.formattedString
             latestTranscript = transcript
-            if Self.containsWakePhrase(transcript) {
+            if Self.transcript(transcript, containsWakePhrase: wakePhrase) {
                 handleWakeDetected(transcript)
                 return
             }
         }
 
-        guard let error else { return }
-        let message = error.localizedDescription
-        guard !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        lastErrorMessage = message
-        OpenClickyMessageLogStore.shared.append(
-            lane: "voice",
-            direction: "error",
-            event: "voice.wake_listener.recognition_error",
-            fields: ["error": message]
-        )
+        if let error {
+            let message = error.localizedDescription
+            if !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                lastErrorMessage = message
+                OpenClickyMessageLogStore.shared.append(
+                    lane: "voice",
+                    direction: "error",
+                    event: "voice.wake_listener.recognition_error",
+                    fields: ["error": message]
+                )
+            }
+            scheduleRecognitionRestart(afterMilliseconds: 500, sessionID: sessionID)
+        } else if result?.isFinal == true {
+            scheduleRecognitionRestart(afterMilliseconds: 200, sessionID: sessionID)
+        }
+    }
+
+    private func scheduleRecognitionRestart(afterMilliseconds delay: Int, sessionID: UUID) {
+        guard self.sessionID == sessionID, isListening else { return }
+        restartTask?.cancel()
+        restartTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(delay))
+            guard let self, self.sessionID == sessionID, self.isListening, !self.isStarting else { return }
+            self.restartTask = nil
+            do {
+                guard let recognizer = Self.makeBestAvailableSpeechRecognizer() else {
+                    throw WakeWordError("On-device wake-word listening is not available on this Mac.")
+                }
+                try self.startRecognitionSession(speechRecognizer: recognizer, sessionID: sessionID)
+                self.lastErrorMessage = nil
+                OpenClickyMessageLogStore.shared.append(
+                    lane: "voice",
+                    direction: "internal",
+                    event: "voice.wake_listener.restarted",
+                    fields: ["wakePhrase": self.wakePhrase]
+                )
+            } catch {
+                self.lastErrorMessage = error.localizedDescription
+                self.isListening = false
+                self.tearDownRecognition(cancelTask: true)
+                OpenClickyMessageLogStore.shared.append(
+                    lane: "voice",
+                    direction: "error",
+                    event: "voice.wake_listener.start_failed",
+                    fields: ["error": error.localizedDescription]
+                )
+            }
+        }
     }
 
     private func handleWakeDetected(_ transcript: String) {
@@ -219,7 +290,7 @@ final class OpenClickyWakeWordManager: NSObject, ObservableObject {
             direction: "incoming",
             event: "voice.wake_word.detected",
             fields: [
-                "wakePhrase": Self.wakePhraseDisplayText,
+                "wakePhrase": wakePhrase,
                 "transcriptLength": transcript.count
             ]
         )
@@ -257,22 +328,38 @@ final class OpenClickyWakeWordManager: NSObject, ObservableObject {
         return SFSpeechRecognizer()
     }
 
-    private static func containsWakePhrase(_ transcript: String) -> Bool {
-        let normalized = transcript
+    private static func normalizedForMatching(_ text: String) -> String {
+        text
             .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
             .replacingOccurrences(of: "[^a-z0-9]+", with: " ", options: .regularExpression)
             .components(separatedBy: .whitespacesAndNewlines)
             .filter { !$0.isEmpty }
             .joined(separator: " ")
+            .lowercased()
+    }
 
-        return normalized.contains("hey clicky")
-            || normalized.contains("hay clicky")
-            || normalized.contains("hey cliquey")
-            || normalized.contains("hay cliquey")
-            || normalized.contains("hey klick")
-            || normalized.contains("hay klick")
-            || normalized.contains("hey click")
-            || normalized.contains("hay click")
+    static func transcript(_ transcript: String, containsWakePhrase phrase: String) -> Bool {
+        let phraseNorm = normalizedForMatching(phrase)
+        guard !phraseNorm.isEmpty else { return false }
+
+        let transcriptNorm = normalizedForMatching(transcript)
+        guard !transcriptNorm.isEmpty else { return false }
+
+        if (" " + transcriptNorm + " ").contains(" " + phraseNorm + " ") {
+            return true
+        }
+
+        if phraseNorm == normalizedForMatching(defaultWakePhrase) {
+            return transcriptNorm.contains("hey clicky")
+                || transcriptNorm.contains("hay clicky")
+                || transcriptNorm.contains("hey cliquey")
+                || transcriptNorm.contains("hay cliquey")
+                || transcriptNorm.contains("hay klick")
+                || transcriptNorm.contains("hey click")
+                || transcriptNorm.contains("hay click")
+        }
+
+        return false
     }
 
     private func requestMicrophonePermission() async -> Bool {

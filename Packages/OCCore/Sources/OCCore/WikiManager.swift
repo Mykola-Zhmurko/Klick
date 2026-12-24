@@ -7,12 +7,14 @@ public enum WikiManager {
         public var title: String
         public var body: String
         public var aliases: [String]
+        public var isBuiltIn: Bool
 
-        public init(relativePath: String, title: String, body: String, aliases: [String]) {
+        public init(relativePath: String, title: String, body: String, aliases: [String], isBuiltIn: Bool = false) {
             self.relativePath = relativePath
             self.title = title
             self.body = body
             self.aliases = aliases
+            self.isBuiltIn = isBuiltIn
         }
     }
 
@@ -22,12 +24,14 @@ public enum WikiManager {
         public var title: String
         public var summary: String
         public var body: String
+        public var isBuiltIn: Bool
 
-        public init(identifier: String, title: String, summary: String, body: String) {
+        public init(identifier: String, title: String, summary: String, body: String, isBuiltIn: Bool = false) {
             self.identifier = identifier
             self.title = title
             self.summary = summary
             self.body = body
+            self.isBuiltIn = isBuiltIn
         }
     }
 
@@ -67,10 +71,18 @@ public enum WikiManager {
             let wikiRoot = resourcesRoot.appendingPathComponent("OpenClickyBundledWikiSeed", isDirectory: true)
             let skillsRoot = resourcesRoot.appendingPathComponent("OpenClickyBundledSkills", isDirectory: true)
 
-            return try load(
-                articleRoots: [wikiRoot],
-                skillRoots: [skillsRoot],
-                fileManager: fileManager
+            let loaded = try load(articleRoots: [wikiRoot], skillRoots: [skillsRoot], fileManager: fileManager)
+            return Index(
+                articles: loaded.articles.map { article in
+                    var marked = article
+                    marked.isBuiltIn = true
+                    return marked
+                },
+                skills: loaded.skills.map { skill in
+                    var marked = skill
+                    marked.isBuiltIn = true
+                    return marked
+                }
             )
         }
 
@@ -235,6 +247,7 @@ public struct WikiViewerEntry: Identifiable, Equatable {
     public var subtitle: String
     public var body: String
     public var relativePath: String
+    public var isBuiltIn: Bool
 
     public init(article: WikiManager.Article) {
         self.id = "article:\(article.id)"
@@ -243,6 +256,7 @@ public struct WikiViewerEntry: Identifiable, Equatable {
         self.subtitle = article.relativePath
         self.body = article.body
         self.relativePath = article.relativePath
+        self.isBuiltIn = article.isBuiltIn
     }
 
     public init(skill: WikiManager.Skill) {
@@ -252,10 +266,18 @@ public struct WikiViewerEntry: Identifiable, Equatable {
         self.subtitle = skill.identifier
         self.body = skill.body
         self.relativePath = "skills/\(skill.identifier)/SKILL.md"
+        self.isBuiltIn = skill.isBuiltIn
     }
 
     public var searchableText: String {
         [title, subtitle, body].joined(separator: " ")
+    }
+
+    public var kindLabel: String {
+        switch kind {
+        case .article: return isBuiltIn ? "Built-in article" : "Article"
+        case .skill: return isBuiltIn ? "Built-in skill" : "Skill"
+        }
     }
 }
 

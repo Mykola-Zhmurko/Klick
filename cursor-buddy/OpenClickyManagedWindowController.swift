@@ -70,7 +70,7 @@ final class OpenClickyManagedWindowController<Content: View> {
         }
 
         guard let window else { return }
-        NSApp.activate(ignoringOtherApps: true)
+        OpenClickySelfActivation.activateFromInside("show_managed_window")
         bringToFront(window, targetScreen: resolvedTargetScreen, recenter: recenter)
     }
 

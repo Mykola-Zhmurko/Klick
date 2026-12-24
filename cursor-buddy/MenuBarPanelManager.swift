@@ -308,8 +308,18 @@ final class MenuBarPanelManager: NSObject {
         menu.addItem(agentHistoryMenuItem())
 
         menu.addItem(.separator())
+        let settingsItem = NSMenuItem(
+            title: "Settings…",
+            action: #selector(openSettingsFromStatusMenu),
+            keyEquivalent: ","
+        )
+        settingsItem.keyEquivalentModifierMask = [.command]
+        settingsItem.target = self
+        menu.addItem(settingsItem)
+
+        menu.addItem(.separator())
         let quitItem = NSMenuItem(
-            title: "Klick beenden",
+            title: "Quit Klick",
             action: #selector(quitOpenClickyFromStatusMenu),
             keyEquivalent: "q"
         )
@@ -364,6 +374,10 @@ final class MenuBarPanelManager: NSObject {
 
     @objc private func quickAskOpenClickyFromStatusMenu() {
         companionManager.showQuickTextInputFromMenuBar()
+    }
+
+    @objc private func openSettingsFromStatusMenu() {
+        companionManager.showSettingsWindow()
     }
 
     @objc private func openHistorySessionFromStatusMenu(_ sender: NSMenuItem) {
@@ -1010,8 +1024,18 @@ final class AgentMenuBarStatusManager: NSObject {
         menu.addItem(agentHistoryMenuItem())
 
         menu.addItem(.separator())
+        let settingsItem = NSMenuItem(
+            title: "Settings…",
+            action: #selector(openSettingsFromAgentMenu),
+            keyEquivalent: ","
+        )
+        settingsItem.keyEquivalentModifierMask = [.command]
+        settingsItem.target = self
+        menu.addItem(settingsItem)
+
+        menu.addItem(.separator())
         let quitItem = NSMenuItem(
-            title: "Klick beenden",
+            title: "Quit Klick",
             action: #selector(quitOpenClickyFromAgentMenu),
             keyEquivalent: "q"
         )
@@ -1089,6 +1113,10 @@ final class AgentMenuBarStatusManager: NSObject {
                 focusedAgentSessionID: sessionID
             )
         }
+    }
+
+    @objc private func openSettingsFromAgentMenu() {
+        companionManager?.showSettingsWindow()
     }
 
     @objc private func quitOpenClickyFromAgentMenu() {

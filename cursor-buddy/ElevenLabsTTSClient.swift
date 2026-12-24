@@ -1827,8 +1827,8 @@ nonisolated enum OpenClickyTTSProvider: String, CaseIterable, Identifiable {
         if raw == OpenClickyTTSProvider.systemVoice.rawValue {
             return .systemVoice
         }
-        // Built-in / cloud TTS providers are disabled; local mlx-audio is the default active TTS provider.
-        return .localMLXAudio
+        // Default to the built-in Mac voice when no supported TTS provider is stored.
+        return .systemVoice
     }
 }
 

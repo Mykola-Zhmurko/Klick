@@ -107,22 +107,25 @@ struct CircleSelectSealedStroke: Equatable, Sendable {
 
 @MainActor
 final class CircleSelectSession {
-    nonisolated static let minimumPointCount = 8
-    nonisolated static let minimumPathLength: CGFloat = 90
-    nonisolated static let minimumCaptureSide: CGFloat = 24
+    nonisolated static let minimumPointCount = 3
+    nonisolated static let minimumPathLength: CGFloat = 16
+    nonisolated static let minimumCaptureSide: CGFloat = 8
     nonisolated static let capturePadding: CGFloat = 18
-    nonisolated static let sampleMinDistance: CGFloat = 3.0
+    nonisolated static let sampleMinDistance: CGFloat = 1.5
     nonisolated static let resampleSpacing: CGFloat = 4.0
     nonisolated static let smoothWindowRadius = 2
 
-    nonisolated static let closeLoopDistance: CGFloat = 36
-    nonisolated static let closeLoopMinPathLength: CGFloat = 140
+    nonisolated static let closeLoopDistance: CGFloat = 16
+    nonisolated static let closeLoopMinPathLength: CGFloat = 40
 
     private(set) var isActive = false
     /// Raw samples (screen coords). Smoothing is applied when publishing/sealing.
     private(set) var livePoints: [CGPoint] = []
     /// Locked snap after a completed circle; held until PTT release.
     private(set) var lockedSnap: CircleSelectSnapResult?
+    /// Live trail diagnostics, read before `stop()` clears the points.
+    var livePointCount: Int { livePoints.count }
+    var livePathLength: CGFloat { Self.pathLength(of: Self.normalizedPath(livePoints)) }
     private var requireClick = false
     private var isPrimaryButtonDown = false
     /// CGEvent tap that can *consume* mouse events so the window under the
@@ -132,6 +135,9 @@ final class CircleSelectSession {
     /// Fallback when the event tap cannot be created (still samples, but cannot swallow).
     private var eventMonitor: Any?
     private var localEventMonitor: Any?
+    /// 60 Hz fallback sampler on the main run loop so pointer movement is tracked
+    /// even when `.mouseMoved` events do not arrive via the CGEvent tap.
+    private var mousePollTimer: Timer?
     private var partialTranscriptProvider: (() -> String?)?
     private var onPointsChanged: (([CGPoint]) -> Void)?
     private var onSnapChanged: ((CircleSelectSnapResult?) -> Void)?
@@ -163,6 +169,7 @@ final class CircleSelectSession {
                 fields: ["fallback": "ns_event_monitor"]
             )
         }
+        startMousePollTimer()
     }
 
     @discardableResult
@@ -193,6 +200,7 @@ final class CircleSelectSession {
     }
 
     private func stopSampling(clearPoints: Bool) {
+        stopMousePollTimer()
         tearDownMouseEventTap()
         if let eventMonitor {
             NSEvent.removeMonitor(eventMonitor)
@@ -317,6 +325,30 @@ final class CircleSelectSession {
             guard let self else { return event }
             let consume = self.handleNSEvent(event)
             return consume ? nil : event
+        }
+    }
+
+    private func startMousePollTimer() {
+        stopMousePollTimer()
+        let timer = Timer(timeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.sampleMouseFromPollTimer()
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        mousePollTimer = timer
+    }
+
+    private func stopMousePollTimer() {
+        mousePollTimer?.invalidate()
+        mousePollTimer = nil
+    }
+
+    private func sampleMouseFromPollTimer() {
+        guard isActive, !requireClick, lockedSnap == nil else { return }
+        append(point: NSEvent.mouseLocation, force: false)
+        if pathLooksClosed(Self.normalizedPath(livePoints)) {
+            attemptSnap(reason: "loop_closed")
         }
     }
 

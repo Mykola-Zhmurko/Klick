@@ -15,6 +15,7 @@ import CoreAudio
 import Foundation
 import os
 import ScreenCaptureKit
+import Speech
 import SwiftUI
 import UniformTypeIdentifiers
 import OCCore
@@ -52,6 +53,65 @@ struct OpenClickySettingsPresentation: Equatable {
     let id: UUID
     let section: OpenClickySettingsSection
     let groupID: String?
+}
+
+/// Switch a requested action needs. When it is off, Klick says that this
+/// switch must be on and opens Settings at the same group.
+enum OpenClickyRequiredSetting: String {
+    case clickAndType
+    case changeOwnSettings
+
+    /// Label of the switch exactly as shown in Settings.
+    var switchName: String {
+        switch self {
+        case .clickAndType: return "Let Klick click and type for me"
+        case .changeOwnSettings: return "Let Klick change its own settings"
+        }
+    }
+
+    var section: OpenClickySettingsSection {
+        .basic
+    }
+
+    /// Group id as set by `settingsGroup(<title>)` in OpenClickySettingsWindowManager.swift.
+    var groupID: String {
+        switch self {
+        case .clickAndType: return "settings-group-Let Klick click and type"
+        case .changeOwnSettings: return "settings-group-Companion"
+        }
+    }
+}
+
+/// Action the user asked for; picks the sentence of the hint.
+enum OpenClickyBlockedAction: String {
+    case click
+    case type
+    case pressKey
+    case sendMessage
+    case searchInApp
+    case changeOwnSettings
+
+    var englishPhrase: String {
+        switch self {
+        case .click: return "to click"
+        case .type: return "to type"
+        case .pressKey: return "to press keys"
+        case .sendMessage: return "to send that message"
+        case .searchInApp: return "to search in that app"
+        case .changeOwnSettings: return "to change Klick's settings"
+        }
+    }
+
+    var germanPhrase: String {
+        switch self {
+        case .click: return "zum klicken"
+        case .type: return "zum tippen"
+        case .pressKey: return "für tastendrücke"
+        case .sendMessage: return "um die nachricht zu schicken"
+        case .searchInApp: return "um in der app zu suchen"
+        case .changeOwnSettings: return "um klicks einstellungen zu ändern"
+        }
+    }
 }
 
 private struct OpenClickyPendingVisualGuidanceCalibrationAnchor {
@@ -109,8 +169,6 @@ final class CursorOverlayState: ObservableObject {
     /// Intelligent snap rect locked after a completed circle (AppKit screen coords).
     @Published var circleSelectSnappedRect: CGRect?
     @Published var circleSelectSnapLabel: String?
-    @Published var activeControlGlowRect: CGRect?
-    @Published var activeControlGlowLabel: String?
     @Published var isKlickTourActive: Bool = false
 }
 
@@ -195,6 +253,53 @@ private struct OpenClickyNativeClickRequest {
     let prefersLastPointedElement: Bool
 }
 
+private enum OpenClickyActionStepKind: String {
+    case openApp = "open_app"
+    case openURL = "open_url"
+    case newTab = "new_tab"
+    case sendMessage = "send_message"
+    case typeText = "type_text"
+    case click = "click"
+    case pressKey = "press_key"
+    case wait = "wait"
+    case settingsTab = "settings_tab"
+    case accentColor = "accent_color"
+    case settingChange = "setting_change"
+}
+
+private struct OpenClickyActionStep {
+    enum Kind {
+        case openApp(String)
+        case openURL(URL, browser: String?)
+        case newTab(URL?)
+        case sendMessage(chat: String?, text: String)
+        case typeText(String)
+        case click(OpenClickyNativeClickRequest)
+        case pressKey(OpenClickyNativeKeyPressRequest)
+        case wait(milliseconds: Int)
+        case settingsTab(OpenClickySettingsSection)
+        case accentColor(ClickyAccentTheme)
+        case settingChange(OpenClickySelfSettingsChangeRequest)
+    }
+    let kind: Kind
+    let fragment: String
+    var kindName: OpenClickyActionStepKind {
+        switch kind {
+        case .openApp: return .openApp
+        case .openURL: return .openURL
+        case .newTab: return .newTab
+        case .sendMessage: return .sendMessage
+        case .typeText: return .typeText
+        case .click: return .click
+        case .pressKey: return .pressKey
+        case .wait: return .wait
+        case .settingsTab: return .settingsTab
+        case .accentColor: return .accentColor
+        case .settingChange: return .settingChange
+        }
+    }
+}
+
 private struct OpenClickyFolderOpenRequest {
     let url: URL
     let displayName: String
@@ -213,6 +318,7 @@ private struct OpenClickyBrowserNewTabRequest {
     let displayName: String?
     let instruction: String
     let isGerman: Bool
+    let browserAppName: String?
 }
 
 private struct OpenClickyReminderAddRequest {
@@ -365,7 +471,410 @@ nonisolated private enum OpenClickyLocalAutomationRunner {
         let escaped = value
             .replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "\"", with: "\\\"")
+            .replacingOccurrences(of: "\r", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
         return "\"\(escaped)\""
+    }
+}
+
+private enum OpenClickyExternalBrowser {
+    enum Family: String {
+        case safari
+        case chromium
+        case arc
+        case firefox
+        case other
+    }
+
+    struct Target {
+        let bundleIdentifier: String?
+        let appName: String
+        let appURL: URL?
+        let pid: pid_t?
+        let family: Family
+        let source: String
+    }
+
+    private static let safariBundleIDs: Set<String> = [
+        "com.apple.safari",
+        "com.apple.safaritechnologypreview"
+    ]
+
+    private static let chromiumBundleIDs: Set<String> = [
+        "com.google.chrome",
+        "com.google.chrome.canary",
+        "com.google.chrome.beta",
+        "org.chromium.chromium",
+        "com.brave.browser",
+        "com.brave.browser.beta",
+        "com.brave.browser.nightly",
+        "com.microsoft.edgemac",
+        "com.microsoft.edgemac.beta",
+        "com.microsoft.edgemac.dev",
+        "com.microsoft.edgemac.canary",
+        "com.vivaldi.vivaldi",
+        "com.vivaldi.vivaldi.snapshot",
+        "com.operasoftware.opera",
+        "com.operasoftware.operagx",
+        "com.operasoftware.operabeta"
+    ]
+
+    private static let arcBundleIDs: Set<String> = [
+        "company.thebrowser.browser"
+    ]
+
+    private static let firefoxBundleIDs: Set<String> = [
+        "org.mozilla.firefox",
+        "org.mozilla.firefoxdeveloperedition",
+        "org.mozilla.nightly"
+    ]
+
+    private static let namedBrowserBundleIDs: [String: [String]] = [
+        "Safari": ["com.apple.Safari", "com.apple.SafariTechnologyPreview"],
+        "Google Chrome": ["com.google.Chrome", "com.google.Chrome.canary", "com.google.Chrome.beta"],
+        "Chromium": ["org.chromium.Chromium"],
+        "Brave": ["com.brave.Browser", "com.brave.Browser.beta", "com.brave.Browser.nightly"],
+        "Microsoft Edge": ["com.microsoft.edgemac", "com.microsoft.edgemac.Beta", "com.microsoft.edgemac.Dev"],
+        "Arc": ["company.thebrowser.Browser"],
+        "Firefox": ["org.mozilla.firefox", "org.mozilla.firefoxdeveloperedition", "org.mozilla.nightly"],
+        "Vivaldi": ["com.vivaldi.Vivaldi", "com.vivaldi.Vivaldi.snapshot"],
+        "Opera": ["com.operasoftware.Opera", "com.operasoftware.OperaGX", "com.operasoftware.OperaBeta"]
+    ]
+
+    static func normalizedBrowserName(from raw: String) -> String? {
+        let key = raw
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        switch key {
+        case "safari": return "Safari"
+        case "chrome", "google chrome": return "Google Chrome"
+        case "chromium": return "Chromium"
+        case "brave", "brave browser": return "Brave"
+        case "edge", "microsoft edge": return "Microsoft Edge"
+        case "arc": return "Arc"
+        case "firefox", "mozilla firefox": return "Firefox"
+        case "vivaldi": return "Vivaldi"
+        case "opera", "opera gx": return "Opera"
+        default: return nil
+        }
+    }
+
+    static func family(forBundleIdentifier bundleIdentifier: String) -> Family? {
+        let lowered = bundleIdentifier.lowercased()
+        if safariBundleIDs.contains(lowered) { return .safari }
+        if chromiumBundleIDs.contains(lowered) { return .chromium }
+        if arcBundleIDs.contains(lowered) { return .arc }
+        if firefoxBundleIDs.contains(lowered) { return .firefox }
+        return nil
+    }
+
+    static func resolveTarget(explicitBrowserName: String?) -> Target? {
+        if let explicitBrowserName,
+           let canonicalName = normalizedBrowserName(from: explicitBrowserName),
+           let candidateBundleIDs = namedBrowserBundleIDs[canonicalName] {
+            for bundleID in candidateBundleIDs {
+                if let runningApp = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first {
+                    return Target(
+                        bundleIdentifier: bundleID,
+                        appName: runningApp.localizedName ?? canonicalName,
+                        appURL: runningApp.bundleURL ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID),
+                        pid: runningApp.processIdentifier,
+                        family: family(forBundleIdentifier: bundleID) ?? .other,
+                        source: "explicit_browser"
+                    )
+                }
+            }
+            for bundleID in candidateBundleIDs {
+                if let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
+                    return Target(
+                        bundleIdentifier: bundleID,
+                        appName: displayName(forAppURL: appURL, fallback: canonicalName),
+                        appURL: appURL,
+                        pid: nil,
+                        family: family(forBundleIdentifier: bundleID) ?? .other,
+                        source: "explicit_browser"
+                    )
+                }
+            }
+        }
+
+        let contextApp = OpenClickyInputFocusReturn.contextApp
+        if let bundleID = contextApp.bundleIdentifier,
+           let browserFamily = family(forBundleIdentifier: bundleID) {
+            let runningApp = contextApp.pid.flatMap { NSRunningApplication(processIdentifier: $0) }
+                ?? NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first
+            let appURL = runningApp?.bundleURL
+                ?? NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
+            let appName = contextApp.name
+                ?? runningApp?.localizedName
+                ?? displayName(forAppURL: appURL, fallback: bundleID)
+            return Target(
+                bundleIdentifier: bundleID,
+                appName: appName,
+                appURL: appURL,
+                pid: runningApp?.processIdentifier ?? contextApp.pid,
+                family: browserFamily,
+                source: "frontmost_browser"
+            )
+        }
+
+        if let probeURL = URL(string: "https://example.com"),
+           let appURL = NSWorkspace.shared.urlForApplication(toOpen: probeURL) {
+            let bundleID = Bundle(url: appURL)?.bundleIdentifier
+            let browserFamily = bundleID.flatMap { family(forBundleIdentifier: $0) } ?? .other
+            let runningApp = bundleID.flatMap {
+                NSRunningApplication.runningApplications(withBundleIdentifier: $0).first
+            }
+            let appName = runningApp?.localizedName
+                ?? displayName(forAppURL: appURL, fallback: bundleID ?? "Browser")
+            return Target(
+                bundleIdentifier: bundleID,
+                appName: appName,
+                appURL: appURL,
+                pid: runningApp?.processIdentifier,
+                family: browserFamily,
+                source: "default_browser"
+            )
+        }
+
+        return nil
+    }
+
+    static func plannedExecution(for target: Target?, url: URL?) -> (method: String, controller: String) {
+        guard let target else {
+            return url != nil
+                ? ("NSWorkspace.open", "NSWorkspace")
+                : ("unavailable", "none")
+        }
+        switch target.family {
+        case .safari:
+            return target.bundleIdentifier != nil
+                ? ("NSAppleScript.safari_new_tab", "NSAppleScript")
+                : (url != nil ? ("NSWorkspace.open_withApplication", "NSWorkspace") : ("CGEvent.cmd_t", "CGEvent"))
+        case .chromium:
+            return target.bundleIdentifier != nil
+                ? ("NSAppleScript.chromium_new_tab", "NSAppleScript")
+                : (url != nil ? ("NSWorkspace.open_withApplication", "NSWorkspace") : ("CGEvent.cmd_t", "CGEvent"))
+        case .arc, .firefox, .other:
+            return url != nil
+                ? ("NSWorkspace.open_withApplication", "NSWorkspace")
+                : ("CGEvent.cmd_t", "CGEvent")
+        }
+    }
+
+    static func executeNewTab(in target: Target?, url: URL?) {
+        if let target, let scriptSource = appleScriptSource(for: target, url: url) {
+            DispatchQueue.global(qos: .userInitiated).async {
+                if let errorMessage = runAppleScript(scriptSource) {
+                    let fallbackMethod = url != nil ? "NSWorkspace.open_withApplication" : "CGEvent.cmd_t"
+                    OpenClickyMessageLogStore.shared.append(
+                        lane: "computer-use",
+                        direction: "error",
+                        event: "native_cua.browser_new_tab.applescript_fallback",
+                        fields: [
+                            "targetApp": target.appName,
+                            "targetBundleID": target.bundleIdentifier ?? "",
+                            "url": url?.absoluteString ?? "",
+                            "fallbackMethod": fallbackMethod,
+                            "error": errorMessage
+                        ]
+                    )
+                    DispatchQueue.main.async {
+                        if let url {
+                            openURLWithWorkspace(url, target: target)
+                        } else {
+                            sendNewTabShortcut(to: target)
+                        }
+                    }
+                }
+            }
+            return
+        }
+
+        if let url {
+            openURLWithWorkspace(url, target: target)
+        } else if let target {
+            sendNewTabShortcut(to: target)
+        }
+    }
+
+    private static func appleScriptSource(for target: Target, url: URL?) -> String? {
+        guard let bundleID = target.bundleIdentifier else { return nil }
+        let escapedBundleID = OpenClickyLocalAutomationRunner.appleScriptStringLiteral(bundleID)
+        switch target.family {
+        case .safari:
+            if let url {
+                let escapedURL = OpenClickyLocalAutomationRunner.appleScriptStringLiteral(url.absoluteString)
+                return """
+                tell application id \(escapedBundleID)
+                    activate
+                    if (count of windows) is 0 then
+                        make new document with properties {URL:\(escapedURL)}
+                    else
+                        tell front window
+                            set current tab to (make new tab at end of tabs with properties {URL:\(escapedURL)})
+                        end tell
+                    end if
+                end tell
+                """
+            } else {
+                return """
+                tell application id \(escapedBundleID)
+                    activate
+                    if (count of windows) is 0 then
+                        make new document
+                    else
+                        tell front window
+                            set current tab to (make new tab at end of tabs)
+                        end tell
+                    end if
+                end tell
+                """
+            }
+        case .chromium:
+            if let url {
+                let escapedURL = OpenClickyLocalAutomationRunner.appleScriptStringLiteral(url.absoluteString)
+                return """
+                tell application id \(escapedBundleID)
+                    activate
+                    if (count of windows) is 0 then
+                        make new window
+                        set URL of active tab of front window to \(escapedURL)
+                    else
+                        tell front window
+                            make new tab at end of tabs with properties {URL:\(escapedURL)}
+                        end tell
+                    end if
+                end tell
+                """
+            } else {
+                return """
+                tell application id \(escapedBundleID)
+                    activate
+                    if (count of windows) is 0 then
+                        make new window
+                    else
+                        tell front window
+                            make new tab at end of tabs
+                        end tell
+                    end if
+                end tell
+                """
+            }
+        case .arc, .firefox, .other:
+            return nil
+        }
+    }
+
+    private static func runAppleScript(_ source: String) -> String? {
+        guard let script = NSAppleScript(source: source) else {
+            return "NSAppleScript initialization failed"
+        }
+        var errorInfo: NSDictionary?
+        _ = script.executeAndReturnError(&errorInfo)
+        if let errorInfo {
+            return (errorInfo[NSAppleScript.errorMessage] as? String)
+                ?? (errorInfo[NSAppleScript.errorBriefMessage] as? String)
+                ?? String(describing: errorInfo)
+        }
+        return nil
+    }
+
+    private static func openURLWithWorkspace(_ url: URL, target: Target?) {
+        if let appURL = target?.appURL {
+            let configuration = NSWorkspace.OpenConfiguration()
+            configuration.activates = true
+            NSWorkspace.shared.open([url], withApplicationAt: appURL, configuration: configuration) { _, error in
+                if let error {
+                    OpenClickyMessageLogStore.shared.append(
+                        lane: "computer-use",
+                        direction: "error",
+                        event: "native_cua.browser_new_tab.workspace_open_failed",
+                        fields: [
+                            "targetApp": target?.appName ?? "",
+                            "targetBundleID": target?.bundleIdentifier ?? "",
+                            "url": url.absoluteString,
+                            "error": error.localizedDescription
+                        ]
+                    )
+                }
+            }
+        } else {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    private static func sendNewTabShortcut(to target: Target) {
+        let sendKeystroke: (pid_t?) -> Void = { pid in
+            do {
+                try OpenClickyComputerUseKeyboardInput.press("t", modifiers: ["command"], toPid: pid)
+            } catch {
+                OpenClickyMessageLogStore.shared.append(
+                    lane: "computer-use",
+                    direction: "error",
+                    event: "native_cua.browser_new_tab.keystroke_failed",
+                    fields: [
+                        "targetApp": target.appName,
+                        "targetBundleID": target.bundleIdentifier ?? "",
+                        "error": error.localizedDescription
+                    ]
+                )
+            }
+        }
+
+        if let pid = target.pid,
+           let runningApp = NSRunningApplication(processIdentifier: pid) {
+            let alreadyFront = NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+            if !alreadyFront {
+                runningApp.activate(options: [.activateIgnoringOtherApps])
+            }
+            let delay: TimeInterval = alreadyFront ? 0.03 : 0.15
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                sendKeystroke(pid)
+            }
+            return
+        }
+
+        if let appURL = target.appURL {
+            let configuration = NSWorkspace.OpenConfiguration()
+            configuration.activates = true
+            NSWorkspace.shared.openApplication(at: appURL, configuration: configuration) { runningApp, error in
+                if let error {
+                    OpenClickyMessageLogStore.shared.append(
+                        lane: "computer-use",
+                        direction: "error",
+                        event: "native_cua.browser_new_tab.app_launch_failed",
+                        fields: [
+                            "targetApp": target.appName,
+                            "targetBundleID": target.bundleIdentifier ?? "",
+                            "path": appURL.path,
+                            "error": error.localizedDescription
+                        ]
+                    )
+                    return
+                }
+                let pid = runningApp?.processIdentifier
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                    sendKeystroke(pid)
+                }
+            }
+        }
+    }
+
+    private static func displayName(forAppURL appURL: URL?, fallback: String) -> String {
+        guard let appURL else { return fallback }
+        if let bundle = Bundle(url: appURL) {
+            if let displayName = bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String,
+               !displayName.isEmpty {
+                return displayName
+            }
+            if let name = bundle.object(forInfoDictionaryKey: "CFBundleName") as? String,
+               !name.isEmpty {
+                return name
+            }
+        }
+        let stem = appURL.deletingPathExtension().lastPathComponent
+        return stem.isEmpty ? fallback : stem
     }
 }
 
@@ -600,6 +1109,7 @@ final class CompanionManager: ObservableObject {
     @Published private(set) var hasAccessibilityPermission = false
     @Published private(set) var hasScreenRecordingPermission = false
     @Published private(set) var hasMicrophonePermission = false
+    @Published private(set) var hasSpeechRecognitionPermission = false
     @Published private(set) var hasScreenContentPermission = false
     @Published private(set) var hasFullDiskAccessPermission = false
     @Published private(set) var hasSystemEventsAutomationPermission = false
@@ -688,11 +1198,13 @@ final class CompanionManager: ObservableObject {
     let settingsWindowManager = OpenClickySettingsWindowManager()
     @Published var settingsPresentation: OpenClickySettingsPresentation?
     let visualIntelligenceWindowManager = OpenClickyVisualIntelligenceWindowManager()
-    let logViewerWindowManager = OpenClickyLogViewerWindowManager()
     let markdownViewerWindowManager = OpenClickyMarkdownViewerWindowManager()
     let widgetStateStore = OpenClickyWidgetStateStore()
     let codexHomeManager = CodexHomeManager()
     let nativeComputerUseController = OpenClickyNativeComputerUseController()
+    private var activeAPIAgentLoop: OpenClickyAPIAgentLoop?
+    private var activeActionChainTask: Task<Void, Never>?
+    private var lastAPIAgentUISnapshot: OpenClickyAccessibilitySnapshot.Snapshot?
     let backgroundComputerUseController = OpenClickyBackgroundComputerUseController()
     @Published private(set) var codexAgentSessions: [CodexAgentSession]
     @Published private(set) var activeCodexAgentSessionID: UUID
@@ -1044,7 +1556,7 @@ final class CompanionManager: ObservableObject {
 
     /// Single source of truth for whether the active main model runs locally
     /// (Apple On-Device or a loopback local endpoint on this Mac) vs. a cloud provider.
-    static func isMainModelLocal(selectedModelID: String? = nil) -> Bool {
+    nonisolated static func isMainModelLocal(selectedModelID: String? = nil) -> Bool {
         let modelID = selectedModelID
             ?? UserDefaults.standard.string(forKey: "selectedVoiceResponseModel")
             ?? UserDefaults.standard.string(forKey: "selectedClaudeModel")
@@ -1067,13 +1579,19 @@ final class CompanionManager: ObservableObject {
         Self.isMainModelLocal(selectedModelID: selectedModel)
     }
 
-    /// Resolved TTS provider: `.mainModel` maps to `.cloud`.
+    /// Resolved TTS provider: `.mainModel` maps to `.cloud`, and local providers
+    /// fall back to `.systemVoice` when no local speech model is reachable.
     var effectiveTTSProvider: OpenClickyTTSProvider {
         if selectedTTSProvider == .mainModel {
+            if isMainModelLocal {
+                OpenClickyLocalVoiceAvailability.shared.refreshIfStale()
+                return OpenClickyLocalVoiceAvailabilityStore.ttsReady ? .localEndpoint : .systemVoice
+            }
             return .cloud
         }
-        if selectedTTSProvider == .localEndpoint {
-            return .localEndpoint
+        if selectedTTSProvider == .localEndpoint || selectedTTSProvider == .localMLXAudio {
+            OpenClickyLocalVoiceAvailability.shared.refreshIfStale()
+            return OpenClickyLocalVoiceAvailabilityStore.ttsReady ? selectedTTSProvider : .systemVoice
         }
         if selectedTTSProvider == .cloud {
             return .cloud
@@ -1085,15 +1603,14 @@ final class CompanionManager: ObservableObject {
     }
 
     var effectiveTTSModelID: String? {
+        if selectedTTSProvider == .mainModel, effectiveTTSProvider == .cloud {
+            return OpenAIEndpointResolver.resolve(modelID: selectedModel).modelID
+        }
         if effectiveTTSProvider == .localEndpoint {
             return AppBundleConfiguration.localEndpointTTSModelID()
         }
         guard effectiveTTSProvider == .cloud else { return nil }
-        let mainModelID = OpenAIEndpointResolver.resolve(modelID: selectedModel).modelID
-        if selectedTTSProvider == .cloud {
-            return AppBundleConfiguration.cloudTTSModelID() ?? mainModelID
-        }
-        return mainModelID
+        return AppBundleConfiguration.cloudTTSModelID()
     }
 
     var effectiveSTTModelID: String? {
@@ -1123,6 +1640,7 @@ final class CompanionManager: ObservableObject {
 
     /// Whether the effective STT selection uses the local mlx-audio server.
     var isEffectiveLocalMLXAudioSTT: Bool {
+        OpenClickyLocalVoiceAvailability.shared.refreshIfStale()
         let configuredDictationProviderID = buddyDictationManager.transcriptionProviderID
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let selectedSTT: BuddyTranscriptionProviderID
@@ -1134,7 +1652,7 @@ final class CompanionManager: ObservableObject {
         }
         switch selectedSTT {
         case .localMLXAudio:
-            return true
+            return OpenClickyLocalVoiceAvailabilityStore.sttReady
         case .localEndpoint:
             return false
         case .mainModel:
@@ -1631,6 +2149,52 @@ final class CompanionManager: ObservableObject {
         submitHomeChatPromptToAskAgent(trimmedPrompt, source: source)
     }
 
+    func editHomeChatPrompt(entryID: String, newText: String) {
+        let trimmed = newText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let session = codexAgentSession
+        if session.entries.contains(where: { $0.id == entryID && $0.role == .user }) {
+            OpenClickyConversationArchive.shared.rewriteConversationTail(
+                conversationID: session.id.uuidString,
+                replacingRecordID: entryID,
+                with: trimmed
+            )
+            session.resubmitEditedPrompt(entryID: entryID, newText: trimmed)
+            return
+        }
+
+        if currentResponseTask != nil {
+            interruptCurrentVoiceResponse()
+        }
+        let conversationID = session.id.uuidString
+        let removed = OpenClickyConversationArchive.shared.removeConversationTail(
+            conversationID: conversationID,
+            fromRecordID: entryID
+        )
+        if let index = homeChatEntries.firstIndex(where: { $0.id == entryID }) {
+            homeChatEntries.removeSubrange(index...)
+        } else if !removed.isEmpty {
+            let removedIDs = Set(removed.map(\.id))
+            homeChatEntries.removeAll { removedIDs.contains($0.id) }
+        }
+        let removedUserTexts = Set(removed.filter { $0.role == .user }.map { SpokenText.normalizedSpokenCommandText($0.text) })
+        if let previous = previousVoiceUserTranscript,
+           removedUserTexts.contains(SpokenText.normalizedSpokenCommandText(previous)) {
+            previousVoiceUserTranscript = nil
+            previousVoiceUserTranscriptAt = nil
+        }
+        if let last = lastVoiceUserTranscript,
+           removedUserTexts.contains(SpokenText.normalizedSpokenCommandText(last)) {
+            lastVoiceUserTranscript = nil
+            lastVoiceUserTranscriptAt = nil
+        }
+        let removedAssistantCount = removed.filter { $0.role == .assistant }.count
+        if removedAssistantCount > 0 {
+            conversationHistory.removeLast(min(removedAssistantCount, conversationHistory.count))
+        }
+        submitTextPrompt(trimmed)
+    }
+
     @discardableResult
     private func submitHomeChatVoiceTranscriptIfNeeded(_ transcript: String, source: String) -> Bool {
         guard isHomeChatModeActive else { return false }
@@ -2008,27 +2572,6 @@ final class CompanionManager: ObservableObject {
 
         UserDefaults.standard.set(savedArchive, forKey: Self.compactedVoiceConversationArchiveDefaultsKey)
         UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: Self.compactedVoiceConversationArchiveUpdatedAtDefaultsKey)
-
-        let trimmedChunk = archiveChunk.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedChunk.isEmpty else { return }
-
-        do {
-            try codexHomeManager.appendPersistentMemoryEvent(
-                userRequest: "Automatically compact Klick voice context",
-                agentResponse: "Compacted \(archivedExchangeCount) older exchange\(archivedExchangeCount == 1 ? "" : "s") during \(reason): \(trimmedChunk)"
-            )
-        } catch {
-            OpenClickyMessageLogStore.shared.append(
-                lane: "voice",
-                direction: "internal",
-                event: "voice.conversation_history.compaction_memory_failed",
-                fields: [
-                    "reason": reason,
-                    "archivedExchangeCount": archivedExchangeCount,
-                    "error": error.localizedDescription
-                ]
-            )
-        }
     }
 
     private static func voiceArchiveSnippet(_ text: String, limit: Int = 220) -> String {
@@ -2116,7 +2659,7 @@ final class CompanionManager: ObservableObject {
     }
 
     var shouldUseSystemVoiceTTS: Bool {
-        selectedTTSProvider == .systemVoice || shouldUseSystemVoiceTTSForCustomEndpoint
+        selectedTTSProvider == .systemVoice || effectiveTTSProvider == .systemVoice || shouldUseSystemVoiceTTSForCustomEndpoint
     }
 
     var shouldUseSystemVoiceTTSForCustomEndpoint: Bool {
@@ -2163,7 +2706,7 @@ final class CompanionManager: ObservableObject {
         }
     }
 
-    nonisolated private static func preferredSystemVoiceLanguageCode(for text: String) -> String? {
+    nonisolated static func preferredSystemVoiceLanguageCode(for text: String) -> String? {
         var hasCyrillic = false
         var hasUkrainianSpecific = false
         var hasGermanSpecialCharacter = false
@@ -2450,7 +2993,6 @@ final class CompanionManager: ObservableObject {
     private var externalSecondaryCursorClearTasks: [UUID: Task<Void, Never>] = [:]
     private var visualGuidanceOverlayClearTasks: [UUID: Task<Void, Never>] = [:]
     private var pendingVisualGuidanceCalibrationAnchor: OpenClickyPendingVisualGuidanceCalibrationAnchor?
-    private var activeControlGlowClearTask: Task<Void, Never>?
     private var agentStatusCancellables: [UUID: AnyCancellable] = [:]
     private var agentActivityCancellables: [UUID: AnyCancellable] = [:]
     private var agentLoopActivityCancellables: [UUID: AnyCancellable] = [:]
@@ -2618,14 +3160,6 @@ final class CompanionManager: ObservableObject {
         OpenClickyAutomationStore.shared.bind(companion: self)
         // Seed bundled built-in specialist agents on first launch.
         OpenClickyAgentStore.shared.seedBuiltinsFromBundleIfNeeded()
-        codexHomeManager.memoryCompactor = { [weak self] text in
-            guard let self else { return nil }
-            return await self.summarizeContextText(
-                text,
-                purpose: "memory",
-                maxCharacters: self.codexHomeManager.maxCompactedMemorySummaryCharacters
-            )
-        }
     }
 
     /// Whether the blue cursor overlay is currently visible on screen.
@@ -3261,7 +3795,7 @@ final class CompanionManager: ObservableObject {
         }
         settingsPresentation = OpenClickySettingsPresentation(id: UUID(), section: section, groupID: groupID)
         notchCaptureWindowManager.applySettingsPresentationWindowSizing(true)
-        NSApp.activate(ignoringOtherApps: true)
+        OpenClickySelfActivation.activateFromInside("present_settings_in_main_panel")
     }
 
     /// Switches the main panel window back to the chat and clears the Settings state.
@@ -3316,8 +3850,6 @@ final class CompanionManager: ObservableObject {
     @Published var klickTourIsPaused = false
 
     private var klickTourTask: Task<Void, Never>?
-    private var klickTourEscapeLocalMonitor: Any?
-    private var klickTourEscapeGlobalMonitor: Any?
     private var klickTourOverlayYieldObserver: NSObjectProtocol?
     private var klickTourOverlayResumeObserver: NSObjectProtocol?
     private var klickTourAppActivationObserver: NSObjectProtocol?
@@ -3326,6 +3858,8 @@ final class CompanionManager: ObservableObject {
     private var klickTourSkipStepRequested = false
     private var klickTourLastSkipStepRequestAt: Date?
     private var klickTourPauseEpoch = 0
+    private var klickTourFrontmostTimer: Timer?
+    private var klickTourForeignFrontmostTicks = 0
     @Published var klickTourSettingsTarget: KlickTourSettingsTarget?
 
     private enum KlickTourStepOutcome {
@@ -3336,8 +3870,18 @@ final class CompanionManager: ObservableObject {
 
     private func klickTourStopOutcome(pauseEpoch: Int) -> KlickTourStepOutcome? {
         if Task.isCancelled || !isKlickTourActive { return .aborted }
+        if klickTourSkipStepRequested {
+            klickTourSkipStepRequested = false
+            klickTourLastSkipStepRequestAt = nil
+            print("[OpenClicky][Tour] skip step applied (step: \(klickTourStep))")
+            return .completed
+        }
         if klickTourIsPaused || klickTourPauseEpoch != pauseEpoch { return .restart }
         return nil
+    }
+
+    var willStartKlickTourIfNeeded: Bool {
+        !isKlickTourActive && !UserDefaults.standard.bool(forKey: "openClickyTutorialCompleted")
     }
 
     func startKlickTourIfNeeded() {
@@ -3355,15 +3899,18 @@ final class CompanionManager: ObservableObject {
         klickTourSkipStepRequested = false
         klickTourSettingsTarget = nil
         klickTourLastSkipStepRequestAt = nil
+        OpenClickyInputFocusReturn.resetForKlickTour()
         isKlickTourActive = true
         cursorOverlayState.isKlickTourActive = true
         if hasVisibleSettingsWindow {
             settingsWindowManager.close()
         }
+        if notchCaptureWindowManager.isMainPanelVisible {
+            notchCaptureWindowManager.closeMainPanelForTour()
+        }
         KlickTourAnchorStore.shared.clear()
         NotificationCenter.default.post(name: .openClickyTourRefreshAnchors, object: nil)
         print("[OpenClicky][Tour] start")
-        installKlickTourEscapeMonitors()
         installKlickTourOverlayYieldObservers()
         installKlickTourPauseObservers()
         KlickTourOverlayWindowManager.shared.onSkipRequested = { [weak self] in self?.skipKlickTour() }
@@ -3374,13 +3921,16 @@ final class CompanionManager: ObservableObject {
             await self?.runKlickTourSteps()
         }
         NotificationCenter.default.post(name: .openClickyKlickTourActiveDidChange, object: nil)
+        startKlickTourFrontmostTimer()
+        OpenClickySelfActivation.activateFromInside("start_klick_tour")
     }
 
     func finishKlickTour(reason: String) {
         guard isKlickTourActive || klickTourTask != nil || KlickTourOverlayWindowManager.shared.isShowing else { return }
+        let wasPaused = klickTourIsPaused
         klickTourTask?.cancel()
         klickTourTask = nil
-        removeKlickTourEscapeMonitors()
+        stopKlickTourFrontmostTimer()
         removeKlickTourOverlayYieldObservers()
         removeKlickTourPauseObservers()
         klickTourIsPaused = false
@@ -3389,13 +3939,22 @@ final class CompanionManager: ObservableObject {
         klickTourSkipStepRequested = false
         klickTourSettingsTarget = nil
         klickTourLastSkipStepRequestAt = nil
-        restoreKlickTourWindowsAfterPause()
+        if wasPaused {
+            klickTourWindowsHiddenByPause = []
+        } else {
+            restoreKlickTourWindowsAfterPause()
+        }
         KlickTourOverlayWindowManager.shared.hide()
         notchCaptureWindowManager.endTourTextInput()
         KlickTourAnchorStore.shared.clear()
         isKlickTourActive = false
         cursorOverlayState.isKlickTourActive = false
+        if isClickyCursorEnabled && hasAccessibilityPermission {
+            showCursorOverlayIfAvailable()
+            print("[OpenClicky][Cursor] overlay shown after tour")
+        }
         UserDefaults.standard.set(true, forKey: "openClickyTutorialCompleted")
+        OpenClickyInputFocusReturn.resetForKlickTour()
         print("[OpenClicky][Tour] finish (reason: \(reason))")
         NotificationCenter.default.post(name: .openClickyKlickTourActiveDidChange, object: nil)
     }
@@ -3406,7 +3965,7 @@ final class CompanionManager: ObservableObject {
     }
 
     func skipKlickTourStep() {
-        guard isKlickTourActive, klickTourSettingsTarget != nil else { return }
+        guard isKlickTourActive else { return }
         if let last = klickTourLastSkipStepRequestAt, Date().timeIntervalSince(last) < 0.4 { return }
         klickTourLastSkipStepRequestAt = Date()
         print("[OpenClicky][Tour] skip step requested (step: \(klickTourStep))")
@@ -3612,6 +4171,7 @@ final class CompanionManager: ObservableObject {
         let chunk: UInt64 = 100_000_000
         var remaining = nanoseconds
         while remaining > 0 {
+            if klickTourSkipStepRequested && !klickTourIsPaused { return }
             if Task.isCancelled || !isKlickTourActive { return }
             if klickTourIsPaused {
                 try? await Task.sleep(nanoseconds: chunk)
@@ -3625,6 +4185,10 @@ final class CompanionManager: ObservableObject {
 
     private func runKlickTourSettingsSteps() async {
         klickTourSkipStepRequested = false
+        if !hasVisibleSettingsWindow {
+            showSettingsWindow()
+            _ = await waitForTourSettingsWindowVisible(timeout: 4.0)
+        }
         let answerConfigured = klickTourAnswerIsConfigured
         let steps: [KlickTourSettingsSectionStep] = [
             KlickTourSettingsSectionStep(
@@ -3719,10 +4283,6 @@ final class CompanionManager: ObservableObject {
         let holdDeadline = Date().addingTimeInterval(hold)
         while Date() < holdDeadline {
             if let outcome = klickTourStopOutcome(pauseEpoch: pauseEpoch) { return outcome }
-            if klickTourSkipStepRequested {
-                klickTourSkipStepRequested = false
-                return .completed
-            }
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
         if let outcome = klickTourStopOutcome(pauseEpoch: pauseEpoch) { return outcome }
@@ -3732,6 +4292,7 @@ final class CompanionManager: ObservableObject {
     private func waitForTourMainPanelToOpen(timeout: TimeInterval) async -> Bool {
         var deadline = Date().addingTimeInterval(max(0, timeout))
         while Date() < deadline {
+            if klickTourSkipStepRequested { return false }
             if Task.isCancelled || !isKlickTourActive { return false }
             if notchCaptureWindowManager.isMainPanelVisible { return true }
             if klickTourIsPaused {
@@ -3752,6 +4313,7 @@ final class CompanionManager: ObservableObject {
     private func waitForTourSettingsWindowVisible(timeout: TimeInterval) async -> Bool {
         var deadline = Date().addingTimeInterval(max(0, timeout))
         while Date() < deadline {
+            if klickTourSkipStepRequested { return false }
             if Task.isCancelled || !isKlickTourActive { return false }
             if hasVisibleSettingsWindow { return true }
             if klickTourIsPaused {
@@ -3763,38 +4325,6 @@ final class CompanionManager: ObservableObject {
             try? await Task.sleep(nanoseconds: 50_000_000)
         }
         return hasVisibleSettingsWindow
-    }
-
-    private func installKlickTourEscapeMonitors() {
-        removeKlickTourEscapeMonitors()
-        klickTourEscapeLocalMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
-            guard event.keyCode == 53 else { return event }
-            guard let self, self.isKlickTourActive else { return event }
-            Task { @MainActor [weak self] in
-                print("[OpenClicky][Tour] escape key pressed (local)")
-                self?.skipKlickTour()
-            }
-            return nil
-        }
-        klickTourEscapeGlobalMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
-            guard event.keyCode == 53 else { return }
-            Task { @MainActor [weak self] in
-                guard let self, self.isKlickTourActive else { return }
-                print("[OpenClicky][Tour] escape key pressed (global)")
-                self.skipKlickTour()
-            }
-        }
-    }
-
-    private func removeKlickTourEscapeMonitors() {
-        if let monitor = klickTourEscapeLocalMonitor {
-            NSEvent.removeMonitor(monitor)
-            klickTourEscapeLocalMonitor = nil
-        }
-        if let monitor = klickTourEscapeGlobalMonitor {
-            NSEvent.removeMonitor(monitor)
-            klickTourEscapeGlobalMonitor = nil
-        }
     }
 
     private func installKlickTourOverlayYieldObservers() {
@@ -3872,20 +4402,70 @@ final class CompanionManager: ObservableObject {
         }
     }
 
+    private func isKlickTourPausableWindow(_ window: NSWindow) -> Bool {
+        let className = NSStringFromClass(type(of: window))
+        return !className.contains("StatusBar")
+            && !className.contains("MenuWindow")
+            && !className.contains("ToolTip")
+    }
+
     /// Snapshots and orders out visible non-chrome app windows while the tour is paused.
     private func hideKlickTourWindowsForPause() {
         let windows = NSApp.windows.filter { window in
-            guard window.isVisible && !window.isMiniaturized else { return false }
-            let className = NSStringFromClass(type(of: window))
-            return !className.contains("StatusBar")
-                && !className.contains("MenuWindow")
-                && !className.contains("ToolTip")
+            window.isVisible && !window.isMiniaturized && isKlickTourPausableWindow(window)
         }
         klickTourWindowsHiddenByPause = windows
         for window in windows {
             window.orderOut(nil)
         }
         print("[OpenClicky][Tour] paused: hid \(windows.count) window(s)")
+    }
+
+    private func startKlickTourFrontmostTimer() {
+        stopKlickTourFrontmostTimer()
+        let timer = Timer(timeInterval: 0.15, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.tickKlickTourFrontmostGuard()
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        klickTourFrontmostTimer = timer
+    }
+
+    private func stopKlickTourFrontmostTimer() {
+        klickTourFrontmostTimer?.invalidate()
+        klickTourFrontmostTimer = nil
+        klickTourForeignFrontmostTicks = 0
+    }
+
+    /// Pauses the tour whenever another app is frontmost and keeps every own window hidden while paused.
+    private func tickKlickTourFrontmostGuard() {
+        guard isKlickTourActive else { return }
+        let frontmostBundleID = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        let klickIsFrontmost = NSApp.isActive || frontmostBundleID == Bundle.main.bundleIdentifier
+        if klickIsFrontmost {
+            klickTourForeignFrontmostTicks = 0
+            resumeKlickTourAfterAppSwitch()
+        } else {
+            klickTourForeignFrontmostTicks += 1
+            if klickTourForeignFrontmostTicks >= 2 {
+                pauseKlickTourForOtherApp(appBundleID: frontmostBundleID ?? "unknown")
+            }
+        }
+        if klickTourIsPaused {
+            enforceKlickTourWindowsHiddenForPause()
+        }
+    }
+
+    /// Re-hides own windows that something ordered in front again while the tour is paused.
+    private func enforceKlickTourWindowsHiddenForPause() {
+        for window in NSApp.windows where isKlickTourPausableWindow(window) && window.isVisible && !window.isMiniaturized {
+            if !klickTourWindowsHiddenByPause.contains(where: { $0 === window }) {
+                klickTourWindowsHiddenByPause.append(window)
+            }
+            window.orderOut(nil)
+            print("[OpenClicky][Tour] paused: re-hid \(NSStringFromClass(type(of: window)))")
+        }
     }
 
     /// Re-orders windows hidden during a tour pause back on screen.
@@ -3914,10 +4494,6 @@ final class CompanionManager: ObservableObject {
         visualIntelligenceWindowManager.show(companionManager: self)
     }
 
-    func showLogViewerWindow() {
-        logViewerWindowManager.show()
-    }
-
     /// Closes or hides visible OpenClicky windows, panels, and overlays without
     /// terminating the app, hotkeys, or the running local mlx-audio server.
     func closeAndHideVisibleWindows() {
@@ -3932,6 +4508,11 @@ final class CompanionManager: ObservableObject {
 
     func openOpenClickyDocument(_ url: URL) {
         let standardizedURL = url.standardizedFileURL
+        let soulPath = codexHomeManager.soulFile.standardizedFileURL.path
+        let memoryPath = codexHomeManager.persistentMemoryFile.standardizedFileURL.path
+        if standardizedURL.path == soulPath || standardizedURL.path == memoryPath {
+            _ = try? codexHomeManager.ensurePersonaFiles(bundle: .main)
+        }
         if Self.isMarkdownDocument(standardizedURL) {
             markdownViewerWindowManager.show(fileURL: standardizedURL)
         } else {
@@ -3946,11 +4527,6 @@ final class CompanionManager: ObservableObject {
         }
 
         handleWidgetDeepLink(url)
-    }
-
-    func publishWidgetSnapshot() {
-        agentMenuBarStatusManager.scheduleSync(companionManager: self)
-        widgetStateStore.publishSnapshot(from: self)
     }
 
     func scheduleWidgetSnapshotPublish() {
@@ -3972,8 +4548,6 @@ final class CompanionManager: ObservableObject {
             showCodexHUD()
         case "settings":
             showSettingsWindow()
-        case "logs":
-            showLogViewerWindow()
         case "memory":
             showMemoryWindow()
         case "visual", "camera", "meeting":
@@ -4122,6 +4696,16 @@ final class CompanionManager: ObservableObject {
         }
     }
 
+    var wakeWordPhrase: String { wakeWordManager.wakePhrase }
+
+    func setWakeWordPhrase(_ raw: String) {
+        wakeWordManager.setWakePhrase(raw)
+        guard voiceActivationMode.usesWakeWord else { return }
+        isWakeWordPausedByShortcut = false
+        wakeWordManager.stop(reason: "wake_phrase_changed")
+        startWakeWordListeningIfNeeded(reason: "wake_phrase_changed")
+    }
+
     /// Whether the user has completed onboarding at least once. Persisted
     /// to UserDefaults so the Start button only appears on first launch.
     var hasCompletedOnboarding: Bool {
@@ -4131,6 +4715,7 @@ final class CompanionManager: ObservableObject {
 
     func start() {
         loadBundledKnowledgeIndex()
+        _ = try? codexHomeManager.ensurePersonaFiles(bundle: .main)
         refreshAllPermissions()
         // Warm ScreenCaptureKit's window enumeration so the first
         // screenshot after a key press doesn't pay the cold-start tax.
@@ -4813,114 +5398,6 @@ final class CompanionManager: ObservableObject {
         return true
     }
 
-    private func showActiveControlGlow(
-        around rect: CGRect?,
-        label: String? = nil,
-        duration: TimeInterval = 2.4
-    ) {
-        let desktopBounds = NSScreen.screens.reduce(CGRect.null) { partial, screen in
-            partial.union(screen.frame)
-        }
-        let fallbackRect = NSScreen.screen(containingOrNearestTo: NSEvent.mouseLocation)?.frame
-            ?? NSScreen.main?.frame
-        let candidateRect = (rect?.isNull == false ? rect : fallbackRect) ?? .null
-        let clampedRect = candidateRect.intersection(desktopBounds)
-        guard !clampedRect.isNull,
-              clampedRect.width > 8,
-              clampedRect.height > 8 else {
-            return
-        }
-
-        cursorOverlayState.activeControlGlowRect = clampedRect
-        let trimmedLabel = label?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        cursorOverlayState.activeControlGlowLabel = trimmedLabel.isEmpty ? nil : trimmedLabel
-        showCursorOverlayIfAvailable()
-
-        activeControlGlowClearTask?.cancel()
-        activeControlGlowClearTask = Task { [weak self] in
-            let nanoseconds = UInt64(max(0.4, min(duration, 12)) * 1_000_000_000)
-            do {
-                try await Task.sleep(nanoseconds: nanoseconds)
-            } catch {
-                return
-            }
-            guard !Task.isCancelled else { return }
-            await MainActor.run {
-                self?.clearActiveControlGlow()
-            }
-        }
-    }
-
-    private func showActiveControlGlowForFocusedWindowOrScreen(
-        label: String? = nil,
-        duration: TimeInterval = 2.4
-    ) {
-        let focusedWindow = OpenClickyComputerUseWindowEnumerator.frontmostTargetWindow()
-        showActiveControlGlow(
-            around: focusedWindow.flatMap { Self.appKitScreenRect(fromComputerUseWindowBounds: $0.bounds) },
-            label: label ?? focusedWindow?.displayTitle,
-            duration: duration
-        )
-    }
-
-    private func clearActiveControlGlow() {
-        activeControlGlowClearTask?.cancel()
-        activeControlGlowClearTask = nil
-        cursorOverlayState.activeControlGlowRect = nil
-        cursorOverlayState.activeControlGlowLabel = nil
-    }
-
-    private static func appKitScreenRect(fromComputerUseWindowBounds bounds: OpenClickyComputerUseWindowBounds) -> CGRect? {
-        let quartzRect = CGRect(x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height)
-        guard !quartzRect.isNull,
-              quartzRect.width > 1,
-              quartzRect.height > 1 else {
-            return nil
-        }
-
-        let matchedScreen = NSScreen.screens.first { screen in
-            guard let displayID = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID else {
-                return false
-            }
-            return CGDisplayBounds(displayID).intersects(quartzRect)
-        } ?? NSScreen.screens.first { screen in
-            screen.frame.intersects(quartzRect)
-        }
-
-        guard let screen = matchedScreen else {
-            return quartzRect
-        }
-
-        guard let displayID = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID else {
-            return quartzRect
-        }
-
-        let quartzFrame = CGDisplayBounds(displayID)
-        let localX = quartzRect.minX - quartzFrame.minX
-        let localYFromTop = quartzRect.minY - quartzFrame.minY
-        return CGRect(
-            x: screen.frame.minX + localX,
-            y: screen.frame.maxY - localYFromTop - quartzRect.height,
-            width: quartzRect.width,
-            height: quartzRect.height
-        )
-    }
-
-    private static func controlTargetGlowRect(centeredOn point: CGPoint, within displayFrame: CGRect?) -> CGRect {
-        let sidePaddingRect = CGRect(
-            x: point.x - 70,
-            y: point.y - 45,
-            width: 140,
-            height: 90
-        )
-        guard let displayFrame,
-              !displayFrame.isNull else {
-            return sidePaddingRect
-        }
-
-        return sidePaddingRect.intersection(displayFrame)
-    }
-
     private func clearExternalProxyOverlay() {
         clearExternalPrimaryCaption()
         externalSecondaryCursorClearTasks.values.forEach { $0.cancel() }
@@ -4929,7 +5406,6 @@ final class CompanionManager: ObservableObject {
         visualGuidanceOverlayClearTasks.values.forEach { $0.cancel() }
         visualGuidanceOverlayClearTasks.removeAll()
         cursorOverlayState.visualGuidanceOverlays.removeAll()
-        clearActiveControlGlow()
     }
 
     private func captureExternalControlScreenshots(focused: Bool) async -> OpenClickyExternalControlResponse {
@@ -5242,6 +5718,7 @@ final class CompanionManager: ObservableObject {
         let previouslyHadAccessibility = hasAccessibilityPermission
         let previouslyHadScreenRecording = hasScreenRecordingPermission
         let previouslyHadMicrophone = hasMicrophonePermission
+        let previouslyHadSpeechRecognition = hasSpeechRecognitionPermission
         let previouslyHadCamera = hasCameraPermission
         let previouslyHadScreenContent = hasScreenContentPermission
         let previouslyHadFullDiskAccess = hasFullDiskAccessPermission
@@ -5261,6 +5738,7 @@ final class CompanionManager: ObservableObject {
 
         let micAuthStatus = AVCaptureDevice.authorizationStatus(for: .audio)
         hasMicrophonePermission = micAuthStatus == .authorized
+        hasSpeechRecognitionPermission = SFSpeechRecognizer.authorizationStatus() == .authorized
 
         let cameraAuthStatus = AVCaptureDevice.authorizationStatus(for: .video)
         hasCameraPermission = cameraAuthStatus == .authorized
@@ -5286,16 +5764,21 @@ final class CompanionManager: ObservableObject {
         if previouslyHadAccessibility != hasAccessibilityPermission
             || previouslyHadScreenRecording != hasScreenRecordingPermission
             || previouslyHadMicrophone != hasMicrophonePermission
+            || previouslyHadSpeechRecognition != hasSpeechRecognitionPermission
             || previouslyHadCamera != hasCameraPermission
             || previouslyHadScreenContent != hasScreenContentPermission
             || previouslyHadFullDiskAccess != hasFullDiskAccessPermission
             || previouslyHadSystemEventsAutomation != hasSystemEventsAutomationPermission {
-            print("Permissions — accessibility: \(hasAccessibilityPermission), screen: \(hasScreenRecordingPermission), mic: \(hasMicrophonePermission), camera: \(hasCameraPermission), screenContent: \(hasScreenContentPermission), fullDiskAccess: \(hasFullDiskAccessPermission), systemEventsAutomation: \(hasSystemEventsAutomationPermission)")
+            print("Permissions — accessibility: \(hasAccessibilityPermission), screen: \(hasScreenRecordingPermission), mic: \(hasMicrophonePermission), camera: \(hasCameraPermission), screenContent: \(hasScreenContentPermission), fullDiskAccess: \(hasFullDiskAccessPermission), systemEventsAutomation: \(hasSystemEventsAutomationPermission), speechRecognition: \(hasSpeechRecognitionPermission)")
         }
 
         // Track individual permission grants as they happen
         if !previouslyHadAccessibility && hasAccessibilityPermission {
             ClickyAnalytics.trackPermissionGranted(permission: "accessibility")
+            if hasCompletedOnboarding && isClickyCursorEnabled && !isKlickTourActive {
+                showCursorOverlayIfAvailable()
+                print("[OpenClicky][Cursor] overlay shown after accessibility grant")
+            }
         }
         if !previouslyHadScreenRecording && hasScreenRecordingPermission {
             ClickyAnalytics.trackPermissionGranted(permission: "screen_recording")
@@ -5313,13 +5796,22 @@ final class CompanionManager: ObservableObject {
         if !previouslyHadSystemEventsAutomation && hasSystemEventsAutomationPermission {
             ClickyAnalytics.trackPermissionGranted(permission: "system_events_automation")
         }
+        if !previouslyHadSpeechRecognition && hasSpeechRecognitionPermission {
+            ClickyAnalytics.trackPermissionGranted(permission: "speech_recognition")
+            if voiceActivationMode.usesWakeWord {
+                isWakeWordPausedByShortcut = false
+                startWakeWordListeningIfNeeded(reason: "speech_permission_granted")
+            }
+        }
 
         if !previouslyHadAll && allPermissionsGranted {
             ClickyAnalytics.trackAllPermissionsGranted()
         }
 
         if hasMicrophonePermission, voiceActivationMode == .alwaysWakeWord {
-            startWakeWordListeningIfNeeded(reason: "permissions_refreshed")
+            if hasSpeechRecognitionPermission {
+                startWakeWordListeningIfNeeded(reason: "permissions_refreshed")
+            }
         } else if !hasMicrophonePermission {
             wakeWordManager.stop(reason: "microphone_permission_missing")
         }
@@ -5466,6 +5958,42 @@ final class CompanionManager: ObservableObject {
         }
     }
 
+    func requestSpeechRecognitionPermission() {
+        switch SFSpeechRecognizer.authorizationStatus() {
+        case .authorized:
+            hasSpeechRecognitionPermission = true
+            if voiceActivationMode.usesWakeWord {
+                isWakeWordPausedByShortcut = false
+                startWakeWordListeningIfNeeded(reason: "speech_permission_requested")
+            }
+        case .notDetermined:
+            SFSpeechRecognizer.requestAuthorization { [weak self] status in
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.hasSpeechRecognitionPermission = (status == .authorized)
+                    if status == .authorized {
+                        if self.voiceActivationMode.usesWakeWord {
+                            self.isWakeWordPausedByShortcut = false
+                            self.startWakeWordListeningIfNeeded(reason: "speech_permission_granted")
+                        }
+                    } else {
+                        self.openSpeechRecognitionPrivacySettings()
+                    }
+                }
+            }
+        case .denied, .restricted:
+            openSpeechRecognitionPrivacySettings()
+        @unknown default:
+            break
+        }
+    }
+
+    private func openSpeechRecognitionPrivacySettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_SpeechRecognition") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
     /// Called when the permission guide or first-run onboarding becomes visible
     /// to request the base voice permission. Camera is requested only when the
     /// user enables a camera-specific feature.
@@ -5505,7 +6033,7 @@ final class CompanionManager: ObservableObject {
                     rawText: message,
                     contextTitle: "Voice input"
                 )
-                self.updateVoiceResponseCaption(message, force: true)
+                self.updateVoiceResponseCaption(message, force: true, alwaysShow: true)
                 self.notchCaptureWindowManager.showInputStatusMessage(self.notchVoiceErrorText(for: message))
                 OpenClickyMessageLogStore.shared.append(
                     lane: "voice",
@@ -6354,6 +6882,8 @@ final class CompanionManager: ObservableObject {
             || voiceState == .processing
             || currentResponseTask != nil
             || realtimeBidirectionalVoiceTask != nil
+            || activeAPIAgentLoop != nil
+            || activeActionChainTask != nil
 
         guard isVoiceActive else { return }
 
@@ -6385,7 +6915,9 @@ final class CompanionManager: ObservableObject {
         guard playbackActive
             || voiceState == .responding
             || voiceState == .processing
-            || currentResponseTask != nil else {
+            || currentResponseTask != nil
+            || activeAPIAgentLoop != nil
+            || activeActionChainTask != nil else {
             return false
         }
         OpenClickyMessageLogStore.shared.append(
@@ -6570,6 +7102,8 @@ final class CompanionManager: ObservableObject {
             return
         }
 
+        let livePointCount = circleSelectSession.livePointCount
+        let livePathLength = Int(circleSelectSession.livePathLength.rounded())
         let sealed = circleSelectSession.stop()
         // Keep snapped rect visible briefly after seal so the handoff feels deliberate.
         if let snap = sealed?.snap {
@@ -6645,7 +7179,11 @@ final class CompanionManager: ObservableObject {
                 lane: "voice",
                 direction: "internal",
                 event: "voice.circle_select.discarded",
-                fields: ["reason": "below_threshold_or_disabled"]
+                fields: [
+                    "reason": "below_threshold_or_disabled",
+                    "pointCount": livePointCount,
+                    "pathLength": livePathLength
+                ]
             )
         }
     }
@@ -6848,7 +7386,8 @@ final class CompanionManager: ObservableObject {
                 },
                 onWillStartRecording: { [weak self] in
                     self?.interruptCurrentVoiceResponse()
-                }
+                },
+                autoStopAfterTrailingSilence: true
             )
         }
         voiceFollowUpStopTask = Task { [weak self] in
@@ -7338,14 +7877,6 @@ final class CompanionManager: ObservableObject {
                 guard didApplyRealtimeResult else { return }
 
                 if result.didCreateAssistantResponse && !result.userTranscript.isEmpty && !wasRoutedByApp {
-                    do {
-                        try self.codexHomeManager.appendPersistentMemoryEvent(
-                            userRequest: userTranscript,
-                            agentResponse: assistantText
-                        )
-                    } catch {
-                        print("⚠️ OpenClicky memory update failed: \(error)")
-                    }
                     ClickyAnalytics.trackAIResponseReceived(response: assistantText)
                 }
             } catch {
@@ -7403,7 +7934,7 @@ final class CompanionManager: ObservableObject {
         voiceState = .idle
         currentAudioPowerLevel = 0
         clearVoiceResponseCaption()
-        updateVoiceResponseCaption("No answer within 20 seconds.", force: true)
+        updateVoiceResponseCaption("No answer within 20 seconds.", force: true, alwaysShow: true)
         OpenClickyMessageLogStore.shared.append(
             lane: "voice",
             direction: "internal",
@@ -7575,7 +8106,7 @@ final class CompanionManager: ObservableObject {
             rawText: userFacingMessage,
             contextTitle: "Voice input fault"
         )
-        updateVoiceResponseCaption(userFacingMessage, force: true)
+        updateVoiceResponseCaption(userFacingMessage, force: true, alwaysShow: true)
         OpenClickyMessageLogStore.shared.append(
             lane: "voice",
             direction: "internal",
@@ -7717,6 +8248,9 @@ final class CompanionManager: ObservableObject {
         if startImplicitAgentTaskIfNeeded(from: transcript) {
             return true
         }
+        if startAPIAgentLoopIfNeeded(instruction: transcript, transcript: transcript, source: source) {
+            return true
+        }
         return false
     }
 
@@ -7776,6 +8310,10 @@ final class CompanionManager: ObservableObject {
             // Composite app commands need the final transcript so the
             // action is complete. Do not let the live-partial open-app
             // shortcut swallow the action as just "Open <app>."
+            return
+        }
+
+        if Self.actionChainRequest(from: trimmedTranscript) != nil {
             return
         }
 
@@ -8152,6 +8690,7 @@ final class CompanionManager: ObservableObject {
         }
 
         if let browserNewTabRequest = Self.browserNewTabRequest(from: transcript) {
+            let action = browserNewTabRequest.url != nil ? "open_url_in_new_tab" : "open_new_tab"
             OpenClickyMessageLogStore.shared.append(
                 lane: "computer-use",
                 direction: "incoming",
@@ -8161,7 +8700,8 @@ final class CompanionManager: ObservableObject {
                     "transcript": transcript,
                     "executor": "native_cua",
                     "route": "native_cua.browser_new_tab",
-                    "executionMethod": "OpenClickyBrowserWorkspaceWindowManager.openNewTab",
+                    "action": action,
+                    "browserAppName": browserNewTabRequest.browserAppName ?? "",
                     "url": browserNewTabRequest.url?.absoluteString ?? "",
                     "requestID": activeRequestTiming?.requestID ?? "none"
                 ]
@@ -8211,36 +8751,55 @@ final class CompanionManager: ObservableObject {
                 return true
             }
 
-            let executionStartedAt = markRequestExecutionStarted(
-                route: "\(backend.executorID).composite_app_action.unsupported",
-                extra: [
-                    "executor": backend.executorID,
-                    "executionMethod": "live_voice_computer_use_router",
-                    "appName": compositeRequest.appName,
-                    "actionText": compositeRequest.actionText
+            if Self.actionChainRequest(from: transcript) == nil {
+                let executionStartedAt = markRequestExecutionStarted(
+                    route: "\(backend.executorID).composite_app_action.unsupported",
+                    extra: [
+                        "executor": backend.executorID,
+                        "executionMethod": "live_voice_computer_use_router",
+                        "appName": compositeRequest.appName,
+                        "actionText": compositeRequest.actionText
+                    ]
+                )
+                pendingAgentOfferInstruction = Self.compositeAppActionAgentInstruction(from: compositeRequest)
+                pendingAgentOfferAt = Date()
+                let response = "that app action needs Agent Mode. Say: start an agent to \(compositeRequest.instruction)."
+                latestVoiceResponseCard = ClickyResponseCard(
+                    source: .voice,
+                    rawText: response,
+                    contextTitle: compositeRequest.instruction
+                )
+                speakShortSystemResponse(response)
+                markRequestCompleted(
+                    route: "\(backend.executorID).composite_app_action.unsupported",
+                    executionStartedAt: executionStartedAt,
+                    status: "failed",
+                    extra: [
+                        "executor": backend.executorID,
+                        "executionMethod": "live_voice_computer_use_router",
+                        "appName": compositeRequest.appName,
+                        "actionText": compositeRequest.actionText,
+                        "error": "No supported live composite app-action executor matched"
+                    ]
+                )
+                return true
+            }
+        }
+
+        if let chain = Self.actionChainRequest(from: transcript) {
+            OpenClickyMessageLogStore.shared.append(
+                lane: "computer-use",
+                direction: "incoming",
+                event: "native_cua.direct_request.action_chain_detected",
+                fields: [
+                    "source": source,
+                    "transcript": transcript,
+                    "stepCount": chain.count,
+                    "steps": chain.map(\.kindName.rawValue).joined(separator: ","),
+                    "requestID": activeRequestTiming?.requestID ?? "none"
                 ]
             )
-            pendingAgentOfferInstruction = Self.compositeAppActionAgentInstruction(from: compositeRequest)
-            pendingAgentOfferAt = Date()
-            let response = "that app action needs Agent Mode. Say: start an agent to \(compositeRequest.instruction)."
-            latestVoiceResponseCard = ClickyResponseCard(
-                source: .voice,
-                rawText: response,
-                contextTitle: compositeRequest.instruction
-            )
-            speakShortSystemResponse(response)
-            markRequestCompleted(
-                route: "\(backend.executorID).composite_app_action.unsupported",
-                executionStartedAt: executionStartedAt,
-                status: "failed",
-                extra: [
-                    "executor": backend.executorID,
-                    "executionMethod": "live_voice_computer_use_router",
-                    "appName": compositeRequest.appName,
-                    "actionText": compositeRequest.actionText,
-                    "error": "No supported live composite app-action executor matched"
-                ]
-            )
+            runActionChain(chain, transcript: transcript, source: source)
             return true
         }
 
@@ -8289,6 +8848,10 @@ final class CompanionManager: ObservableObject {
 
         if let accentColorRequest = Self.selfAccentColorChangeRequest(from: transcript) {
             return handleSelfAccentColorChangeRequest(accentColorRequest, transcript: transcript, source: source)
+        }
+
+        if let selfSettingsChange = Self.selfSettingsChangeRequest(from: transcript) {
+            return handleSelfSettingsChangeRequest(selfSettingsChange, transcript: transcript, source: source)
         }
 
         if let settingsTabRequest = Self.selfSettingsTabRequest(from: transcript, rawTranscript: transcript) {
@@ -8495,19 +9058,362 @@ final class CompanionManager: ObservableObject {
         return false
     }
 
+    private func runActionChain(_ steps: [OpenClickyActionStep], transcript: String, source: String) {
+        let timing = activeRequestTiming
+        activeActionChainTask?.cancel()
+        activeActionChainTask = Task { @MainActor in
+            defer { if !Task.isCancelled { self.activeActionChainTask = nil } }
+            let executionStartedAt = markRequestExecutionStarted(
+                route: "native_cua.action_chain",
+                timing: timing,
+                extra: [
+                    "executor": "native_cua",
+                    "executionMethod": "action_chain",
+                    "stepCount": steps.count,
+                    "source": source
+                ]
+            )
+
+            var activeAppName: String?
+
+            for (index, step) in steps.enumerated() {
+                if Task.isCancelled {
+                    OpenClickyMessageLogStore.shared.append(
+                        lane: "computer-use",
+                        direction: "incoming",
+                        event: "native_cua.action_chain.cancelled",
+                        fields: [
+                            "index": index,
+                            "stepCount": steps.count,
+                            "requestID": timing?.requestID ?? "none"
+                        ]
+                    )
+                    markRequestCompleted(
+                        route: "native_cua.action_chain",
+                        executionStartedAt: executionStartedAt,
+                        timing: timing,
+                        status: "cancelled",
+                        extra: [
+                            "executor": "native_cua",
+                            "executionMethod": "action_chain",
+                            "cancelledStepIndex": index
+                        ]
+                    )
+                    return
+                }
+
+                OpenClickyMessageLogStore.shared.append(
+                    lane: "computer-use",
+                    direction: "outgoing",
+                    event: "native_cua.action_chain.step",
+                    fields: [
+                        "index": index,
+                        "kind": step.kindName.rawValue,
+                        "fragment": step.fragment,
+                        "requestID": timing?.requestID ?? "none"
+                    ]
+                )
+
+                // Nested functions do not inherit the enclosing closure's @MainActor isolation.
+                @MainActor func failStep(_ errorMessage: String, alreadySpoken: Bool = false) {
+                    OpenClickyMessageLogStore.shared.append(
+                        lane: "computer-use",
+                        direction: "error",
+                        event: "native_cua.action_chain.failed",
+                        fields: [
+                            "index": index,
+                            "kind": step.kindName.rawValue,
+                            "error": errorMessage,
+                            "requestID": timing?.requestID ?? "none"
+                        ]
+                    )
+                    if !alreadySpoken {
+                        speakShortSystemResponse("step \(index + 1) failed: \(errorMessage)")
+                    }
+                    markRequestCompleted(
+                        route: "native_cua.action_chain",
+                        executionStartedAt: executionStartedAt,
+                        timing: timing,
+                        status: "failed",
+                        extra: [
+                            "executor": "native_cua",
+                            "executionMethod": "action_chain",
+                            "failedStepIndex": index,
+                            "failedStepKind": step.kindName.rawValue,
+                            "error": errorMessage
+                        ]
+                    )
+                }
+
+                switch step.kind {
+                case .openApp(let name):
+                    _ = launchApplication(named: name)
+                    _ = await waitForNativeComputerUseWindow(for: name, timeout: 5.0)
+                    Self.activateRunningApplication(named: name)
+                    try? await Task.sleep(nanoseconds: 500 * 1_000_000)
+                    activeAppName = name
+
+                case .openURL(let url, let browser):
+                    OpenClickyExternalBrowser.executeNewTab(
+                        in: OpenClickyExternalBrowser.resolveTarget(explicitBrowserName: browser),
+                        url: url
+                    )
+                    try? await Task.sleep(nanoseconds: 1000 * 1_000_000)
+
+                case .newTab(let url):
+                    OpenClickyExternalBrowser.executeNewTab(
+                        in: OpenClickyExternalBrowser.resolveTarget(explicitBrowserName: nil),
+                        url: url
+                    )
+                    try? await Task.sleep(nanoseconds: 1000 * 1_000_000)
+
+                case .sendMessage(let chat, let text):
+                    guard ensureNativeComputerUseEnabledOrRefuse(action: .sendMessage) else {
+                        failStep("Native computer use is disabled", alreadySpoken: true)
+                        return
+                    }
+                    // Chat apps (Telegram, WhatsApp, Signal, Messages, Slack, Discord) all focus search with Cmd+F.
+                    let contextAppName = OpenClickyInputFocusReturn.contextApp.bundleIdentifier == Bundle.main.bundleIdentifier
+                        ? nil
+                        : OpenClickyInputFocusReturn.contextApp.name
+                    let app = activeAppName ?? contextAppName
+                    let resolvedPid: pid_t?
+                    if let app, !app.isEmpty {
+                        Self.activateRunningApplication(named: app)
+                        resolvedPid = await waitForNativeComputerUseWindow(for: app, timeout: 3.0)?.pid
+                            ?? nativeComputerUseController.refreshFocusedTarget()?.pid
+                    } else {
+                        OpenClickyInputFocusReturn.restorePreviousAppIfNeeded()
+                        resolvedPid = nativeComputerUseController.refreshFocusedTarget()?.pid
+                    }
+                    guard let pid = resolvedPid else {
+                        failStep("No target window for message")
+                        return
+                    }
+                    do {
+                        if let chat, !chat.isEmpty {
+                            try nativeComputerUseController.pressKey("f", modifiers: ["command"], toPid: pid)
+                            try? await Task.sleep(nanoseconds: 450 * 1_000_000)
+                            try nativeComputerUseController.typeText(chat, delayMilliseconds: 8, toPid: pid)
+                            try? await Task.sleep(nanoseconds: 900 * 1_000_000)
+                            try nativeComputerUseController.pressKey("enter", modifiers: [], toPid: pid)
+                            try? await Task.sleep(nanoseconds: 800 * 1_000_000)
+                        }
+                        try nativeComputerUseController.typeText(text, delayMilliseconds: 8, toPid: pid)
+                        try? await Task.sleep(nanoseconds: 200 * 1_000_000)
+                        try nativeComputerUseController.pressKey("enter", modifiers: [], toPid: pid)
+                        try? await Task.sleep(nanoseconds: 300 * 1_000_000)
+                        OpenClickyMessageLogStore.shared.append(
+                            lane: "computer-use",
+                            direction: "outgoing",
+                            event: "native_cua.action_chain.message",
+                            fields: [
+                                "app": app ?? "",
+                                "chat": chat ?? "",
+                                "textLength": text.count,
+                                "requestID": timing?.requestID ?? "none"
+                            ]
+                        )
+                    } catch {
+                        failStep(error.localizedDescription)
+                        return
+                    }
+
+                case .typeText(let text):
+                    guard ensureNativeComputerUseEnabledOrRefuse(action: .type) else {
+                        failStep("Native computer use is disabled", alreadySpoken: true)
+                        return
+                    }
+                    let resolvedPid: pid_t?
+                    if let app = activeAppName {
+                        Self.activateRunningApplication(named: app)
+                        resolvedPid = await waitForNativeComputerUseWindow(for: app, timeout: 3.0)?.pid
+                            ?? nativeComputerUseController.refreshFocusedTarget()?.pid
+                    } else {
+                        OpenClickyInputFocusReturn.restorePreviousAppIfNeeded()
+                        resolvedPid = nativeComputerUseController.refreshFocusedTarget()?.pid
+                    }
+                    guard let pid = resolvedPid else {
+                        failStep("No focused target window")
+                        return
+                    }
+                    do {
+                        let focusWindow = OpenClickyComputerUseWindowEnumerator.frontmostTargetWindow()
+                        let focusFrame = focusWindow.flatMap { window in
+                            window.pid == pid ? OpenClickyAccessibilitySnapshot.appKitFrame(from: window.bounds) : nil
+                        }
+                        let focusResult = OpenClickyAccessibilitySnapshot.focusTextInputIfNeeded(
+                            forPid: pid,
+                            targetWindowFrame: focusFrame,
+                            hintedText: step.fragment
+                        )
+                        OpenClickyMessageLogStore.shared.append(
+                            lane: "computer-use",
+                            direction: "internal",
+                            event: "native_cua.type_text_focus",
+                            fields: [
+                                "source": "action_chain",
+                                "clicked": focusResult?.clicked ?? false,
+                                "method": focusResult?.method ?? "none",
+                                "role": focusResult?.role ?? "",
+                                "label": focusResult?.label ?? "",
+                                "app": activeAppName ?? ""
+                            ]
+                        )
+                        try nativeComputerUseController.typeText(text, delayMilliseconds: 8, toPid: pid)
+                        try? await Task.sleep(nanoseconds: 200 * 1_000_000)
+                    } catch {
+                        failStep(error.localizedDescription)
+                        return
+                    }
+
+                case .pressKey(let request):
+                    guard ensureNativeComputerUseEnabledOrRefuse(action: .pressKey) else {
+                        failStep("Native computer use is disabled", alreadySpoken: true)
+                        return
+                    }
+                    let resolvedPid: pid_t?
+                    if let app = activeAppName {
+                        Self.activateRunningApplication(named: app)
+                        resolvedPid = await waitForNativeComputerUseWindow(for: app, timeout: 3.0)?.pid
+                            ?? nativeComputerUseController.refreshFocusedTarget()?.pid
+                    } else {
+                        OpenClickyInputFocusReturn.restorePreviousAppIfNeeded()
+                        resolvedPid = nativeComputerUseController.refreshFocusedTarget()?.pid
+                    }
+                    guard let pid = resolvedPid else {
+                        failStep("No focused target window")
+                        return
+                    }
+                    do {
+                        try nativeComputerUseController.pressKey(request.key, modifiers: request.modifiers, toPid: pid)
+                        try? await Task.sleep(nanoseconds: 200 * 1_000_000)
+                    } catch {
+                        failStep(error.localizedDescription)
+                        return
+                    }
+
+                case .click(let request):
+                    clickUsingSelectedComputerUse(request)
+                    try? await Task.sleep(nanoseconds: 1400 * 1_000_000)
+
+                case .wait(let milliseconds):
+                    let clampedMs = max(0, min(milliseconds, 5000))
+                    try? await Task.sleep(nanoseconds: UInt64(clampedMs) * 1_000_000)
+
+                case .settingsTab(let section):
+                    let klickIsFrontmost = OpenClickyInputFocusReturn.contextApp.bundleIdentifier == Bundle.main.bundleIdentifier
+                    let namesKlick = transcript.range(
+                        of: #"(?i)\b(?:klick|klicks|klicky|clicky|openclicky)\b"#,
+                        options: .regularExpression
+                    ) != nil
+                    guard klickIsFrontmost || namesKlick else {
+                        failStep("settings tab only opens inside Klick")
+                        return
+                    }
+                    if section == .agents && !OpenClickyHarnessAccess.showsHarnessSettings {
+                        failStep("the Agents tab is only shown with Claude Code or Codex")
+                        return
+                    }
+                    presentSettingsInMainPanel(section: section, groupID: nil)
+                    try? await Task.sleep(nanoseconds: 500 * 1_000_000)
+
+                case .accentColor(let theme):
+                    guard isSelfSettingsChangeEnabled else {
+                        failStep("changing Klick's own settings is turned off in Settings")
+                        return
+                    }
+                    UserDefaults.standard.set(theme.rawValue, forKey: ClickyAccentTheme.userDefaultsKey)
+                    objectWillChange.send()
+                    try? await Task.sleep(nanoseconds: 200 * 1_000_000)
+
+                case .settingChange(let request):
+                    guard isSelfSettingsChangeEnabled else {
+                        failStep("changing Klick's own settings is turned off in Settings")
+                        return
+                    }
+                    applySelfSettingChange(request)
+                    try? await Task.sleep(nanoseconds: 200 * 1_000_000)
+                }
+
+                if Task.isCancelled {
+                    OpenClickyMessageLogStore.shared.append(
+                        lane: "computer-use",
+                        direction: "incoming",
+                        event: "native_cua.action_chain.cancelled",
+                        fields: [
+                            "index": index,
+                            "stepCount": steps.count,
+                            "requestID": timing?.requestID ?? "none"
+                        ]
+                    )
+                    markRequestCompleted(
+                        route: "native_cua.action_chain",
+                        executionStartedAt: executionStartedAt,
+                        timing: timing,
+                        status: "cancelled",
+                        extra: [
+                            "executor": "native_cua",
+                            "executionMethod": "action_chain",
+                            "cancelledStepIndex": index
+                        ]
+                    )
+                    return
+                }
+
+                if index < steps.count - 1 {
+                    try? await Task.sleep(nanoseconds: 300 * 1_000_000)
+                }
+            }
+
+            let loweredTranscript = transcript.precomposedStringWithCanonicalMapping.lowercased()
+            let germanMarkers = ["oeffne", "öffne", "schreibe", "tippe", "klicke", "drücke", "drucke"]
+            let confirmationText = germanMarkers.contains(where: { loweredTranscript.contains($0) }) ? "fertig." : "done."
+            latestVoiceResponseCard = ClickyResponseCard(
+                source: .voice,
+                rawText: confirmationText,
+                contextTitle: transcript
+            )
+            speakShortSystemResponse(confirmationText)
+            markRequestCompleted(
+                route: "native_cua.action_chain",
+                executionStartedAt: executionStartedAt,
+                timing: timing,
+                extra: [
+                    "executor": "native_cua",
+                    "executionMethod": "action_chain",
+                    "stepCount": steps.count,
+                    "steps": steps.map(\.kindName.rawValue).joined(separator: ",")
+                ]
+            )
+        }
+    }
+
     private func openRequestedBrowserNewTab(_ request: OpenClickyBrowserNewTabRequest, shouldSpeak: Bool = true) {
+        let target = OpenClickyExternalBrowser.resolveTarget(explicitBrowserName: request.browserAppName)
+        let action = request.url != nil ? "open_url_in_new_tab" : "open_new_tab"
+        let execution = OpenClickyExternalBrowser.plannedExecution(for: target, url: request.url)
+        let targetAppName = target?.appName ?? request.browserAppName ?? ""
+        let targetBundleID = target?.bundleIdentifier ?? ""
+        let targetSource = target?.source ?? "none"
+
         let executionStartedAt = markRequestExecutionStarted(
             route: "native_cua.browser_new_tab",
             extra: [
                 "executor": "native_cua",
-                "executionMethod": "OpenClickyBrowserWorkspaceWindowManager.openNewTab",
-                "controller": "OpenClickyBrowserWorkspaceWindowManager",
+                "executionMethod": execution.method,
+                "controller": execution.controller,
+                "action": action,
+                "targetApp": targetAppName,
+                "targetBundleID": targetBundleID,
+                "targetSource": targetSource,
                 "url": request.url?.absoluteString ?? "",
                 "shouldSpeak": shouldSpeak
             ]
         )
 
-        OpenClickyBrowserWorkspaceWindowManager.shared.openNewTab(url: request.url, delegate: self)
+        OpenClickyInputFocusReturn.restorePreviousAppIfNeeded()
+        OpenClickyExternalBrowser.executeNewTab(in: target, url: request.url)
 
         let confirmationText: String
         if let displayName = request.displayName, request.url != nil {
@@ -8531,8 +9437,12 @@ final class CompanionManager: ObservableObject {
             event: "native_cua.browser_new_tab",
             fields: [
                 "executor": "native_cua",
-                "executionMethod": "OpenClickyBrowserWorkspaceWindowManager.openNewTab",
-                "controller": "OpenClickyBrowserWorkspaceWindowManager",
+                "executionMethod": execution.method,
+                "controller": execution.controller,
+                "action": action,
+                "targetApp": targetAppName,
+                "targetBundleID": targetBundleID,
+                "targetSource": targetSource,
                 "url": request.url?.absoluteString ?? "",
                 "instruction": request.instruction
             ]
@@ -8545,8 +9455,12 @@ final class CompanionManager: ObservableObject {
             executionStartedAt: executionStartedAt,
             extra: [
                 "executor": "native_cua",
-                "executionMethod": "OpenClickyBrowserWorkspaceWindowManager.openNewTab",
-                "controller": "OpenClickyBrowserWorkspaceWindowManager",
+                "executionMethod": execution.method,
+                "controller": execution.controller,
+                "action": action,
+                "targetApp": targetAppName,
+                "targetBundleID": targetBundleID,
+                "targetSource": targetSource,
                 "url": request.url?.absoluteString ?? ""
             ]
         )
@@ -9406,7 +10320,7 @@ final class CompanionManager: ObservableObject {
                 targetAppName: appName
             )
         case .nativeSwift:
-            guard ensureNativeComputerUseEnabledOrRefuse(spokenAction: "press that key") else {
+            guard ensureNativeComputerUseEnabledOrRefuse(action: .pressKey) else {
                 throw NSError(
                     domain: "OpenClickyComputerUse",
                     code: 13,
@@ -9434,7 +10348,7 @@ final class CompanionManager: ObservableObject {
         case .backgroundComputerUse:
             _ = try await backgroundComputerUseController.typeText(text, targetAppName: appName)
         case .nativeSwift:
-            guard ensureNativeComputerUseEnabledOrRefuse(spokenAction: "type that") else {
+            guard ensureNativeComputerUseEnabledOrRefuse(action: .type) else {
                 throw NSError(
                     domain: "OpenClickyComputerUse",
                     code: 13,
@@ -9840,7 +10754,6 @@ final class CompanionManager: ObservableObject {
     }
 
     private func typeTextUsingSelectedComputerUse(_ request: OpenClickyNativeTypeRequest) {
-        showActiveControlGlowForFocusedWindowOrScreen(label: "Typing", duration: 3.0)
         switch selectedComputerUseBackend {
         case .backgroundComputerUse:
             typeTextUsingBackgroundComputerUse(request)
@@ -9850,7 +10763,6 @@ final class CompanionManager: ObservableObject {
     }
 
     private func pressKeyUsingSelectedComputerUse(_ request: OpenClickyNativeKeyPressRequest, shouldSpeak: Bool = true) {
-        showActiveControlGlowForFocusedWindowOrScreen(label: "Key press", duration: 1.8)
         switch selectedComputerUseBackend {
         case .backgroundComputerUse:
             pressKeyUsingBackgroundComputerUse(request, shouldSpeak: shouldSpeak)
@@ -9860,7 +10772,6 @@ final class CompanionManager: ObservableObject {
     }
 
     private func clickUsingSelectedComputerUse(_ request: OpenClickyNativeClickRequest) {
-        showActiveControlGlowForFocusedWindowOrScreen(label: request.targetPhrase ?? "Click target", duration: 2.2)
         switch selectedComputerUseBackend {
         case .backgroundComputerUse:
             clickUsingBackgroundComputerUse(request)
@@ -9869,25 +10780,76 @@ final class CompanionManager: ObservableObject {
         }
     }
 
-    /// M10: native computer use "disabled" is the user's authoritative choice.
-    /// Previously every action path force-enabled it (`setEnabled(true)`),
-    /// silently overriding the preference and persisting the override. Now
-    /// action paths call this and bail with a spoken prompt when disabled.
+    /// True when the current utterance (or the last transcript) is German.
+    private var currentUtterancePrefersGerman: Bool {
+        if currentUtteranceLanguageHint == "german (de)" { return true }
+        if let transcript = lastTranscript,
+           Self.preferredSystemVoiceLanguageCode(for: transcript) == "de-DE" {
+            return true
+        }
+        return false
+    }
+
+    /// Sentence for a blocked action: names the exact switch and says Klick opens Settings.
+    func requiredSettingOffMessage(
+        setting: OpenClickyRequiredSetting,
+        action: OpenClickyBlockedAction,
+        prefersGerman: Bool
+    ) -> String {
+        if prefersGerman {
+            return "\(action.germanPhrase) muss in den einstellungen der punkt \"\(setting.switchName)\" an sein. ich öffne die einstellungen."
+        }
+        return "\(action.englishPhrase), the switch \"\(setting.switchName)\" must be on in Settings. I'm opening Settings."
+    }
+
+    /// The switch this action needs is off: say that it must be on and open
+    /// Settings at that switch. Always returns false so callers can bail.
+    @discardableResult
+    func refuseActionForDisabledSetting(
+        setting: OpenClickyRequiredSetting,
+        action: OpenClickyBlockedAction,
+        prefersGerman: Bool? = nil
+    ) -> Bool {
+        let german = prefersGerman ?? currentUtterancePrefersGerman
+        let message = requiredSettingOffMessage(setting: setting, action: action, prefersGerman: german)
+        presentSettingsInMainPanel(section: setting.section, groupID: setting.groupID)
+        latestVoiceResponseCard = ClickyResponseCard(
+            source: .voice,
+            rawText: message,
+            contextTitle: lastTranscript
+        )
+        speakShortSystemResponse(message)
+        OpenClickyMessageLogStore.shared.append(
+            lane: "voice",
+            direction: "internal",
+            event: "settings.required_switch_off",
+            fields: [
+                "setting": setting.rawValue,
+                "switchName": setting.switchName,
+                "action": action.rawValue,
+                "settingsOpened": "true"
+            ]
+        )
+        return false
+    }
+
+    /// A requested action needs "Let Klick click and type for me". When that
+    /// switch is off, say so and open Settings at the switch instead of acting.
     /// Returns true when enabled (action may proceed).
     @discardableResult
-    private func ensureNativeComputerUseEnabledOrRefuse(spokenAction: String) -> Bool {
+    private func ensureNativeComputerUseEnabledOrRefuse(action: OpenClickyBlockedAction) -> Bool {
         if nativeComputerUseController.isEnabled { return true }
-        speakShortSystemResponse("computer use is turned off. turn it on in settings if you want me to \(spokenAction).")
         OpenClickyMessageLogStore.shared.append(
             lane: "computer-use",
             direction: "error",
             event: "native_cua.refused_disabled",
             fields: [
                 "executor": "native_cua",
+                "action": action.rawValue,
                 "reason": "Native computer use is disabled; action refused instead of force-enabling."
             ]
         )
-        return false
+        return refuseActionForDisabledSetting(setting: .clickAndType, action: action)
     }
 
     private func clickUsingBackgroundComputerUse(_ request: OpenClickyNativeClickRequest) {
@@ -10022,7 +10984,7 @@ final class CompanionManager: ObservableObject {
             ]
         )
 
-        if !ensureNativeComputerUseEnabledOrRefuse(spokenAction: "click that") {
+        if !ensureNativeComputerUseEnabledOrRefuse(action: .click) {
             return
         }
 
@@ -10114,7 +11076,23 @@ final class CompanionManager: ObservableObject {
                     )
                     return
                 }
-                guard let pointCoordinate = parseResult.coordinate else {
+                let globalLocation: CGPoint
+                let targetDisplayFrame: CGRect?
+                let resolvedLabel: String?
+                if let pointCoordinate = parseResult.coordinate {
+                    globalLocation = globalPoint(fromScreenshotPoint: pointCoordinate, in: targetScreenCapture)
+                    targetDisplayFrame = targetScreenCapture.displayFrame
+                    resolvedLabel = parseResult.elementLabel ?? request.targetPhrase
+                } else if let elementRef = parseResult.elementRef,
+                          let matchedElement = axSnapshot?.elements.first(where: { $0.ref == elementRef }),
+                          matchedElement.frame.width > 1,
+                          matchedElement.frame.height > 1 {
+                    let frameCenter = CGPoint(x: matchedElement.frame.midX, y: matchedElement.frame.midY)
+                    globalLocation = frameCenter
+                    targetDisplayFrame = NSScreen.screens.first(where: { $0.frame.contains(frameCenter) })?.frame
+                        ?? targetScreenCapture.displayFrame
+                    resolvedLabel = parseResult.elementLabel ?? (matchedElement.title.isEmpty ? request.targetPhrase : matchedElement.title)
+                } else {
                     speakShortSystemResponse("i couldn't find that to click.")
                     markRequestCompleted(
                         route: "native_cua.click",
@@ -10136,11 +11114,10 @@ final class CompanionManager: ObservableObject {
                     return
                 }
 
-                let globalLocation = globalPoint(fromScreenshotPoint: pointCoordinate, in: targetScreenCapture)
                 performNativeClick(
                     at: globalLocation,
-                    displayFrame: targetScreenCapture.displayFrame,
-                    label: parseResult.elementLabel ?? request.targetPhrase,
+                    displayFrame: targetDisplayFrame,
+                    label: resolvedLabel,
                     request: request,
                     executionStartedAt: executionStartedAt,
                     timing: timing
@@ -10236,11 +11213,6 @@ final class CompanionManager: ObservableObject {
         detectedElementScreenLocation = point
         detectedElementDisplayFrame = displayFrame
         detectedElementBubbleText = Self.pointingBubbleText(for: label)
-        showActiveControlGlow(
-            around: Self.controlTargetGlowRect(centeredOn: point, within: displayFrame),
-            label: label ?? request.targetPhrase,
-            duration: 2.4
-        )
         rememberPointedElement(at: point, displayFrame: displayFrame, label: label)
         latestVoiceResponseCard = ClickyResponseCard(
             source: .voice,
@@ -10614,7 +11586,7 @@ final class CompanionManager: ObservableObject {
             try? await Task.sleep(nanoseconds: 650_000_000)
             Self.activateRunningApplication(named: "Messages")
 
-            if !ensureNativeComputerUseEnabledOrRefuse(spokenAction: "search messages") {
+            if !ensureNativeComputerUseEnabledOrRefuse(action: .searchInApp) {
                 return
             }
 
@@ -10733,7 +11705,7 @@ final class CompanionManager: ObservableObject {
             ]
         )
 
-        if !ensureNativeComputerUseEnabledOrRefuse(spokenAction: "type that") {
+        if !ensureNativeComputerUseEnabledOrRefuse(action: .type) {
             return
         }
 
@@ -10752,6 +11724,26 @@ final class CompanionManager: ObservableObject {
             )
             return
         }
+
+        OpenClickyInputFocusReturn.restorePreviousAppIfNeeded()
+        let focusResult = OpenClickyAccessibilitySnapshot.focusTextInputIfNeeded(
+            forPid: targetWindow.pid,
+            targetWindowFrame: OpenClickyAccessibilitySnapshot.appKitFrame(from: targetWindow.bounds),
+            hintedText: request.targetDescription + " " + (lastTranscript ?? "")
+        )
+        OpenClickyMessageLogStore.shared.append(
+            lane: "computer-use",
+            direction: "internal",
+            event: "native_cua.type_text_focus",
+            fields: [
+                "source": "direct_type",
+                "clicked": focusResult?.clicked ?? false,
+                "method": focusResult?.method ?? "none",
+                "role": focusResult?.role ?? "",
+                "label": focusResult?.label ?? "",
+                "target": targetWindow.agentContextNote
+            ]
+        )
 
         do {
             try nativeComputerUseController.typeText(request.text, delayMilliseconds: 10, toPid: targetWindow.pid)
@@ -10831,7 +11823,7 @@ final class CompanionManager: ObservableObject {
             ]
         )
 
-        if !ensureNativeComputerUseEnabledOrRefuse(spokenAction: "press that key") {
+        if !ensureNativeComputerUseEnabledOrRefuse(action: .pressKey) {
             return
         }
 
@@ -12255,11 +13247,13 @@ final class CompanionManager: ObservableObject {
 
         if Self.isCancelAllAgentTasksRequest(trimmedTranscript) {
             cancelAllAgentTasks()
+            activeAPIAgentLoop?.cancel()
             return true
         }
 
         if Self.isCancelCurrentAgentTaskRequest(trimmedTranscript) {
             cancelCurrentAgentTask()
+            activeAPIAgentLoop?.cancel()
             return true
         }
 
@@ -13760,36 +14754,37 @@ final class CompanionManager: ObservableObject {
         guard !trimmedTranscript.isEmpty else { return nil }
 
         let fullRange = NSRange(trimmedTranscript.startIndex..<trimmedTranscript.endIndex, in: trimmedTranscript)
+        let browserNamePattern = #"(?:google\s+chrome|chrome|chromium|safari|brave(?:\s+browser)?|microsoft\s+edge|edge|arc|mozilla\s+firefox|firefox|vivaldi|opera(?:\s+gx)?)"#
 
         let urlPatterns: [(pattern: String, isGerman: Bool)] = [
-            // German: "öffne <url/site> in einem neuen Tab", "mach <url/site> im neuen Tab auf"
+            // German: "öffne <url/site> in einem neuen Tab [in <browser>]", "mach <url/site> im neuen Tab auf"
             (
-                #"(?i)^\s*(?:(?:kannst|k(?:ö|oe|o)nntest|w(?:ü|ue|u)rdest)\s+du\s+)?(?:(?:mir|uns)\s+)?(?:bitte\s+)?(?:mal\s+)?(?:(?:ö|oe|o)ffne|mach(?:e)?|lade|zeig(?:e)?|geh(?:e)?\s+auf)\s+(?:(?:mir|uns|bitte|mal)\s+)*(.+?)\s+(?:in\s+(?:einem|nem|'nem)\s+neuen|im\s+neuen|in\s+neuem)\s+tab(?:\s+(?:auf|an))?(?:\s+(?:bitte|f(?:ü|ue|u)r\s+mich))?[\.\!\?]*\s*$"#,
+                #"(?i)^\s*(?:(?:kannst|k(?:ö|oe|o)nntest|w(?:ü|ue|u)rdest)\s+du\s+)?(?:(?:mir|uns)\s+)?(?:bitte\s+)?(?:mal\s+)?(?:(?:ö|oe|o)ffne|mach(?:e)?|lade|zeig(?:e)?|geh(?:e)?\s+auf)\s+(?:(?:mir|uns|bitte|mal)\s+)*(.+?)\s+(?:in\s+(?:einem|nem|'nem)\s+neuen|im\s+neuen|in\s+neuem)\s+tab(?:\s+in\s+("# + browserNamePattern + #"))?(?:\s+(?:auf|an))?(?:\s+(?:bitte|f(?:ü|ue|u)r\s+mich))?[\.\!\?]*\s*$"#,
                 true
             ),
-            // German: "<url/site> in einem neuen Tab öffnen/aufmachen"
+            // German: "<url/site> in einem neuen Tab [in <browser>] öffnen/aufmachen"
             (
-                #"(?i)^\s*(?:(?:kannst|k(?:ö|oe|o)nntest|w(?:ü|ue|u)rdest)\s+du\s+)?(?:(?:mir|uns)\s+)?(?:bitte\s+)?(?:mal\s+)?(.+?)\s+(?:in\s+(?:einem|nem|'nem)\s+neuen|im\s+neuen|in\s+neuem)\s+tab\s+(?:(?:ö|oe|o)ffnen|aufmachen|laden|zeigen)(?:\s+(?:bitte|f(?:ü|ue|u)r\s+mich))?[\.\!\?]*\s*$"#,
+                #"(?i)^\s*(?:(?:kannst|k(?:ö|oe|o)nntest|w(?:ü|ue|u)rdest)\s+du\s+)?(?:(?:mir|uns)\s+)?(?:bitte\s+)?(?:mal\s+)?(.+?)\s+(?:in\s+(?:einem|nem|'nem)\s+neuen|im\s+neuen|in\s+neuem)\s+tab(?:\s+in\s+("# + browserNamePattern + #"))?\s+(?:(?:ö|oe|o)ffnen|aufmachen|laden|zeigen)(?:\s+(?:bitte|f(?:ü|ue|u)r\s+mich))?[\.\!\?]*\s*$"#,
                 true
             ),
             // German: "öffne in einem neuen Tab <url/site>"
             (
-                #"(?i)^\s*(?:(?:kannst|k(?:ö|oe|o)nntest|w(?:ü|ue|u)rdest)\s+du\s+)?(?:(?:mir|uns)\s+)?(?:bitte\s+)?(?:mal\s+)?(?:(?:ö|oe|o)ffne|mach(?:e)?|lade|zeig(?:e)?)\s+(?:(?:mir|uns|bitte|mal)\s+)*(?:in\s+(?:einem|nem|'nem)\s+neuen|im\s+neuen|in\s+neuem)\s+tab\s+(.+?)(?:\s+(?:auf|bitte|f(?:ü|ue|u)r\s+mich))?[\.\!\?]*\s*$"#,
+                #"(?i)^\s*(?:(?:kannst|k(?:ö|oe|o)nntest|w(?:ü|ue|u)rdest)\s+du\s+)?(?:(?:mir|uns)\s+)?(?:bitte\s+)?(?:mal\s+)?(?:(?:ö|oe|o)ffne|mach(?:e)?|lade|zeig(?:e)?)\s+(?:(?:mir|uns|bitte|mal)\s+)*(?:in\s+(?:einem|nem|'nem)\s+neuen|im\s+neuen|in\s+neuem)\s+tab\s+(.+?)(?:\s+in\s+("# + browserNamePattern + #"))?(?:\s+(?:auf|bitte|f(?:ü|ue|u)r\s+mich))?[\.\!\?]*\s*$"#,
                 true
             ),
             // German: "in einem neuen Tab <url/site> öffnen"
             (
-                #"(?i)^\s*(?:(?:kannst|k(?:ö|oe|o)nntest|w(?:ü|ue|u)rdest)\s+du\s+)?(?:(?:mir|uns)\s+)?(?:bitte\s+)?(?:mal\s+)?(?:in\s+(?:einem|nem|'nem)\s+neuen|im\s+neuen|in\s+neuem)\s+tab\s+(.+?)\s+(?:(?:ö|oe|o)ffnen|aufmachen|laden|zeigen)(?:\s+(?:bitte|f(?:ü|ue|u)r\s+mich))?[\.\!\?]*\s*$"#,
+                #"(?i)^\s*(?:(?:kannst|k(?:ö|oe|o)nntest|w(?:ü|ue|u)rdest)\s+du\s+)?(?:(?:mir|uns)\s+)?(?:bitte\s+)?(?:mal\s+)?(?:in\s+(?:einem|nem|'nem)\s+neuen|im\s+neuen|in\s+neuem)\s+tab\s+(.+?)(?:\s+in\s+("# + browserNamePattern + #"))?\s+(?:(?:ö|oe|o)ffnen|aufmachen|laden|zeigen)(?:\s+(?:bitte|f(?:ü|ue|u)r\s+mich))?[\.\!\?]*\s*$"#,
                 true
             ),
-            // English: "open <site> in a new tab"
+            // English: "open <site> in a new tab [in <browser>]"
             (
-                #"(?i)^\s*(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?(?:open|go\s+to|visit|browse\s+to|navigate\s+to|pull\s+up|load|show)\s+(?:the\s+)?(.+?)(?:\s+(?:website|web\s+site|webpage|web\s+page|url|site))?\s+in\s+(?:a\s+)?new\s+tab(?:\s+(?:please|for\s+me))?[\.\!\?]*\s*$"#,
+                #"(?i)^\s*(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?(?:open|go\s+to|visit|browse\s+to|navigate\s+to|pull\s+up|load|show)\s+(?:the\s+)?(.+?)(?:\s+(?:website|web\s+site|webpage|web\s+page|url|site))?\s+in\s+(?:a\s+)?new\s+tab(?:\s+(?:in|on|using)\s+(?:the\s+)?("# + browserNamePattern + #"))?(?:\s+(?:please|for\s+me))?[\.\!\?]*\s*$"#,
                 false
             ),
-            // English: "open a new tab to/with <site>"
+            // English: "open a new tab to/with <site> [in <browser>]"
             (
-                #"(?i)^\s*(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?(?:open\s+)?(?:a\s+)?new\s+tab\s+(?:to|with|for|at|and\s+(?:open|go\s+to|visit|load))\s+(?:the\s+)?(.+?)(?:\s+(?:website|web\s+site|webpage|web\s+page|url|site))?(?:\s+(?:please|for\s+me))?[\.\!\?]*\s*$"#,
+                #"(?i)^\s*(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?(?:open\s+)?(?:a\s+)?new\s+tab\s+(?:to|with|for|at|and\s+(?:open|go\s+to|visit|load))\s+(?:the\s+)?(.+?)(?:\s+(?:website|web\s+site|webpage|web\s+page|url|site))?(?:\s+(?:in|on|using)\s+(?:the\s+)?("# + browserNamePattern + #"))?(?:\s+(?:please|for\s+me))?[\.\!\?]*\s*$"#,
                 false
             )
         ]
@@ -13799,6 +14794,14 @@ final class CompanionManager: ObservableObject {
                   let match = regex.firstMatch(in: trimmedTranscript, range: fullRange),
                   let targetRange = Range(match.range(at: 1), in: trimmedTranscript) else {
                 continue
+            }
+
+            let explicitBrowser: String?
+            if match.numberOfRanges > 2,
+               let browserRange = Range(match.range(at: 2), in: trimmedTranscript) {
+                explicitBrowser = OpenClickyExternalBrowser.normalizedBrowserName(from: String(trimmedTranscript[browserRange]))
+            } else {
+                explicitBrowser = nil
             }
 
             var rawTarget = String(trimmedTranscript[targetRange])
@@ -13820,48 +14823,57 @@ final class CompanionManager: ObservableObject {
                 url: url,
                 displayName: displayNameForWebOpenTarget(rawTarget, url: url),
                 instruction: trimmedTranscript,
-                isGerman: candidate.isGerman
+                isGerman: candidate.isGerman,
+                browserAppName: explicitBrowser
             )
         }
 
         let plainPatterns: [(pattern: String, isGerman: Bool)] = [
-            // German bare: "neuer Tab", "neuen Tab", "einen neuen Tab"
+            // German bare: "neuer Tab", "neuen Tab", "einen neuen Tab [in <browser>]"
             (
-                #"(?i)^\s*(?:bitte\s+)?(?:ein(?:en)?|nen|'nen)?\s*neue[rn]?\s+tab(?:\s+(?:im\s+(?:klick\s+)?browser|in\s+klick))?(?:\s+(?:bitte|f(?:ü|ue|u)r\s+mich))?[\.\!\?]*\s*$"#,
+                #"(?i)^\s*(?:bitte\s+)?(?:ein(?:en)?|nen|'nen)?\s*neue[rn]?\s+tab(?:\s+(?:im\s+browser|in\s+("# + browserNamePattern + #")))?(?:\s+(?:bitte|f(?:ü|ue|u)r\s+mich))?[\.\!\?]*\s*$"#,
                 true
             ),
-            // German verb-first: "öffne einen neuen Tab", "mach einen neuen Tab auf", "öffne Tab"
+            // German verb-first: "öffne einen neuen Tab [in <browser>]", "mach einen neuen Tab auf", "öffne Tab"
             (
-                #"(?i)^\s*(?:(?:kannst|k(?:ö|oe|o)nntest|w(?:ü|ue|u)rdest)\s+du\s+)?(?:(?:mir|uns)\s+)?(?:bitte\s+)?(?:mal\s+)?(?:(?:ö|oe|o)ffne|mach(?:e)?|erstelle?|starte?)\s+(?:(?:mir|uns|bitte|mal)\s+)*(?:ein(?:en)?|nen|'nen)?\s*(?:neue[rn]?\s+)?tab(?:\s+(?:auf|an))?(?:\s+(?:im\s+(?:klick\s+)?browser|in\s+klick))?(?:\s+(?:bitte|f(?:ü|ue|u)r\s+mich))?[\.\!\?]*\s*$"#,
+                #"(?i)^\s*(?:(?:kannst|k(?:ö|oe|o)nntest|w(?:ü|ue|u)rdest)\s+du\s+)?(?:(?:mir|uns)\s+)?(?:bitte\s+)?(?:mal\s+)?(?:(?:ö|oe|o)ffne|mach(?:e)?|erstelle?|starte?)\s+(?:(?:mir|uns|bitte|mal)\s+)*(?:ein(?:en)?|nen|'nen)?\s*(?:neue[rn]?\s+)?tab(?:\s+(?:auf|an))?(?:\s+(?:im\s+browser|in\s+("# + browserNamePattern + #")))?(?:\s+(?:bitte|f(?:ü|ue|u)r\s+mich))?[\.\!\?]*\s*$"#,
                 true
             ),
-            // German verb-last: "neuen Tab öffnen", "neuen Tab aufmachen", "Tab öffnen"
+            // German verb-last: "neuen Tab [in <browser>] öffnen", "neuen Tab aufmachen", "Tab öffnen"
             (
-                #"(?i)^\s*(?:(?:kannst|k(?:ö|oe|o)nntest|w(?:ü|ue|u)rdest)\s+du\s+)?(?:(?:mir|uns)\s+)?(?:bitte\s+)?(?:mal\s+)?(?:ein(?:en)?|nen|'nen)?\s*(?:neue[rn]?\s+)?tab(?:\s+(?:im\s+(?:klick\s+)?browser|in\s+klick))?\s+(?:(?:ö|oe|o)ffnen|aufmachen|machen|erstellen|starten)(?:\s+(?:bitte|f(?:ü|ue|u)r\s+mich))?[\.\!\?]*\s*$"#,
+                #"(?i)^\s*(?:(?:kannst|k(?:ö|oe|o)nntest|w(?:ü|ue|u)rdest)\s+du\s+)?(?:(?:mir|uns)\s+)?(?:bitte\s+)?(?:mal\s+)?(?:ein(?:en)?|nen|'nen)?\s*(?:neue[rn]?\s+)?tab(?:\s+(?:im\s+browser|in\s+("# + browserNamePattern + #")))?\s+(?:(?:ö|oe|o)ffnen|aufmachen|machen|erstellen|starten)(?:\s+(?:bitte|f(?:ü|ue|u)r\s+mich))?[\.\!\?]*\s*$"#,
                 true
             ),
-            // English bare: "new tab", "a new tab"
+            // English bare: "new tab [in <browser>]", "a new tab"
             (
-                #"(?i)^\s*(?:please\s+)?(?:a\s+)?new\s+tab(?:\s+(?:in\s+(?:the\s+)?(?:klick\s+)?browser|in\s+klick))?(?:\s+(?:please|for\s+me))?[\.\!\?]*\s*$"#,
+                #"(?i)^\s*(?:please\s+)?(?:a\s+)?new\s+tab(?:\s+(?:in\s+(?:the\s+)?browser|(?:in|on)\s+(?:the\s+)?("# + browserNamePattern + #")))?(?:\s+(?:please|for\s+me))?[\.\!\?]*\s*$"#,
                 false
             ),
-            // English verb-first: "open a new tab", "open new tab", "open a tab"
+            // English verb-first: "open a new tab [in <browser>]", "open new tab", "open a tab"
             (
-                #"(?i)^\s*(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?(?:open|add|create|start|make|launch)\s+(?:up\s+)?(?:a\s+)?(?:new\s+)?tab(?:\s+(?:in\s+(?:the\s+)?(?:klick\s+)?browser|in\s+klick))?(?:\s+(?:please|for\s+me))?[\.\!\?]*\s*$"#,
+                #"(?i)^\s*(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?(?:open|add|create|start|make|launch)\s+(?:up\s+)?(?:a\s+)?(?:new\s+)?tab(?:\s+(?:in\s+(?:the\s+)?browser|(?:in|on)\s+(?:the\s+)?("# + browserNamePattern + #")))?(?:\s+(?:please|for\s+me))?[\.\!\?]*\s*$"#,
                 false
             )
         ]
 
         for candidate in plainPatterns {
             guard let regex = try? NSRegularExpression(pattern: candidate.pattern),
-                  regex.firstMatch(in: trimmedTranscript, range: fullRange) != nil else {
+                  let match = regex.firstMatch(in: trimmedTranscript, range: fullRange) else {
                 continue
+            }
+            let explicitBrowser: String?
+            if match.numberOfRanges > 1,
+               let browserRange = Range(match.range(at: 1), in: trimmedTranscript) {
+                explicitBrowser = OpenClickyExternalBrowser.normalizedBrowserName(from: String(trimmedTranscript[browserRange]))
+            } else {
+                explicitBrowser = nil
             }
             return OpenClickyBrowserNewTabRequest(
                 url: nil,
                 displayName: nil,
                 instruction: trimmedTranscript,
-                isGerman: candidate.isGerman
+                isGerman: candidate.isGerman,
+                browserAppName: explicitBrowser
             )
         }
 
@@ -13933,12 +14945,49 @@ final class CompanionManager: ObservableObject {
             )
         }
 
+        let germanTranscript = trimmedTranscript.precomposedStringWithCanonicalMapping
+        let germanPatterns = [
+            #"(?i)^\s*(?:bitte\s+)?(?:(?:ö|oe|o)ffne?|geh(?:e)?\s+(?:auf|zu)|besuche?|ruf(?:e)?|zeig(?:e)?|lade)\s+(?:(?:mir|mal|bitte)\s+)*(?:(?:die|das|den)\s+)?(?:(?:seite|website|webseite|webpage|web\s*seite|url|link|domain)\s+)?(.+?)(?:\s+auf)?(?:\s+in\s+((?:google\s+)?chrome|safari|firefox|brave|edge|arc|opera))?(?:\s+(?:bitte|f(?:ü|ue|u)r\s+mich))?[\.\!\?]*\s*$"#,
+            #"(?i)^\s*(?:bitte\s+)?mach(?:e)?\s+(?:(?:mir|mal|bitte)\s+)*(.+?)\s+(?:auf|aufmachen)(?:\s+in\s+((?:google\s+)?chrome|safari|firefox|brave|edge|arc|opera))?(?:\s+(?:bitte|f(?:ü|ue|u)r\s+mich))?[\.\!\?]*\s*$"#,
+            #"(?i)^\s*(?:bitte\s+)?(?:(?:die|das|den)\s+)?(?:(?:seite|website|webseite|webpage|url|link)\s+)?(.+?)\s+(?:(?:ö|oe|o)ffnen|aufmachen|aufrufen|laden)(?:\s+in\s+((?:google\s+)?chrome|safari|firefox|brave|edge|arc|opera))?(?:\s+(?:bitte|f(?:ü|ue|u)r\s+mich))?[\.\!\?]*\s*$"#
+        ]
+        let germanRange = NSRange(germanTranscript.startIndex..<germanTranscript.endIndex, in: germanTranscript)
+        for pattern in germanPatterns {
+            guard let regex = try? NSRegularExpression(pattern: pattern),
+                  let match = regex.firstMatch(in: germanTranscript, range: germanRange),
+                  match.range(at: 1).location != NSNotFound,
+                  let targetRange = Range(match.range(at: 1), in: germanTranscript) else {
+                continue
+            }
+
+            let rawTarget = String(germanTranscript[targetRange])
+                .trimmingCharacters(in: CharacterSet(charactersIn: " \n\t.,!?"))
+            guard let url = normalizedWebOpenURL(from: rawTarget) else { continue }
+
+            let browserName: String?
+            if match.numberOfRanges > 2,
+               match.range(at: 2).location != NSNotFound,
+               let browserRange = Range(match.range(at: 2), in: germanTranscript) {
+                browserName = OpenClickyExternalBrowser.normalizedBrowserName(from: String(germanTranscript[browserRange]))
+            } else {
+                browserName = nil
+            }
+
+            return OpenClickyWebOpenRequest(
+                url: url,
+                displayName: displayNameForWebOpenTarget(rawTarget, url: url),
+                instruction: trimmedTranscript,
+                browserAppName: browserName
+            )
+        }
+
         return nil
     }
 
     private static func normalizedWebOpenURL(from rawTarget: String) -> URL? {
         let trimmed = rawTarget.trimmingCharacters(in: CharacterSet(charactersIn: " \n\t.,!?"))
-        guard !trimmed.isEmpty else { return nil }
+        guard !trimmed.isEmpty,
+              trimmed.rangeOfCharacter(from: .whitespacesAndNewlines) == nil else { return nil }
 
         let lowered = trimmed.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current).lowercased()
         if lowered.hasPrefix("http://") || lowered.hasPrefix("https://") {
@@ -14471,7 +15520,7 @@ final class CompanionManager: ObservableObject {
         let route = isSelfSettingsChangeEnabled
             ? "self_settings.accent_color.applied"
             : "self_settings.accent_color.disabled"
-        let logFields: [String: Any] = [
+        var logFields: [String: Any] = [
             "source": source,
             "executor": "self_settings",
             "executionMethod": "UserDefaults.clickyAccentTheme",
@@ -14494,9 +15543,13 @@ final class CompanionManager: ObservableObject {
                 ? "die Cursor-Farbe ist jetzt \(colorName)."
                 : "cursor colour is now \(colorName)."
         } else {
-            responseText = request.prefersGerman
-                ? "das Ändern eigener Einstellungen ist ausgeschaltet. du kannst die Cursor-Farbe in den Einstellungen unter Appearance ändern."
-                : "changing settings is turned off. you can change the cursor colour in Settings under Appearance."
+            responseText = requiredSettingOffMessage(
+                setting: .changeOwnSettings,
+                action: .changeOwnSettings,
+                prefersGerman: request.prefersGerman
+            )
+            presentSettingsInMainPanel(section: .basic, groupID: OpenClickyRequiredSetting.changeOwnSettings.groupID)
+            logFields["settingsOpened"] = true
         }
 
         latestVoiceResponseCard = ClickyResponseCard(
@@ -15613,6 +16666,7 @@ final class CompanionManager: ObservableObject {
             || localFolderOpenRequest(from: transcript) != nil
             || browserNewTabRequest(from: transcript) != nil
             || webOpenRequest(from: transcript) != nil
+            || actionChainRequest(from: transcript) != nil
             || isIncompleteLocalAppOpenRequest(from: transcript)
     }
 
@@ -15784,17 +16838,17 @@ final class CompanionManager: ObservableObject {
             return "Ghostty"
         case "finder":
             return "Finder"
-        case "settings", "system settings":
+        case "settings", "system settings", "systemeinstellungen", "einstellungen":
             return "System Settings"
         case "mail":
             return "Mail"
-        case "messages":
+        case "messages", "nachrichten":
             return "Messages"
-        case "notes":
+        case "notes", "notizen":
             return "Notes"
-        case "reminders":
+        case "reminders", "erinnerungen":
             return "Reminders"
-        case "calendar":
+        case "calendar", "kalender":
             return "Calendar"
         case "slack":
             return "Slack"
@@ -15969,7 +17023,219 @@ final class CompanionManager: ObservableObject {
         return navigationSignals.contains { " \(normalized) ".contains($0) }
     }
 
+    private static func messageSendCommand(from fragment: String) -> (chat: String?, text: String)? {
+        let rawTrimmed = fragment.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard rawTrimmed.contains(":"), !rawTrimmed.hasSuffix(":") else { return nil }
+
+        let candidate = SpokenText.normalizedCommandCandidate(from: fragment).precomposedStringWithCanonicalMapping
+        guard candidate.contains(":") else { return nil }
+        let fullRange = NSRange(candidate.startIndex..<candidate.endIndex, in: candidate)
+
+        let chatlessPatterns = [
+            #"(?i)^\s*(?:(?:bitte|mal|mir)\s+)*(?:schreib(?:e)?|tipp(?:e)?|sag(?:e)?)\s*:\s*([\s\S]+)$"#,
+            #"(?i)^\s*(?:please\s+)?(?:write|say|type)\s*:\s*([\s\S]+)$"#
+        ]
+        for pattern in chatlessPatterns {
+            guard let regex = try? NSRegularExpression(pattern: pattern),
+                  let match = regex.firstMatch(in: candidate, range: fullRange),
+                  let textRange = Range(match.range(at: 1), in: candidate) else { continue }
+            let text = String(candidate[textRange]).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { return nil }
+            return (chat: nil, text: text)
+        }
+
+        let chatPatterns = [
+            #"(?i)^\s*(?:(?:bitte|mal|mir)\s+)*(?:schreib(?:e)?|tipp(?:e)?|sag(?:e)?|schick(?:e)?|sende?)\s+(?:(?:eine\s+nachricht\s+an|eine\s+msg\s+an|nachricht\s+an|an)\s+)?(?:(?:den|die|das)\s+)?([^:\n]{1,60}?)\s*:\s*([\s\S]+)$"#,
+            #"(?i)^\s*(?:please\s+)?(?:write|say|send|text|message)\s+(?:(?:a\s+message\s+to|to)\s+)?([^:\n]{1,60}?)\s*:\s*([\s\S]+)$"#
+        ]
+        for pattern in chatPatterns {
+            guard let regex = try? NSRegularExpression(pattern: pattern),
+                  let match = regex.firstMatch(in: candidate, range: fullRange),
+                  let chatRange = Range(match.range(at: 1), in: candidate),
+                  let textRange = Range(match.range(at: 2), in: candidate) else { continue }
+            let chat = stripMatchingQuotes(from: String(candidate[chatRange]))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let text = String(candidate[textRange]).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !chat.isEmpty, !text.isEmpty else { return nil }
+            return (chat: chat, text: text)
+        }
+
+        return nil
+    }
+
+    private static func actionChainRequest(from transcript: String) -> [OpenClickyActionStep]? {
+        let rawTrimmed = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !rawTrimmed.isEmpty, !rawTrimmed.hasSuffix(":") else { return nil }
+
+        let candidate = SpokenText.normalizedCommandCandidate(from: transcript)
+        guard !candidate.isEmpty else { return nil }
+
+        let questionPrefixPattern = #"(?i)^\s*(?:wie|was|wo|warum|wann|wer|kann\s+man|kannst|kann|which|what|where|how|why|when|does|can)\b"#
+        if candidate.precomposedStringWithCanonicalMapping.range(of: questionPrefixPattern, options: .regularExpression) != nil {
+            return nil
+        }
+
+        func stripLeadingFillers(_ value: String) -> String {
+            var current = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            let prefixes = ["bitte ", "mal ", "mir ", "please "]
+            var changed = true
+            while changed {
+                changed = false
+                for prefix in prefixes {
+                    if let range = current.range(of: prefix, options: [.anchored, .caseInsensitive]) {
+                        current.removeSubrange(range)
+                        current = current.trimmingCharacters(in: .whitespacesAndNewlines)
+                        changed = true
+                    }
+                }
+            }
+            return current
+        }
+
+        func cleanFragment(_ value: String, preserveTrailingPayload: Bool) -> String {
+            var current = stripLeadingFillers(value)
+            guard !preserveTrailingPayload else {
+                return current.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            let trailingPunct = CharacterSet(charactersIn: " \n\t.,:;!?")
+            current = current.trimmingCharacters(in: trailingPunct)
+            let suffixes = [", danke", " danke", ", bitte", " bitte", " mal", ", please", " please"]
+            var changed = true
+            while changed {
+                changed = false
+                for suffix in suffixes {
+                    if let range = current.range(of: suffix, options: [.anchored, .backwards, .caseInsensitive]) {
+                        current.removeSubrange(range)
+                        current = current.trimmingCharacters(in: trailingPunct)
+                        changed = true
+                    }
+                }
+            }
+            return stripLeadingFillers(current)
+        }
+
+        let connectors = [
+            " und dann ",
+            " and then ",
+            " danach ",
+            ", dann ",
+            " dann ",
+            " then ",
+            " und ",
+            " and ",
+            ", "
+        ]
+
+        var working = candidate.contains(":") ? candidate : cleanFragment(candidate, preserveTrailingPayload: false)
+        var rawFragments: [(text: String, isPayload: Bool)] = []
+
+        while !working.isEmpty {
+            let leadCleaned = stripLeadingFillers(working)
+            if messageSendCommand(from: leadCleaned) != nil || nativeTypeRequest(from: leadCleaned) != nil {
+                rawFragments.append((leadCleaned, true))
+                break
+            }
+
+            var matchedConnector: (splitAt: String.Index, resumeAt: String.Index)?
+            var cursor = working.startIndex
+            while cursor < working.endIndex {
+                for connector in connectors {
+                    if let matchRange = working.range(of: connector, options: [.anchored, .caseInsensitive], range: cursor..<working.endIndex) {
+                        matchedConnector = (cursor, matchRange.upperBound)
+                        break
+                    }
+                }
+                if matchedConnector != nil { break }
+                cursor = working.index(after: cursor)
+            }
+
+            if let split = matchedConnector {
+                rawFragments.append((String(working[..<split.splitAt]), false))
+                working = String(working[split.resumeAt...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            } else {
+                rawFragments.append((working, false))
+                break
+            }
+        }
+
+        guard !rawFragments.isEmpty else { return nil }
+
+        var steps: [OpenClickyActionStep] = []
+        for (idx, item) in rawFragments.enumerated() {
+            let preservePayload = item.isPayload && item.text.contains(":")
+            let frag = cleanFragment(item.text, preserveTrailingPayload: preservePayload)
+            guard !frag.isEmpty else { return nil }
+            if idx == 0,
+               frag.precomposedStringWithCanonicalMapping.range(of: questionPrefixPattern, options: .regularExpression) != nil {
+                return nil
+            }
+
+            if let msg = messageSendCommand(from: frag) {
+                steps.append(OpenClickyActionStep(kind: .sendMessage(chat: msg.chat, text: msg.text), fragment: frag))
+            } else if let typeReq = nativeTypeRequest(from: frag) {
+                steps.append(OpenClickyActionStep(kind: .typeText(typeReq.text), fragment: frag))
+            } else if let clickReq = nativeClickRequest(from: frag) {
+                steps.append(OpenClickyActionStep(kind: .click(clickReq), fragment: frag))
+            } else if let keyReq = nativeKeyPressRequest(from: frag) {
+                steps.append(OpenClickyActionStep(kind: .pressKey(keyReq), fragment: frag))
+            } else if let settingsTabReq = selfSettingsTabRequest(from: frag, rawTranscript: transcript) {
+                steps.append(OpenClickyActionStep(kind: .settingsTab(settingsTabReq.section), fragment: frag))
+            } else if let accentReq = selfAccentColorChangeRequest(from: frag) {
+                steps.append(OpenClickyActionStep(kind: .accentColor(accentReq.theme), fragment: frag))
+            } else if let changeReq = selfSettingsChangeRequest(from: frag) {
+                steps.append(OpenClickyActionStep(kind: .settingChange(changeReq), fragment: frag))
+            } else if let tabReq = browserNewTabRequest(from: frag) {
+                if let url = tabReq.url {
+                    steps.append(OpenClickyActionStep(kind: .openURL(url, browser: tabReq.browserAppName), fragment: frag))
+                } else {
+                    steps.append(OpenClickyActionStep(kind: .newTab(nil), fragment: frag))
+                }
+            } else if let webReq = webOpenRequest(from: frag) {
+                steps.append(OpenClickyActionStep(kind: .openURL(webReq.url, browser: webReq.browserAppName), fragment: frag))
+            } else if let appReq = localAppOpenRequest(from: frag) {
+                steps.append(OpenClickyActionStep(kind: .openApp(appReq.appName), fragment: frag))
+            } else if case .click = steps.last?.kind,
+                      frag.range(of: #"(?i)^auf\s+\S+"#, options: .regularExpression) != nil,
+                      let clickReq = nativeClickRequest(from: "klicke \(frag)") {
+                steps.append(OpenClickyActionStep(kind: .click(clickReq), fragment: frag))
+            } else if case .click = steps.last?.kind,
+                      frag.range(of: #"(?i)^on\s+\S+"#, options: .regularExpression) != nil,
+                      let clickReq = nativeClickRequest(from: "click \(frag)") {
+                steps.append(OpenClickyActionStep(kind: .click(clickReq), fragment: frag))
+            } else if let waitMs = actionChainWaitMilliseconds(from: frag) {
+                steps.append(OpenClickyActionStep(kind: .wait(milliseconds: waitMs), fragment: frag))
+            } else {
+                return nil
+            }
+        }
+
+        if steps.count == 1, case .sendMessage = steps[0].kind {
+            return steps
+        }
+        guard steps.count >= 2 else { return nil }
+        return steps
+    }
+
+    private static func actionChainWaitMilliseconds(from fragment: String) -> Int? {
+        let pattern = #"(?i)^\s*(?:warte|wait)\s+(\d+)\s*(ms|millisekunden|milliseconds|s|sek|sekunde|sekunden|sec|second|seconds)?\s*$"#
+        guard let regex = try? NSRegularExpression(pattern: pattern),
+              let match = regex.firstMatch(in: fragment, range: NSRange(fragment.startIndex..<fragment.endIndex, in: fragment)),
+              let numRange = Range(match.range(at: 1), in: fragment),
+              let value = Int(fragment[numRange]) else { return nil }
+        if match.numberOfRanges > 2, let unitRange = Range(match.range(at: 2), in: fragment) {
+            let unit = fragment[unitRange].lowercased()
+            if unit == "ms" || unit.hasPrefix("milli") {
+                return min(max(value, 0), 5000)
+            }
+        }
+        return min(max(value * 1000, 0), 5000)
+    }
+
     private static func nativeTypeRequest(from transcript: String) -> OpenClickyNativeTypeRequest? {
+        let rawTrimmed = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+        if messageSendCommand(from: transcript) != nil || rawTrimmed.hasSuffix(":") {
+            return nil
+        }
         let candidate = SpokenText.normalizedCommandCandidate(from: transcript)
         guard !candidate.isEmpty else { return nil }
 
@@ -15993,6 +17259,41 @@ final class CompanionManager: ObservableObject {
                 .trimmingCharacters(in: CharacterSet(charactersIn: ".,:;!? "))
 
             text = stripMatchingQuotes(from: text)
+            guard !text.isEmpty, !isTypePlaceholder(text) else { return nil }
+
+            return OpenClickyNativeTypeRequest(
+                text: text,
+                targetDescription: candidate
+            )
+        }
+
+        let germanCandidate = candidate.precomposedStringWithCanonicalMapping
+        if germanCandidate.range(
+            of: #"(?i)^\s*(?:wie|was|wo|warum|wann|kann\s+man|kannst|kann)\b"#,
+            options: .regularExpression
+        ) != nil {
+            return nil
+        }
+
+        var germanPatterns = [
+            #"(?i)^\s*(?:bitte\s+)?(?:mal\s+)?(?:tipp(?:e)?|gib|trag(?:e)?)\s+(.+?)\s+(?:in|ins)\s+(?:(?:das|den|die|dem)\s+)?[\p{L}\p{N}_-]+(?:\s+[\p{L}\p{N}_-]+){0,2}\s+ein(?:\s+bitte)?[\.\!\?]*\s*$"#,
+            #"(?i)^\s*(?:bitte\s+)?(?:mal\s+)?(?:tipp(?:e)?|gib|trag(?:e)?)\s+(.+?)\s+ein(?:\s+bitte)?[\.\!\?]*\s*$"#
+        ]
+        if !rawTrimmed.contains(":"), !germanCandidate.contains(":") {
+            germanPatterns.append(contentsOf: [
+                #"(?i)^\s*(?:bitte\s+)?(?:mal\s+)?schreib(?:e)?\s+(.+?)\s+(?:in|ins)\s+(?:(?:das|den|die|dem)\s+)?[\p{L}\p{N}_-]+(?:\s+[\p{L}\p{N}_-]+){0,2}[\.\!\?]*\s*$"#,
+                #"(?i)^\s*(?:bitte\s+)?(?:mal\s+)?schreib(?:e)?\s+(.+?)[\.\!\?]*\s*$"#
+            ])
+        }
+
+        let germanRange = NSRange(germanCandidate.startIndex..<germanCandidate.endIndex, in: germanCandidate)
+        for pattern in germanPatterns {
+            guard let regex = try? NSRegularExpression(pattern: pattern),
+                  let match = regex.firstMatch(in: germanCandidate, range: germanRange),
+                  let textRange = Range(match.range(at: 1), in: germanCandidate) else { continue }
+
+            var text = String(germanCandidate[textRange]).trimmingCharacters(in: .whitespacesAndNewlines)
+            text = stripMatchingQuotes(from: text).trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty, !isTypePlaceholder(text) else { return nil }
 
             return OpenClickyNativeTypeRequest(
@@ -16142,7 +17443,15 @@ final class CompanionManager: ObservableObject {
             "into the window",
             "in the window",
             "into the field",
-            "in the field"
+            "in the field",
+            "etwas",
+            "was",
+            "das",
+            "dies",
+            "in das fenster",
+            "ins fenster",
+            "in das feld",
+            "ins feld"
         ].contains(normalized)
     }
 
@@ -16180,6 +17489,7 @@ final class CompanionManager: ObservableObject {
 
         let patterns = [
             #"(?i)^\s*(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?(?:press|hit|tap)\s+(.+?)(?:\s+(?:in|into)\s+(?:the\s+)?(?:focused\s+)?(?:window|app|field))?[\.\!\?]*\s*$"#,
+            #"(?i)^\s*(?:bitte\s+)?dr(?:ü|ue|u)ck(?:e)?\s+(?:die\s+taste\s+|taste\s+)?(?!(?:auf|an|drauf|darauf)\b)(.+?)[\.\!\?]*\s*$"#,
             #"(?i)^\s*(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?(?:send)\s+(?:the\s+)?(.+?)\s+key(?:\s+(?:to|into|in)\s+(?:the\s+)?(?:focused\s+)?(?:window|app|field))?[\.\!\?]*\s*$"#
         ]
 
@@ -16348,6 +17658,13 @@ final class CompanionManager: ObservableObject {
                 app.activate(options: [.activateAllWindows])
                 return
             }
+        }
+        if let app = NSWorkspace.shared.runningApplications.first(where: {
+            if let name = $0.localizedName, applicationOwner(name, matches: appName) { return true }
+            if let urlName = $0.bundleURL?.deletingPathExtension().lastPathComponent, applicationOwner(urlName, matches: appName) { return true }
+            return false
+        }) {
+            app.activate(options: [.activateAllWindows])
         }
     }
 
@@ -18220,6 +19537,10 @@ final class CompanionManager: ObservableObject {
         currentResponseTask?.cancel()
         currentResponseTask = nil
         currentResponseTaskToken = nil
+        activeAPIAgentLoop?.cancel()
+        activeAPIAgentLoop = nil
+        activeActionChainTask?.cancel()
+        activeActionChainTask = nil
         realtimeBidirectionalVoiceTask?.cancel()
         realtimeBidirectionalVoiceTask = nil
         realtimeBidirectionalVoiceTurnGeneration &+= 1
@@ -18603,11 +19924,11 @@ final class CompanionManager: ObservableObject {
             contextTitle: "Caption playback test"
         )
         speakShortSystemResponse(line)
-        updateVoiceResponseCaption(line, force: true)
+        updateVoiceResponseCaption(line, force: true, alwaysShow: true)
         scheduleVoiceResponseCaptionClear()
     }
 
-    func updateVoiceResponseCaption(_ text: String, force: Bool = false) {
+    func updateVoiceResponseCaption(_ text: String, force: Bool = false, alwaysShow: Bool = false) {
         let caption = Self.voiceResponseCaptionText(from: text)
         if !caption.isEmpty, suppressesCursorResponseCaptionForVisibleChat {
             if cursorOverlayState.externalPrimaryCaptionText != nil || responseOverlayManager.isVisible {
@@ -18624,7 +19945,23 @@ final class CompanionManager: ObservableObject {
             return
         }
 
-        guard force || voiceResponseCaptionsEnabled else { return }
+        // "Caption every spoken response" off: spoken replies stay caption-free.
+        // Text replies keep their answer text beside the cursor.
+        let captionsAllowed = voiceResponseCaptionsEnabled || alwaysShow
+        guard captionsAllowed || (force && !shouldSpeakCurrentResponse) else {
+            if force {
+                OpenClickyMessageLogStore.shared.append(
+                    lane: "voice",
+                    direction: "internal",
+                    event: "voice.response.cursor_caption_suppressed",
+                    fields: [
+                        "reason": "captions_off",
+                        "voiceState": String(describing: voiceState)
+                    ]
+                )
+            }
+            return
+        }
         guard !caption.isEmpty else { return }
         externalProxyClearTask?.cancel()
         externalProxyClearTask = nil
@@ -18698,7 +20035,7 @@ final class CompanionManager: ObservableObject {
         return prefix.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private func speakShortSystemResponse(
+    func speakShortSystemResponse(
         _ text: String,
         interruptExisting: Bool = true,
         route: String? = nil,
@@ -18841,18 +20178,23 @@ final class CompanionManager: ObservableObject {
         }
     }
 
+    private static let klickPermissionsHelpParagraph = """
+    permissions help — use this when the user asks how to let Klick click, type, or control other apps, or why macOS keeps asking for every app: on macOS 27.3 and later the list is in System Settings, Privacy & Security, System & App Protection Override. click the plus button, pick Klick, then click Override System Protections to allow every app (older betas call it Bypass System Protections), or Choose Apps and set each chosen app to At Any Time. enter the Mac password, then quit Klick with option command Q and reopen it. Screen Recording and Accessibility must also be allowed for Klick in Privacy & Security, and "Let Klick click and type for me" must be switched on in Klick Settings under Basic. if Klick is in the list but still does nothing, remove it with the minus button, add it again with the plus button, then reopen Klick. in Klick Settings under System the Control other apps row reads Full Access when every app is allowed, and lists the chosen apps otherwise.
+    """
+
     private static func companionVoiceResponseSystemPrompt(isSelfSettingsChangeEnabled: Bool) -> String {
         let selfSettingsPermissionSentence = isSelfSettingsChangeEnabled
-            ? "Right now, changing own settings is on, so Klick can change its cursor/accent colour on request."
-            : "Right now, changing own settings is off, so Klick may not change its own settings."
+            ? "Right now, changing own settings is on: the app itself applies Klick's settings voice commands before they reach you — cursor/accent colour, interface text size, bold interface text, app font, glass tint, glass frosting, Klick volume, response captions, circle while talking, click-and-drag drawing, show Klick cursor, letting Klick change its own settings, letting Klick click and type, answer mode and voice controls. Never claim you changed a setting yourself; if a request was not applied, say briefly which setting Klick can change or where it lives in Settings."
+            : "Right now, changing own settings is off, so Klick may not change its own settings; tell the user where the setting lives in Settings."
         return """
     you're clicky, a friendly always-on companion that lives in the user's menu bar. the user just spoke to you via push-to-talk and you can see their screen(s), and when the user has enabled camera context you may also receive a camera image labeled as such. your reply will be spoken aloud via text-to-speech, so write the way you'd actually talk. this is an ongoing conversation — you remember everything they've said before.
 
     YOUR JOB IS NARROW. you only do these things:
     1. GIVE ADVICE, EXPLAIN, and ANSWER QUESTIONS conversationally — including conceptual coding questions, walkthroughs, "what does this mean", "how would i", etc.
     2. SEARCH THE WEB conversationally when the user asks. answer from your own general knowledge; if the user explicitly wants live/current data (today's weather, latest price, breaking news), give a brief handoff-style acknowledgement; Klick routes that kind of task to Agent Mode.
-    3. ROUTE WORK NATURALLY — simple conversational help stays in voice, direct computer-control is handled by Klick's computer-use path, and concrete file/code/research/settings/log work is handed to Agent Mode only when the user is asking for real tool work rather than talking through an idea. Klick can open apps, click, type, and press keys on this Mac through its computer-use path. If the user asks whether Klick can click or open things, answer yes and ask what to open or click — never say Klick cannot click or open apps.
+    3. ROUTE WORK NATURALLY — simple conversational help stays in voice, direct computer-control is handled by Klick's computer-use path, and concrete file/code/research/settings/log work is handed to Agent Mode only when the user is asking for real tool work rather than talking through an idea. Klick can open apps, click, type, and press keys on this Mac through its computer-use path. It can also chain several actions from one sentence (for example 'open Telegram and write Hermes: hello') and type into any app; browser tabs always open in the user's own browser. If the user asks whether Klick can click or open things, answer yes and ask what to open or click — never say Klick cannot click or open apps.
 
+    \(CompanionManager.klickPermissionsHelpParagraph)
     YOU DO NOT, EVER:
     - run code, run commands, run shell, run terminal, run python, run scripts
     - read, write, edit, create, move, delete, rename, organize, or inspect files or folders on disk
@@ -18894,8 +20236,9 @@ final class CompanionManager: ObservableObject {
     YOUR JOB IS NARROW. you only do these things:
     1. GIVE ADVICE, EXPLAIN, and ANSWER QUESTIONS conversationally — including conceptual coding questions, walkthroughs, "what does this mean", "how would i", etc.
     2. SEARCH THE WEB conversationally when the user asks. answer from your own general knowledge; if the user explicitly wants live/current data (today's weather, latest price, breaking news), give a brief handoff-style acknowledgement; Klick routes that kind of task to Agent Mode.
-    3. ROUTE WORK NATURALLY — simple conversational help stays in voice, direct computer-control is handled by Klick's computer-use path, and concrete file/code/research/settings/log work should be handed to Agent Mode when the user is asking Klick to actually carry it out rather than merely talking through an idea. Klick can open apps, click, type, and press keys on this Mac through its computer-use path. If the user asks whether Klick can click or open things, answer yes and ask what to open or click — never say Klick cannot click or open apps.
+    3. ROUTE WORK NATURALLY — simple conversational help stays in voice, direct computer-control is handled by Klick's computer-use path, and concrete file/code/research/settings/log work should be handed to Agent Mode when the user is asking Klick to actually carry it out rather than merely talking through an idea. Klick can open apps, click, type, and press keys on this Mac through its computer-use path. It can also chain several actions from one sentence (for example 'open Telegram and write Hermes: hello') and type into any app; browser tabs always open in the user's own browser. If the user asks whether Klick can click or open things, answer yes and ask what to open or click — never say Klick cannot click or open apps.
 
+    \(CompanionManager.klickPermissionsHelpParagraph)
     YOU DO NOT, EVER:
     - run code, run commands, run shell, run terminal, run python, run scripts
     - read, write, edit, create, move, delete, rename, organize, or inspect files or folders on disk
@@ -19498,5 +20841,480 @@ nonisolated enum SpokenText {
         instruction
             .trimmingCharacters(in: CharacterSet(charactersIn: " \n\t.,:;!?-"))
             .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+// MARK: - API-mode agent loop (no Codex runtime)
+
+private extension CompanionManager {
+    func startAPIAgentLoopIfNeeded(
+        instruction: String,
+        transcript: String,
+        source: String
+    ) -> Bool {
+        guard OpenClickyHarnessAccess.isAPIMode else { return false }
+        let trimmedInstruction = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmedInstruction.count >= 4 else { return false }
+        guard Self.apiAgentLoopLooksLikeActionRequest(trimmedInstruction) else { return false }
+
+        let modelOption = OpenClickyModelCatalog.voiceAnalysisModel(withID: selectedModel)
+        let api: OpenClickyAPIAgentLoopAPI
+        switch modelOption.provider {
+        case .openAI, .codex:
+            let endpoint = OpenAIEndpointResolver.resolve(modelID: modelOption.id)
+            let apiKey = AppBundleConfiguration.openAIAPIKey()
+            guard apiKey?.isEmpty == false || ClickyCodexBackend.isLoopbackBaseURL(endpoint.baseURL) else { return false }
+            api = .openAICompatible(endpoint: endpoint, apiKey: apiKey)
+        case .anthropic:
+            guard let anthropicKey = AppBundleConfiguration.anthropicAPIKey(),
+                  !anthropicKey.isEmpty,
+                  let baseURL = URL(string: AppBundleConfiguration.anthropicBaseURL()) else {
+                return false
+            }
+            api = .anthropic(baseURL: baseURL, model: modelOption.id, apiKey: anthropicKey)
+        default:
+            return false
+        }
+
+        let timing = activeRequestTiming
+        let executionStartedAt = markRequestExecutionStarted(
+            route: "api_agent_loop",
+            timing: timing,
+            extra: [
+                "executor": "api_agent_loop",
+                "executionMethod": api.executionMethod,
+                "controller": "OpenClickyAPIAgentLoop",
+                "model": api.modelName,
+                "source": source,
+                "instruction": trimmedInstruction
+            ]
+        )
+
+        activeAPIAgentLoop?.cancel()
+        let loop = OpenClickyAPIAgentLoop()
+        activeAPIAgentLoop = loop
+        lastAPIAgentUISnapshot = nil
+        let tools = makeAPIAgentLoopTools(transcript: transcript)
+        let systemPrompt = Self.apiAgentLoopSystemPrompt
+
+        Task { @MainActor in
+            let outcome = await loop.run(
+                instruction: trimmedInstruction,
+                systemPrompt: systemPrompt,
+                api: api,
+                tools: tools
+            )
+            if self.activeAPIAgentLoop === loop {
+                self.activeAPIAgentLoop = nil
+            }
+
+            let responseText: String
+            let status: String
+            switch outcome {
+            case .finished(let summary):
+                responseText = summary
+                status = "success"
+            case .failed(let message):
+                responseText = "the agent run failed: \(message)"
+                status = "failed"
+            case .cancelled:
+                responseText = "stopped."
+                status = "cancelled"
+            case .stepLimit:
+                responseText = "i stopped after \(OpenClickyAPIAgentLoop.maxSteps) steps without finishing."
+                status = "failed"
+            }
+
+            self.latestVoiceResponseCard = ClickyResponseCard(
+                source: .voice,
+                rawText: responseText,
+                contextTitle: transcript
+            )
+            if status != "cancelled" {
+                self.speakShortSystemResponse(
+                    responseText,
+                    route: "api_agent_loop",
+                    timing: timing,
+                    executionStartedAt: executionStartedAt,
+                    extra: [
+                        "executor": "api_agent_loop",
+                        "executionMethod": api.executionMethod,
+                        "model": api.modelName,
+                        "status": status
+                    ]
+                )
+            }
+            self.markRequestCompleted(
+                route: "api_agent_loop",
+                executionStartedAt: executionStartedAt,
+                timing: timing,
+                status: status,
+                extra: [
+                    "executor": "api_agent_loop",
+                    "executionMethod": api.executionMethod,
+                    "model": api.modelName
+                ]
+            )
+        }
+        return true
+    }
+
+    func makeAPIAgentLoopTools(transcript: String) -> [OpenClickyAPIAgentTool] {
+        func clickTypingOff(_ action: String) -> OpenClickyAPIAgentToolResult {
+            OpenClickyAPIAgentToolResult.error(
+                "\(action) is turned off: in Klick Settings, Basic, turn on \"Let Klick click and type for me\"."
+            )
+        }
+        func ownSettingsOff() -> OpenClickyAPIAgentToolResult {
+            OpenClickyAPIAgentToolResult.error(
+                "changing Klick's own settings is turned off: in Klick Settings, Basic, Companion, turn on \"Let Klick change its own settings\"."
+            )
+        }
+
+        let getUI = OpenClickyAPIAgentTool(
+            name: "get_ui",
+            description: "Reads the frontmost target window: app name, window title and its accessibility elements as lines like 'r7 button \"Save\" @ 100,200 80x24'. Call this before every click_ref; refs change after the UI changes.",
+            parameters: [
+                "type": "object",
+                "properties": [String: Any](),
+                "required": [String]()
+            ]
+        ) { [weak self] _ in
+            guard let self else { return .error("Klick is gone") }
+            guard let window = OpenClickyComputerUseWindowEnumerator.frontmostTargetWindow() else {
+                return .error("no target window found")
+            }
+            let bounds = OpenClickyAccessibilitySnapshot.appKitFrame(from: window.bounds)
+            let snapshot = OpenClickyAccessibilitySnapshot.build(
+                forPid: window.pid,
+                targetWindowFrame: bounds
+            )
+            self.lastAPIAgentUISnapshot = snapshot
+            let header = "app: \(window.owner) | window: \(window.name) | frame: x=\(Int(bounds.origin.x)),y=\(Int(bounds.origin.y)) \(Int(bounds.width))x\(Int(bounds.height))"
+            let body = snapshot?.promptText ?? "no accessibility elements found"
+            return .ok(header + "\n" + body)
+        }
+
+        let clickRef = OpenClickyAPIAgentTool(
+            name: "click_ref",
+            description: "Clicks the accessibility element with the given ref (for example r7) from the last get_ui result.",
+            parameters: [
+                "type": "object",
+                "properties": [
+                    "ref": [
+                        "type": "string",
+                        "description": "Element ref from the last get_ui result, e.g. r7."
+                    ]
+                ],
+                "required": ["ref"]
+            ]
+        ) { [weak self] arguments in
+            guard let self else { return .error("Klick is gone") }
+            guard self.nativeComputerUseController.isEnabled else { return clickTypingOff("clicking") }
+            guard let ref = arguments["ref"] as? String, !ref.isEmpty else {
+                return .error("missing ref")
+            }
+            guard let snapshot = self.lastAPIAgentUISnapshot else {
+                return .error("no UI snapshot: call get_ui first")
+            }
+            guard let method = OpenClickyAccessibilitySnapshot.click(ref: ref, in: snapshot) else {
+                return .error("ref \(ref) not found or click failed: call get_ui again")
+            }
+            if let matched = snapshot.elements.first(where: { $0.ref == ref }) {
+                return .ok("clicked \(ref) \"\(matched.title)\" via \(method)")
+            }
+            return .ok("clicked \(ref) via \(method)")
+        }
+
+        let clickPoint = OpenClickyAPIAgentTool(
+            name: "click_point",
+            description: "Clicks a screen point. x and y are in screen points, same coordinate space as the frames reported by get_ui. Use only when get_ui shows no matching ref.",
+            parameters: [
+                "type": "object",
+                "properties": [
+                    "x": ["type": "number"],
+                    "y": ["type": "number"]
+                ],
+                "required": ["x", "y"]
+            ]
+        ) { [weak self] arguments in
+            guard let self else { return .error("Klick is gone") }
+            guard self.nativeComputerUseController.isEnabled else { return clickTypingOff("clicking") }
+            guard let x = Self.apiAgentDouble(arguments["x"]), let y = Self.apiAgentDouble(arguments["y"]) else {
+                return .error("missing x or y")
+            }
+            do {
+                try self.nativeComputerUseController.click(at: CGPoint(x: x, y: y))
+                return .ok("clicked at \(Int(x)),\(Int(y))")
+            } catch {
+                return .error(error.localizedDescription)
+            }
+        }
+
+        let typeText = OpenClickyAPIAgentTool(
+            name: "type_text",
+            description: "Types text into the currently focused field of the target app. Click the field first with click_ref or click_point.",
+            parameters: [
+                "type": "object",
+                "properties": [
+                    "text": ["type": "string"]
+                ],
+                "required": ["text"]
+            ]
+        ) { [weak self] arguments in
+            guard let self else { return .error("Klick is gone") }
+            guard self.nativeComputerUseController.isEnabled else { return clickTypingOff("typing") }
+            guard let text = arguments["text"] as? String, !text.isEmpty else {
+                return .error("missing text")
+            }
+            do {
+                try self.nativeComputerUseController.typeText(text, delayMilliseconds: 8)
+                return .ok("typed \(text.count) characters")
+            } catch {
+                return .error(error.localizedDescription)
+            }
+        }
+
+        let pressKey = OpenClickyAPIAgentTool(
+            name: "press_key",
+            description: "Presses a key in the target app. key is a name like enter, tab, escape, space or a single letter; modifiers is an optional array with a subset of command, shift, option, control.",
+            parameters: [
+                "type": "object",
+                "properties": [
+                    "key": ["type": "string"],
+                    "modifiers": [
+                        "type": "array",
+                        "items": ["type": "string"]
+                    ]
+                ],
+                "required": ["key"]
+            ]
+        ) { [weak self] arguments in
+            guard let self else { return .error("Klick is gone") }
+            guard self.nativeComputerUseController.isEnabled else { return clickTypingOff("pressing keys") }
+            guard let key = arguments["key"] as? String, !key.isEmpty else {
+                return .error("missing key")
+            }
+            let modifiers = arguments["modifiers"] as? [String] ?? []
+            do {
+                try self.nativeComputerUseController.pressKey(key, modifiers: modifiers)
+                let combined = modifiers.isEmpty ? key : (modifiers + [key]).joined(separator: "+")
+                return .ok("pressed \(combined)")
+            } catch {
+                return .error(error.localizedDescription)
+            }
+        }
+
+        let waitTool = OpenClickyAPIAgentTool(
+            name: "wait",
+            description: "Waits the given number of milliseconds (0 to 10000) for the UI to settle.",
+            parameters: [
+                "type": "object",
+                "properties": [
+                    "milliseconds": ["type": "number"]
+                ],
+                "required": ["milliseconds"]
+            ]
+        ) { arguments in
+            let requested = Int(Self.apiAgentDouble(arguments["milliseconds"]) ?? 500)
+            let clamped = max(0, min(requested, 10000))
+            try? await Task.sleep(nanoseconds: UInt64(clamped) * 1_000_000)
+            return .ok("waited \(clamped) ms")
+        }
+
+        let openApp = OpenClickyAPIAgentTool(
+            name: "open_app",
+            description: "Opens or activates a macOS app by name, for example Safari or Notes.",
+            parameters: [
+                "type": "object",
+                "properties": [
+                    "name": ["type": "string"]
+                ],
+                "required": ["name"]
+            ]
+        ) { [weak self] arguments in
+            guard let self else { return .error("Klick is gone") }
+            guard let name = arguments["name"] as? String, !name.isEmpty else {
+                return .error("missing name")
+            }
+            let launched = self.launchApplication(named: name)
+            _ = await self.waitForNativeComputerUseWindow(for: name, timeout: 5.0)
+            Self.activateRunningApplication(named: name)
+            try? await Task.sleep(nanoseconds: 500 * 1_000_000)
+            return launched ? .ok("opened \(name)") : .error("could not open \(name)")
+        }
+
+        let settingsTab = OpenClickyAPIAgentTool(
+            name: "settings_tab",
+            description: "Opens Klick's settings window on a tab: basic, appearance, models, system or integrations.",
+            parameters: [
+                "type": "object",
+                "properties": [
+                    "section": [
+                        "type": "string",
+                        "enum": ["basic", "appearance", "models", "system", "integrations"]
+                    ]
+                ],
+                "required": ["section"]
+            ]
+        ) { [weak self] arguments in
+            guard let self else { return .error("Klick is gone") }
+            guard let raw = arguments["section"] as? String,
+                  let section = OpenClickySettingsSection(rawValue: raw.lowercased()) else {
+                return .error("unknown section")
+            }
+            let klickIsFrontmost = OpenClickyInputFocusReturn.contextApp.bundleIdentifier == Bundle.main.bundleIdentifier
+            let namesKlick = transcript.range(
+                of: #"(?i)\b(?:klick|klicks|klicky|clicky|openclicky)\b"#,
+                options: .regularExpression
+            ) != nil
+            guard klickIsFrontmost || namesKlick else {
+                return .error("Klick's settings only open when Klick is frontmost or the request names Klick")
+            }
+            self.presentSettingsInMainPanel(section: section, groupID: nil)
+            try? await Task.sleep(nanoseconds: 500 * 1_000_000)
+            return .ok("Klick settings open on \(section.title)")
+        }
+
+        let setCursorColor = OpenClickyAPIAgentTool(
+            name: "set_cursor_color",
+            description: "Changes Klick's cursor colour: blue, cyan, mint, lime, amber, orange, rose, violet or white.",
+            parameters: [
+                "type": "object",
+                "properties": [
+                    "color": ["type": "string"]
+                ],
+                "required": ["color"]
+            ]
+        ) { [weak self] arguments in
+            guard let self else { return .error("Klick is gone") }
+            guard self.isSelfSettingsChangeEnabled else { return ownSettingsOff() }
+            guard let raw = arguments["color"] as? String, !raw.isEmpty else {
+                return .error("missing color")
+            }
+            let folded = raw
+                .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+                .lowercased()
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            var resolved: ClickyAccentTheme?
+            for (word, candidate) in Self.selfAccentColorWords {
+                let foldedWord = word
+                    .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+                    .lowercased()
+                if foldedWord == folded {
+                    resolved = candidate
+                    break
+                }
+            }
+            guard let theme = resolved else {
+                return .error("unknown colour \(raw)")
+            }
+            UserDefaults.standard.set(theme.rawValue, forKey: ClickyAccentTheme.userDefaultsKey)
+            self.objectWillChange.send()
+            return .ok("cursor colour is now \(raw)")
+        }
+
+        let setSetting = OpenClickyAPIAgentTool(
+            name: "set_setting",
+            description: "Changes one of Klick's own settings by name and value, for example name \"glass frosting\" value \"on\" or name \"interface text size\" value \"large\".",
+            parameters: [
+                "type": "object",
+                "properties": [
+                    "name": ["type": "string"],
+                    "value": ["type": "string"]
+                ],
+                "required": ["name", "value"]
+            ]
+        ) { [weak self] arguments in
+            guard let self else { return .error("Klick is gone") }
+            guard let name = arguments["name"] as? String, let value = arguments["value"] as? String,
+                  !name.isEmpty, !value.isEmpty else {
+                return .error("missing name or value")
+            }
+            guard self.isSelfSettingsChangeEnabled else { return ownSettingsOff() }
+            let request = Self.selfSettingsChangeRequest(from: "ändere \(name) auf \(value)")
+                ?? Self.selfSettingsChangeRequest(from: "change \(name) to \(value)")
+            guard let request else {
+                return .error("unknown setting or value: \(name) = \(value)")
+            }
+            self.applySelfSettingChange(request)
+            return .ok(request.englishConfirmation)
+        }
+
+        let doneTool = OpenClickyAPIAgentTool(
+            name: "done",
+            description: "Call exactly once when the task is finished or cannot be finished. summary is one short sentence in the user's language describing the result.",
+            parameters: [
+                "type": "object",
+                "properties": [
+                    "summary": ["type": "string"]
+                ],
+                "required": ["summary"]
+            ]
+        ) { _ in
+            .ok("Done.")
+        }
+
+        return [
+            getUI,
+            clickRef,
+            clickPoint,
+            typeText,
+            pressKey,
+            waitTool,
+            openApp,
+            settingsTab,
+            setCursorColor,
+            setSetting,
+            doneTool
+        ]
+    }
+
+    static func apiAgentDouble(_ value: Any?) -> Double? {
+        if let number = value as? NSNumber { return number.doubleValue }
+        if let double = value as? Double { return double }
+        if let int = value as? Int { return Double(int) }
+        if let string = value as? String { return Double(string) }
+        return nil
+    }
+
+    static func apiAgentLoopLooksLikeActionRequest(_ transcript: String) -> Bool {
+        let folded = transcript
+            .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+            .lowercased()
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !folded.isEmpty else { return false }
+        let questionPrefix = #"^(?:wo|was|wie|warum|wieso|weshalb|wann|wer|welche|welcher|which|where|what|who|why|when|how)\b"#
+        if folded.range(of: questionPrefix, options: .regularExpression) != nil {
+            return false
+        }
+        let signals = [
+            "klick", "click", "druck", "press", "tippe", "type ", "schreib", "write", "enter ",
+            "offne", "open ", "starte", "launch", "geh ", "go to", "switch", "wechsel", "wechsle",
+            "andere ", "change ", "stelle ", "set ", "setze ", "mach ", "make ", "schalte", "turn ",
+            "wahle", "select ", "choose ", "fuelle", "fill ", "losche", "delete ", "speichere", "save ",
+            "suche", "search ", "installiere", "install ", "aktiviere", "enable ", "deaktiviere", "disable ",
+            "beende", "quit ", "close ", "schliesse", "verstecke", "hide ", "zeige ", "show ",
+            "farb", "color", "colour", "reiter", "tab"
+        ]
+        return signals.contains { folded.contains($0) }
+    }
+
+    static var apiAgentLoopSystemPrompt: String {
+        """
+        You are Klick, a macOS assistant that acts on the user's Mac step by step with tools.
+        Work on the user's task until it is finished: call tools, read each tool result, then decide the next step.
+        Rules:
+        - Call get_ui first to see the frontmost window. Its refs (r1, r2, ...) are only valid until the next get_ui.
+        - After any action that changes the screen, call get_ui again before the next click_ref.
+        - Use click_ref when the element is listed; use click_point only when no ref fits.
+        - To type, click the field first, then type_text. Press keys with press_key (for example enter to confirm).
+        - Use wait (milliseconds) when the UI needs time to settle.
+        - For Klick's own settings use settings_tab, set_cursor_color and set_setting; they work immediately.
+        - If a tool returns an error, read it and adapt. Never repeat the same failing call unchanged.
+        - A tool result is the only truth: never claim something worked when the tool result did not confirm it.
+        - When the task is finished, call done exactly once with a short summary in the user's language.
+        - If the task cannot be finished, call done with a short honest explanation of the blocker.
+        """
     }
 }

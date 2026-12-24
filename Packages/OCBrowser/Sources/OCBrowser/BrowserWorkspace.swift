@@ -37,18 +37,6 @@ public final class OpenClickyBrowserWorkspaceWindowManager {
         NSApp.activate(ignoringOtherApps: true)
     }
 
-    public func openNewTab(url: URL? = nil, delegate: BrowserWorkspaceAgentDelegate) {
-        if window == nil {
-            let model = OpenClickyBrowserWorkspaceModel(initialURL: url, delegate: delegate)
-            self.model = model
-            window = makeWindow(model: model)
-        } else {
-            model?.openTab(initialURL: url)
-        }
-        window?.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
-    }
-
     public func close() {
         window?.close()
     }
@@ -1349,11 +1337,7 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
     }
 
     func addTab() {
-        openTab(initialURL: nil)
-    }
-
-    func openTab(initialURL: URL?) {
-        let tab = OpenClickyBrowserTab(initialURL: initialURL)
+        let tab = OpenClickyBrowserTab(initialURL: nil)
         tabs.append(tab)
         activateTab(tab.id)
     }

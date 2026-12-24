@@ -67,7 +67,7 @@ enum OpenClickyInputActivation {
         if wasHidden {
             NSApp.unhide(nil)
         }
-        NSApp.activate(ignoringOtherApps: true)
+        OpenClickySelfActivation.activateFromInside("restore_input_activation")
         print("[OpenClicky][Input] restored activation (hidden: \(wasHidden))")
     }
 }
@@ -86,18 +86,48 @@ enum OpenClickyInputFocusReturn {
     }
 
     private(set) static var pendingApp: PendingApp?
+    /// The app that was frontmost before Klick took focus; survives `clear()`.
+    private(set) static var returnApp: PendingApp?
+
+    /// While the guided tour runs Klick keeps the focus: a tour step that closes
+    /// its own notch or window must not hand the user over to another app.
+    private static var isKlickTourRunning: Bool {
+        CompanionAppDelegate.shared?.isKlickTourActive == true
+    }
+
+    /// Forgets every remembered return target when the guided tour starts or ends,
+    /// so an app visited during the tour never pulls focus back.
+    static func resetForKlickTour() {
+        pendingApp = nil
+        returnApp = nil
+    }
 
     /// Called right before Klick activates itself only to take input. Only a
     /// foreign frontmost app is remembered; when Klick is already front (the
     /// submit path calls restore() again) the remembered app stays.
     static func rememberForeignFrontmostApp() {
+        guard !isKlickTourRunning else { return }
         guard let front = NSWorkspace.shared.frontmostApplication,
               let bundleIdentifier = front.bundleIdentifier,
               bundleIdentifier != Bundle.main.bundleIdentifier else { return }
-        pendingApp = PendingApp(
+        let remembered = PendingApp(
             bundleIdentifier: bundleIdentifier,
             name: front.localizedName ?? bundleIdentifier,
             pid: front.processIdentifier
+        )
+        pendingApp = remembered
+        returnApp = remembered
+    }
+
+    /// Notes that a foreign app is now frontmost.
+    static func noteForeignAppActive(bundleIdentifier: String, name: String, pid: pid_t) {
+        guard bundleIdentifier != Bundle.main.bundleIdentifier else { return }
+        guard !isKlickTourRunning else { return }
+        pendingApp = nil
+        returnApp = PendingApp(
+            bundleIdentifier: bundleIdentifier,
+            name: name,
+            pid: pid
         )
     }
 
@@ -137,18 +167,23 @@ enum OpenClickyInputFocusReturn {
 
     /// Gives focus back to the remembered app when Klick is front only for input.
     static func restorePreviousAppIfNeeded() {
-        guard let pending = pendingApp else { return }
+        guard !isKlickTourRunning else { return }
+        guard let target = pendingApp ?? returnApp else { return }
         let front = NSWorkspace.shared.frontmostApplication
         if let front, front.bundleIdentifier != Bundle.main.bundleIdentifier {
             pendingApp = nil
             return
         }
-        guard let app = NSRunningApplication(processIdentifier: pending.pid) else {
+        guard let app = NSRunningApplication(processIdentifier: target.pid), !app.isTerminated else {
             pendingApp = nil
+            if returnApp?.pid == target.pid {
+                returnApp = nil
+            }
             return
         }
         app.activate(options: [.activateIgnoringOtherApps])
-        print("[OpenClicky][Input] returned focus to previous app (\(pending.name))")
+        returnApp = nil
+        print("[OpenClicky][Input] returned focus to previous app (\(target.name))")
     }
 }
 
@@ -266,7 +301,6 @@ private final class OpenClickyDynamicNotchKitModel: ObservableObject {
             try? await Task.sleep(nanoseconds: 6_000_000_000)
             guard !Task.isCancelled, let self else { return }
             self.inlineMessage = nil
-            self.closeNotchIfIdle()
         }
     }
 
@@ -635,10 +669,10 @@ final class OpenClickyDynamicNotchKitBridge {
                         await self.hideNotchIfNeeded()
                         self.model.onHiddenWhenClosed?()
                     }
-                } else {
-                    guard let screen = self.currentTargetScreen() else { return }
+                } else if let screen = self.currentTargetScreen() {
                     Task { await self.compactNotch(on: screen) }
                 }
+                OpenClickyInputFocusReturn.restorePreviousAppIfNeeded()
             }
         }
         return notch
@@ -761,7 +795,7 @@ final class OpenClickyDynamicNotchKitBridge {
         model.openMainPanel = openMainPanel
         model.submitText = submitText
         Task {
-            let shouldShowExpanded = opensExpanded || model.keepsInputOpenForTour || model.isInputFocused || model.hasDraftContent || model.inlineMessage != nil
+            let shouldShowExpanded = opensExpanded || model.isExpanded || model.keepsInputOpenForTour || model.isInputFocused || model.hasDraftContent || model.inlineMessage != nil
             if shouldShowExpanded {
                 model.isExpanded = true
                 await expandNotch(on: screen)
@@ -1083,9 +1117,6 @@ private struct OpenClickyDynamicNotchKitExpandedView: View {
             // update pass.
             DispatchQueue.main.async {
                 model.isNotchHovered = isHovering
-                if !isHovering {
-                    model.closeNotchIfIdle()
-                }
             }
         }
         .onDrop(
@@ -1116,7 +1147,7 @@ private struct OpenClickyDynamicNotchKitExpandedView: View {
             OpenClickyDynamicNotchKitInputRow(model: model)
 
             OpenClickyAskContextIndicatorView(textColor: primaryTextColor.opacity(0.62))
-                .padding(.horizontal, -16)
+                .padding(.leading, -16)
         }
     }
 
@@ -1304,6 +1335,8 @@ private struct OpenClickyDynamicNotchKitInputRow: View {
                     Image(systemName: "macwindow")
                         .clickyInterfaceFont(size: 13, weight: .bold)
                         .foregroundStyle(primaryTextColor.opacity(0.66))
+                        .frame(width: 24, height: 24)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help("Open Klick window")
@@ -1356,9 +1389,6 @@ private struct OpenClickyDynamicNotchKitInputRow: View {
             // updates". Defer to the next runloop turn.
             DispatchQueue.main.async {
                 model.isInputFocused = focused
-                if !focused {
-                    model.closeNotchIfIdle()
-                }
             }
         }
         .onExitCommand {
@@ -1606,7 +1636,11 @@ private struct OpenClickyAskContextIndicatorView: View {
     @ObservedObject private var store = OpenClickyContextUsageStore.shared
 
     var body: some View {
-        OpenClickyContextIndicatorView(usage: store.ask, textColor: textColor)
+        OpenClickyContextIndicatorView(
+            usage: store.ask,
+            textColor: textColor,
+            models: OpenClickyActiveModels.labels()
+        )
     }
 }
 #else

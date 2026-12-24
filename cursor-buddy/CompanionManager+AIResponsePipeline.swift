@@ -269,14 +269,6 @@ extension CompanionManager {
                         assistantResponse: spokenText,
                         reason: "realtime_response"
                     )
-                    do {
-                        try codexHomeManager.appendPersistentMemoryEvent(
-                            userRequest: transcript,
-                            agentResponse: spokenText
-                        )
-                    } catch {
-                        print("⚠️ OpenClicky memory update failed: \(error)")
-                    }
                     ClickyAnalytics.trackAIResponseReceived(response: spokenText)
                     self.latestVoiceResponseCard = ClickyResponseCard(
                         source: .voice,
@@ -524,14 +516,6 @@ extension CompanionManager {
                 )
 
                 print("🧠 Conversation history: \(self.conversationHistory.count) active exchanges")
-                do {
-                    try codexHomeManager.appendPersistentMemoryEvent(
-                        userRequest: transcript,
-                        agentResponse: spokenText
-                    )
-                } catch {
-                    print("⚠️ OpenClicky memory update failed: \(error)")
-                }
 
                 ClickyAnalytics.trackAIResponseReceived(response: spokenText)
                 self.latestVoiceResponseCard = ClickyResponseCard(
@@ -758,7 +742,7 @@ extension CompanionManager {
                     rawText: visibleFailure,
                     contextTitle: transcript
                 )
-                self.updateVoiceResponseCaption(visibleFailure, force: true)
+                self.updateVoiceResponseCaption(visibleFailure, force: true, alwaysShow: true)
                 OpenClickyMessageLogStore.shared.append(
                     lane: "voice",
                     direction: "internal",

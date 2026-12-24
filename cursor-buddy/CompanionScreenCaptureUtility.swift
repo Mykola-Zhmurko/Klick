@@ -94,7 +94,7 @@ enum CompanionScreenCaptureUtility {
         )
         let ownAppWindows = ownWindowsExcludedFromCapture(from: content.windows)
         let contextApp = OpenClickyInputFocusReturn.contextApp
-        print("[OpenClicky][Capture] own windows excluded=\(ownAppWindows.count) frontmostIsKlick=\(contextApp.bundleIdentifier == ownBundleIdentifier)")
+        print("[OpenClicky][Capture] own windows excluded=\(ownAppWindows.count) frontmostIsKlick=\(isOwnAppActuallyFrontmost())")
         let frontmostWindowTitle: String?
         if let frontmostBundleID = contextApp.bundleIdentifier, !frontmostBundleID.isEmpty {
             frontmostWindowTitle = content.windows
@@ -247,6 +247,11 @@ enum CompanionScreenCaptureUtility {
         return capturedScreens
     }
 
+    private static func isOwnAppActuallyFrontmost() -> Bool {
+        guard let ownBundleIdentifier = Bundle.main.bundleIdentifier else { return false }
+        return NSWorkspace.shared.frontmostApplication?.bundleIdentifier == ownBundleIdentifier
+    }
+
     /// Windows of our own app that must be excluded from a capture.
     /// - Another app is frontmost: exclude all our windows (pet, notch, panels).
     /// - Klick is frontmost: the user is looking at our own UI, so only the
@@ -257,7 +262,7 @@ enum CompanionScreenCaptureUtility {
         let ownWindows = windows.filter { window in
             window.owningApplication?.bundleIdentifier == ownBundleIdentifier
         }
-        guard OpenClickyInputFocusReturn.contextApp.bundleIdentifier == ownBundleIdentifier else {
+        guard isOwnAppActuallyFrontmost() else {
             return ownWindows
         }
         return ownWindows.filter { window in
@@ -282,11 +287,14 @@ enum CompanionScreenCaptureUtility {
         }
 
         let contextApp = OpenClickyInputFocusReturn.contextApp
+        let targetBundleIdentifier = isOwnAppActuallyFrontmost()
+            ? Bundle.main.bundleIdentifier
+            : contextApp.bundleIdentifier
         let excludedOwnWindowIDs = Set(ownWindowsExcludedFromCapture(from: content.windows).map(\.windowID))
         guard let targetWindow = content.windows.first(where: { window in
             guard let appBundleID = window.owningApplication?.bundleIdentifier else { return false }
             guard !excludedOwnWindowIDs.contains(window.windowID) else { return false }
-            guard appBundleID == contextApp.bundleIdentifier else { return false }
+            guard appBundleID == targetBundleIdentifier else { return false }
             return window.isOnScreen && window.frame.width > 100 && window.frame.height > 100
         }) else {
             return try await captureAllScreensAsJPEG()

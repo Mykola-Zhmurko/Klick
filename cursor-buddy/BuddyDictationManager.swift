@@ -282,6 +282,10 @@ final class BuddyDictationManager: NSObject, ObservableObject {
     private var activeDictationSessionID: UUID?
     private var activeDictationRequestedAt: Date?
     private var activeDictationRecordingStartedAt: Date?
+    private var shouldAutoStopAfterTrailingSilence = false
+    private var trailingSilenceStartedAt: Date?
+    private var speechDetectedInCurrentSession = false
+    private var trailingSilenceNoiseFloorLevel: CGFloat = 0.02
     private var activeTranscriptionProviderOpenStartedAt: Date?
     private var audioBuffersCapturedBeforeProviderReady: [AVAudioPCMBuffer] = []
     private static let maximumBufferedAudioBuffersBeforeProviderReady = 360
@@ -294,6 +298,7 @@ final class BuddyDictationManager: NSObject, ObservableObject {
     private var shortcutSessionWatchdogTimer: Timer?
     private var staleShortcutSessionSince: Date?
     private var lastStartRequestedAt: Date?
+    private var localVoiceAvailabilityObserver: NSObjectProtocol?
 
     override init() {
         let selection = BuddyTranscriptionProviderFactory.currentProviderSelection()
@@ -309,6 +314,21 @@ final class BuddyDictationManager: NSObject, ObservableObject {
         self.transcriptionProviderDisplayName = selection.provider.displayName
         super.init()
         startShortcutSessionWatchdog()
+        localVoiceAvailabilityObserver = NotificationCenter.default.addObserver(
+            forName: .openClickyLocalVoiceAvailabilityDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.refreshTranscriptionProvider()
+            }
+        }
+    }
+
+    deinit {
+        if let observer = localVoiceAvailabilityObserver {
+            NotificationCenter.default.removeObserver(observer)
+        }
     }
 
     func setTranscriptionProvider(_ providerID: String) {
@@ -377,7 +397,8 @@ final class BuddyDictationManager: NSObject, ObservableObject {
         currentDraftText: String,
         updateDraftText: @escaping (String) -> Void,
         submitDraftText: @escaping (String) -> Void,
-        onWillStartRecording: (() -> Void)? = nil
+        onWillStartRecording: (() -> Void)? = nil,
+        autoStopAfterTrailingSilence: Bool = false
     ) async {
         await startPushToTalk(
             startSource: .microphoneButton,
@@ -385,7 +406,8 @@ final class BuddyDictationManager: NSObject, ObservableObject {
             updateDraftText: updateDraftText,
             submitDraftText: submitDraftText,
             shouldAutomaticallySubmitFinalDraftOnStop: true,
-            onWillStartRecording: onWillStartRecording
+            onWillStartRecording: onWillStartRecording,
+            autoStopAfterTrailingSilence: autoStopAfterTrailingSilence
         )
     }
 
@@ -441,7 +463,7 @@ final class BuddyDictationManager: NSObject, ObservableObject {
         currentPermissionProblem = nil
         isPreparingToRecord = true
 
-        NSApplication.shared.activate(ignoringOtherApps: true)
+        OpenClickySelfActivation.activateFromInside("dictation_initial_permissions")
 
         do {
             try await Task.sleep(for: .milliseconds(200))
@@ -464,7 +486,8 @@ final class BuddyDictationManager: NSObject, ObservableObject {
         updateDraftText: @escaping (String) -> Void,
         submitDraftText: @escaping (String) -> Void,
         shouldAutomaticallySubmitFinalDraftOnStop: Bool,
-        onWillStartRecording: (() -> Void)?
+        onWillStartRecording: (() -> Void)?,
+        autoStopAfterTrailingSilence: Bool = false
     ) async {
         lastStartRequestedAt = Date()
         guard !isDictationInProgress else {
@@ -530,7 +553,7 @@ final class BuddyDictationManager: NSObject, ObservableObject {
                     "source": String(describing: startSource)
                 ]
             )
-            NSApplication.shared.activate(ignoringOtherApps: true)
+            OpenClickySelfActivation.activateFromInside("dictation_start_permissions")
 
             do {
                 try await Task.sleep(for: .milliseconds(200))
@@ -593,6 +616,10 @@ final class BuddyDictationManager: NSObject, ObservableObject {
         )
         activeStartSource = startSource
         shouldAutomaticallySubmitFinalDraft = shouldAutomaticallySubmitFinalDraftOnStop
+        shouldAutoStopAfterTrailingSilence = autoStopAfterTrailingSilence
+        trailingSilenceStartedAt = nil
+        speechDetectedInCurrentSession = false
+        trailingSilenceNoiseFloorLevel = 0.02
         hasFinishedCurrentDictationSession = false
         isFinalizingTranscript = false
         isRecordingFromMicrophoneButton = startSource == .microphoneButton
@@ -1067,7 +1094,45 @@ final class BuddyDictationManager: NSObject, ObservableObject {
         activeDictationSessionID = nil
         activeDictationRequestedAt = nil
         activeDictationRecordingStartedAt = nil
+        shouldAutoStopAfterTrailingSilence = false
+        trailingSilenceStartedAt = nil
+        speechDetectedInCurrentSession = false
+        trailingSilenceNoiseFloorLevel = 0.02
         activeTranscriptionProviderOpenStartedAt = nil
+    }
+
+    private func trackTrailingSilenceIfNeeded(level: CGFloat) {
+        guard shouldAutoStopAfterTrailingSilence,
+              isRecordingFromMicrophoneButton,
+              !isFinalizingTranscript,
+              activeDictationRecordingStartedAt != nil else { return }
+        guard let startedAt = activeDictationRecordingStartedAt,
+              Date().timeIntervalSince(startedAt) >= 0.5 else { return }
+
+        trailingSilenceNoiseFloorLevel = min(max(trailingSilenceNoiseFloorLevel * 0.995 + level * 0.005, 0.02), 0.5)
+        let speechThreshold = max(0.08, trailingSilenceNoiseFloorLevel * 3.0)
+
+        if level >= speechThreshold {
+            speechDetectedInCurrentSession = true
+            trailingSilenceStartedAt = nil
+            return
+        }
+
+        guard speechDetectedInCurrentSession else { return }
+        guard let silenceStartedAt = trailingSilenceStartedAt else {
+            trailingSilenceStartedAt = Date()
+            return
+        }
+
+        if Date().timeIntervalSince(silenceStartedAt) >= 1.0 {
+            logDictationEvent("voice.dictation.silence_auto_stop", fields: [
+                "silenceSeconds": 1.0,
+                "level": Double(level),
+                "speechThreshold": Double(speechThreshold),
+                "recordingDurationMs": Self.elapsedMilliseconds(since: activeDictationRecordingStartedAt)
+            ])
+            stopPushToTalk(expectedStartSource: .microphoneButton)
+        }
     }
 
     private func logVoiceStart(_ startSource: BuddyDictationStartSource, result: String) {
@@ -1183,6 +1248,7 @@ final class BuddyDictationManager: NSObject, ObservableObject {
                 self.currentAudioPowerLevel * 0.5
             )
             self.currentAudioPowerLevel = smoothedAudioPowerLevel
+            self.trackTrailingSilenceIfNeeded(level: CGFloat(boostedLevel))
 
             let now = Date()
             if now.timeIntervalSince(self.lastRecordedAudioPowerSampleDate)

@@ -551,6 +551,7 @@ final class OpenClickyNotchCaptureWindowManager {
     }
 
     private func finishHideMainPanel(restoresStatusSurface: Bool) {
+        OpenClickyInputFocusReturn.restorePreviousAppIfNeeded()
         pendingHideMainPanelRestoresStatusSurface = nil
         mainPanel?.orderOut(nil)
         persistentDismissSettingsInMainPanel?()
@@ -636,6 +637,9 @@ final class OpenClickyNotchCaptureWindowManager {
         mainPanel?.isVisible == true
     }
 
+    /// The main chat window, for activation checks outside this manager.
+    var mainPanelWindow: NSWindow? { mainPanel }
+
     var isMainPanelInFullScreen: Bool {
         isMainPanelFullScreen || mainPanel?.styleMask.contains(.fullScreen) == true
     }
@@ -653,7 +657,7 @@ final class OpenClickyNotchCaptureWindowManager {
         OpenClickyInputFocusReturn.clear()
         guard let mainPanel, mainPanel.isVisible else { return }
         pendingHideMainPanelRestoresStatusSurface = nil
-        NSApp.activate(ignoringOtherApps: true)
+        OpenClickySelfActivation.activateFromInside("bring_main_panel_to_front")
         mainPanel.makeKeyAndOrderFront(nil)
         mainPanel.orderFrontRegardless()
         print("[OpenClicky][MainPanel] bring to front (fullScreen=\(isMainPanelFullScreen))")
@@ -799,7 +803,7 @@ final class OpenClickyNotchCaptureWindowManager {
         panel?.level = OpenClickyWindowLevels.statusSurface
         if activating {
             OpenClickyInputFocusReturn.clear()
-            NSApp.activate(ignoringOtherApps: true)
+            OpenClickySelfActivation.activateFromInside("show_notch_panel")
             panel?.makeKeyAndOrderFront(nil)
         } else {
             panel?.orderFrontRegardless()
@@ -825,7 +829,7 @@ final class OpenClickyNotchCaptureWindowManager {
         }
         if activating {
             OpenClickyInputFocusReturn.clear()
-            NSApp.activate(ignoringOtherApps: true)
+            OpenClickySelfActivation.activateFromInside("show_main_panel")
             mainPanel?.makeKeyAndOrderFront(nil)
         } else {
             mainPanel?.orderFrontRegardless()
@@ -1758,30 +1762,23 @@ final class OpenClickyNotchCaptureWindowManager {
     }
 
     private func updateForegroundAppIcon(bundleIdentifier: String?, bundlePath: String?, appIcon: NSImage?, name: String) {
-        let context = OpenClickyInputFocusReturn.contextApp
-        if context.bundleIdentifier == nil || context.bundleIdentifier == Bundle.main.bundleIdentifier {
+        if bundleIdentifier == nil || bundleIdentifier == Bundle.main.bundleIdentifier {
             foregroundAppIcon = NSApp.applicationIconImage
             foregroundAppName = Self.ownAppDisplayName
         } else {
             closeMainPanelOnAppSwitchIfNeeded()
-            if context.bundleIdentifier == bundleIdentifier {
-                if let appIcon {
-                    foregroundAppIcon = appIcon
-                } else if let bundlePath {
-                    foregroundAppIcon = NSWorkspace.shared.icon(forFile: bundlePath)
-                } else {
-                    foregroundAppIcon = nil
-                }
-                foregroundAppName = name
+            if let appIcon {
+                foregroundAppIcon = appIcon
+            } else if let bundlePath {
+                foregroundAppIcon = NSWorkspace.shared.icon(forFile: bundlePath)
             } else {
-                foregroundAppIcon = context.pid.flatMap { NSRunningApplication(processIdentifier: $0)?.icon }
-                    ?? NSWorkspace.shared.icon(
-                        forFile: context.bundleIdentifier.flatMap {
-                            NSWorkspace.shared.urlForApplication(withBundleIdentifier: $0)?.path
-                        } ?? ""
-                    )
-                let resolvedName = (context.name ?? name).trimmingCharacters(in: .whitespacesAndNewlines)
-                foregroundAppName = resolvedName.isEmpty ? "Current app" : resolvedName
+                foregroundAppIcon = nil
+            }
+            let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            foregroundAppName = trimmedName.isEmpty ? "Current app" : trimmedName
+            if let bundleIdentifier {
+                let pid = NSRunningApplication.runningApplications(withBundleIdentifier: bundleIdentifier).first?.processIdentifier ?? NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
+                OpenClickyInputFocusReturn.noteForeignAppActive(bundleIdentifier: bundleIdentifier, name: foregroundAppName, pid: pid)
             }
         }
         contentView?.updateForegroundApp(icon: foregroundAppIcon, name: foregroundAppName)
@@ -1790,6 +1787,7 @@ final class OpenClickyNotchCaptureWindowManager {
         }
         resizePillToCurrentAppName()
         if activeMode == .collapsedText, mainPanel?.isVisible != true, panel?.isVisible != true, !isUsingDynamicNotchKitStatusSurface {
+            guard CompanionAppDelegate.shared?.isKlickTourPaused != true else { return }
             restoreStatusSurfaceAfterMainPanelClosed()
         }
     }

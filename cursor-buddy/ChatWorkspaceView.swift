@@ -453,7 +453,10 @@ struct ChatWorkspaceView: View {
 private struct ChatContextMeterView: View {
   @ObservedObject var session: CodexAgentSession
   var body: some View {
-    OpenClickyContextIndicatorView(usage: session.contextUsage)
+    OpenClickyContextIndicatorView(
+      usage: session.contextUsage,
+      models: OpenClickyActiveModels.labels(sessionModel: session.model)
+    )
       .padding(.bottom, 8)
       .frame(maxWidth: .infinity, alignment: .leading)
   }

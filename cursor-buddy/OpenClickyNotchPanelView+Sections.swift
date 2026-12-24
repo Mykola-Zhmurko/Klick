@@ -1111,6 +1111,10 @@ extension OpenClickyNotchPanelView {
 
     private var quickPromptField: some View {
         VStack(alignment: .leading, spacing: 7) {
+            if let quotedChatExcerpt {
+                quotedExcerptChip(quotedChatExcerpt)
+            }
+
             if !quickPromptAttachments.isEmpty {
                 attachmentChipRow(attachments: quickPromptAttachments, remove: removeQuickPromptAttachment)
             }
@@ -1275,32 +1279,216 @@ extension OpenClickyNotchPanelView {
     private func compactChatBubble(_ entry: CodexTranscriptEntry, sourceLabel: String? = nil) -> some View {
         let isUser = entry.role == .user
         let cornerRadius = max(13, bodyFontSize + 2)
-        return VStack(alignment: isUser ? .trailing : .leading, spacing: 4) {
-            HStack(spacing: 5) {
-                Text(compactChatRoleLabel(for: entry.role))
-                    .font(appUIFont(size: max(9, subtextFontSize - 2), weight: .black))
-                    .foregroundColor(compactChatRoleColor(for: entry.role))
-                if let sourceLabel, !sourceLabel.isEmpty {
-                    Text(sourceLabel)
-                        .font(appUIFont(size: max(8, subtextFontSize - 3), weight: .semibold))
-                        .foregroundColor(DS.Colors.textSecondary)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1)
-                        .background(Capsule(style: .continuous).fill(Color.primary.opacity(0.10)))
+        return VStack(alignment: isUser ? .trailing : .leading, spacing: 6) {
+            VStack(alignment: isUser ? .trailing : .leading, spacing: 4) {
+                HStack(spacing: 5) {
+                    Text(compactChatRoleLabel(for: entry.role))
+                        .font(appUIFont(size: max(9, subtextFontSize - 2), weight: .black))
+                        .foregroundColor(compactChatRoleColor(for: entry.role))
+                    if let sourceLabel, !sourceLabel.isEmpty {
+                        Text(sourceLabel)
+                            .font(appUIFont(size: max(8, subtextFontSize - 3), weight: .semibold))
+                            .foregroundColor(DS.Colors.textSecondary)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(Capsule(style: .continuous).fill(Color.primary.opacity(0.10)))
+                    }
+                }
+                if isUser && editingHomeChatEntryID == entry.id {
+                    compactChatEditField
+                } else {
+                    KlickSelectableChatText(
+                        text: entry.text,
+                        font: compactChatMessageNSFont(),
+                        textColor: NSColor(DS.Colors.textPrimary),
+                        lineSpacing: appTextLineSpacing,
+                        onSelectionChange: { selection in
+                            if selection.isEmpty {
+                                homeChatSelectedText.removeValue(forKey: entry.id)
+                            } else {
+                                homeChatSelectedText[entry.id] = selection
+                            }
+                        },
+                        onQuoteSelection: { quoted in
+                            beginHomeChatQuote(quoted)
+                        }
+                    )
                 }
             }
-            Text(entry.text)
-                .font(appUIFont(size: max(11, bodyFontSize - 1), weight: .medium))
-                .foregroundColor(DS.Colors.textPrimary)
-                .multilineTextAlignment(.leading)
+            .padding(.horizontal, max(9, bodyFontSize * 0.82))
+            .padding(.vertical, max(8, bodyFontSize * 0.66))
+            .background(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).fill(compactChatBubbleColor(for: entry.role)))
+            .overlay(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).stroke(Color.primary.opacity(0.14), lineWidth: 0.5))
+
+            if isUser {
+                CompactChatUserPromptActionsView(
+                    entryID: entry.id,
+                    text: entry.text,
+                    iconFont: appUIFont(size: max(10, subtextFontSize - 1), weight: .semibold),
+                    onEdit: {
+                        beginEditingHomeChatEntry(entry)
+                    }
+                )
+            } else {
+                if entry.role == .assistant || entry.role == .plan {
+                    CompactChatAssistantActionsView(
+                        entryID: entry.id,
+                        text: entry.text,
+                        iconFont: appUIFont(size: max(10, subtextFontSize - 1), weight: .semibold),
+                        onQuote: {
+                            let quoted = homeChatSelectedText[entry.id].flatMap { $0.isEmpty ? nil : $0 } ?? entry.text
+                            beginHomeChatQuote(quoted)
+                        }
+                    )
+                }
+            }
         }
-        .padding(.horizontal, max(9, bodyFontSize * 0.82))
-        .padding(.vertical, max(8, bodyFontSize * 0.66))
-        .background(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).fill(compactChatBubbleColor(for: entry.role)))
-        .overlay(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).stroke(Color.primary.opacity(0.14), lineWidth: 0.5))
         .frame(maxWidth: 680, alignment: isUser ? .trailing : .leading)
         .padding(isUser ? .leading : .trailing, 36)
         .frame(maxWidth: .infinity, alignment: isUser ? .trailing : .leading)
+    }
+
+    private var compactChatEditField: some View {
+        let buttonFont = appUIFont(size: max(10, subtextFontSize - 1), weight: .semibold)
+        return VStack(alignment: .trailing, spacing: 6) {
+            TextField("Edit request", text: $editingHomeChatDraft, axis: .vertical)
+                .textFieldStyle(.plain)
+                .font(appUIFont(size: max(11, bodyFontSize - 1), weight: .medium))
+                .foregroundColor(DS.Colors.textPrimary)
+                .lineLimit(1...10)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .focused($isEditingHomeChatPromptFocused)
+                .onSubmit { commitHomeChatEdit() }
+                .onKeyPress(.return, phases: .down) { keyPress in
+                    if keyPress.modifiers.contains(.shift) {
+                        editingHomeChatDraft.append("\n")
+                        return .handled
+                    }
+                    commitHomeChatEdit()
+                    return .handled
+                }
+
+            HStack(spacing: 6) {
+                Button(action: cancelHomeChatEdit) {
+                    Text("Cancel")
+                        .font(buttonFont)
+                        .foregroundColor(DS.Colors.textSecondary)
+                        .padding(.horizontal, max(7, subtextFontSize * 0.64))
+                        .padding(.vertical, max(4, subtextFontSize * 0.38))
+                        .background(Capsule(style: .continuous).fill(DS.Colors.surface3))
+                        .overlay(Capsule(style: .continuous).stroke(DS.Colors.borderSubtle, lineWidth: 0.5))
+                }
+                .buttonStyle(.plain)
+                .pointerCursor()
+
+                Button(action: commitHomeChatEdit) {
+                    Text("Send")
+                        .font(buttonFont)
+                        .foregroundColor(DS.Colors.textOnAccent)
+                        .padding(.horizontal, max(7, subtextFontSize * 0.64))
+                        .padding(.vertical, max(4, subtextFontSize * 0.38))
+                        .background(Capsule(style: .continuous).fill(DS.Colors.accent))
+                }
+                .buttonStyle(.plain)
+                .pointerCursor()
+            }
+        }
+    }
+
+    private func beginEditingHomeChatEntry(_ entry: CodexTranscriptEntry) {
+        editingHomeChatEntryID = entry.id
+        editingHomeChatDraft = entry.text
+        homeChatSelectedText.removeValue(forKey: entry.id)
+        if !isCompactChatExpanded {
+            withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                isCompactChatExpanded = true
+            }
+        }
+        Task { @MainActor in
+            isEditingHomeChatPromptFocused = true
+        }
+    }
+
+    private func cancelHomeChatEdit() {
+        editingHomeChatEntryID = nil
+        editingHomeChatDraft = ""
+        isEditingHomeChatPromptFocused = false
+    }
+
+    private func commitHomeChatEdit() {
+        guard let entryID = editingHomeChatEntryID else { return }
+        let trimmed = editingHomeChatDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        editingHomeChatEntryID = nil
+        editingHomeChatDraft = ""
+        isEditingHomeChatPromptFocused = false
+        guard !trimmed.isEmpty else { return }
+        companionManager.editHomeChatPrompt(entryID: entryID, newText: trimmed)
+        notifyPanelSizeChanged()
+    }
+
+    private func beginHomeChatQuote(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if trimmed.count > 2000 {
+            quotedChatExcerpt = String(trimmed.prefix(2000)) + "…"
+        } else {
+            quotedChatExcerpt = trimmed
+        }
+        if !isCompactChatExpanded {
+            withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                isCompactChatExpanded = true
+            }
+        }
+        Task { @MainActor in
+            isQuickPromptFocused = true
+        }
+        notifyPanelSizeChanged()
+    }
+
+    private func quotedExcerptChip(_ text: String) -> some View {
+        HStack(alignment: .top, spacing: 7) {
+            Image(systemName: "text.quote")
+                .font(panelUIFont(size: 10, weight: .heavy))
+                .foregroundColor(DS.Colors.accentText)
+            Text(text)
+                .font(appUIFont(size: max(10, subtextFontSize), weight: .medium))
+                .foregroundColor(DS.Colors.textSecondary)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            Button {
+                quotedChatExcerpt = nil
+                notifyPanelSizeChanged()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(panelUIFont(size: 8, weight: .heavy))
+                    .foregroundColor(DS.Colors.textTertiary)
+            }
+            .buttonStyle(.plain)
+            .help("Remove quote")
+            .accessibilityLabel("Remove quote")
+        }
+        .padding(.leading, max(8, subtextFontSize * 0.72))
+        .padding(.trailing, max(7, subtextFontSize * 0.64))
+        .padding(.vertical, max(6, subtextFontSize * 0.50))
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(DS.Colors.accentSubtle))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(DS.Colors.borderSubtle, lineWidth: 0.6))
+    }
+
+    private func promptWithQuotedExcerpt(_ prompt: String) -> String {
+        guard let excerpt = quotedChatExcerpt?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !excerpt.isEmpty else {
+            return prompt
+        }
+        let quotedLines = excerpt
+            .components(separatedBy: .newlines)
+            .map { $0.isEmpty ? ">" : "> \($0)" }
+            .joined(separator: "\n")
+        if prompt.isEmpty {
+            return quotedLines
+        }
+        return "\(quotedLines)\n\n\(prompt)"
     }
 
     func compactChatDisplayText(from rawText: String) -> String {
@@ -2189,14 +2377,16 @@ extension OpenClickyNotchPanelView {
         // which is being retired in favor of this in-panel prompt surface.
         guard !trimmedPrompt.isEmpty || !attachments.isEmpty else { return }
 
+        let outgoingPrompt = promptWithQuotedExcerpt(trimmedPrompt)
         quickPrompt = ""
         quickPromptAttachments.removeAll()
         quickPromptDroppedPathFragments.removeAll()
+        quotedChatExcerpt = nil
         if attachments.isEmpty {
-            companionManager.submitTextPrompt(trimmedPrompt)
+            companionManager.submitTextPrompt(outgoingPrompt)
         } else {
             companionManager.submitNewAgentTaskFromUI(
-                promptWithAttachments(trimmedPrompt, attachments: attachments),
+                promptWithAttachments(outgoingPrompt, attachments: attachments),
                 source: "open_clicky_panel_ask"
             )
             selectedTab = .agents
@@ -2228,14 +2418,16 @@ extension OpenClickyNotchPanelView {
             return
         }
 
+        let outgoingPrompt = promptWithQuotedExcerpt(trimmedPrompt)
         quickPrompt = ""
         quickPromptAttachments.removeAll()
         quickPromptDroppedPathFragments.removeAll()
+        quotedChatExcerpt = nil
         withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
             isCompactChatExpanded = true
         }
         companionManager.submitHomeChatPromptFromUI(
-            promptWithAttachments(trimmedPrompt, attachments: attachments),
+            promptWithAttachments(outgoingPrompt, attachments: attachments),
             source: "open_clicky_panel_chat"
         )
         notifyPanelSizeChanged()
@@ -2250,11 +2442,13 @@ extension OpenClickyNotchPanelView {
             return
         }
 
+        let outgoingPrompt = promptWithQuotedExcerpt(trimmedPrompt)
         quickPrompt = ""
         quickPromptAttachments.removeAll()
         quickPromptDroppedPathFragments.removeAll()
+        quotedChatExcerpt = nil
         companionManager.submitNewAgentTaskFromUI(
-            promptWithAttachments(trimmedPrompt, attachments: attachments),
+            promptWithAttachments(outgoingPrompt, attachments: attachments),
             source: "open_clicky_panel_agent"
         )
         selectedTab = .agents
@@ -2680,6 +2874,102 @@ private struct FullScreenContextMeterView: View {
     @ObservedObject var session: CodexAgentSession
 
     var body: some View {
-        OpenClickyContextIndicatorView(usage: session.contextUsage)
+        OpenClickyContextIndicatorView(
+            usage: session.contextUsage,
+            models: OpenClickyActiveModels.labels(sessionModel: session.model)
+        )
+    }
+}
+
+private struct CompactChatUserPromptActionsView: View {
+    let entryID: String
+    let text: String
+    let iconFont: Font
+    let onEdit: () -> Void
+    @State private var copiedCompactChatEntryID: String?
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Button {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(text, forType: .string)
+                let copiedID = entryID
+                copiedCompactChatEntryID = copiedID
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 1_500_000_000)
+                    if copiedCompactChatEntryID == copiedID {
+                        copiedCompactChatEntryID = nil
+                    }
+                }
+            } label: {
+                Image(systemName: copiedCompactChatEntryID == entryID ? "checkmark" : "doc.on.doc")
+                    .font(iconFont)
+                    .foregroundColor(DS.Colors.textSecondary)
+            }
+            .buttonStyle(.plain)
+            .pointerCursor()
+            .help("Copy prompt")
+            .accessibilityLabel("Copy prompt")
+
+            Button(action: onEdit) {
+                Image(systemName: "pencil")
+                    .font(iconFont)
+                    .foregroundColor(DS.Colors.textSecondary)
+            }
+            .buttonStyle(.plain)
+            .pointerCursor()
+            .help("Edit prompt")
+            .accessibilityLabel("Edit prompt")
+        }
+    }
+}
+
+private struct CompactChatAssistantActionsView: View {
+    let entryID: String
+    let text: String
+    let iconFont: Font
+    let onQuote: () -> Void
+    @State private var copiedCompactChatEntryID: String?
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Button {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(text, forType: .string)
+                let copiedID = entryID
+                copiedCompactChatEntryID = copiedID
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 1_500_000_000)
+                    if copiedCompactChatEntryID == copiedID {
+                        copiedCompactChatEntryID = nil
+                    }
+                }
+            } label: {
+                Image(systemName: copiedCompactChatEntryID == entryID ? "checkmark" : "doc.on.doc")
+                    .font(iconFont)
+                    .foregroundColor(DS.Colors.textSecondary)
+            }
+            .buttonStyle(.plain)
+            .pointerCursor()
+            .help("Copy answer")
+            .accessibilityLabel("Copy answer")
+
+            Button(action: onQuote) {
+                HStack(spacing: 4) {
+                    Image(systemName: "text.quote")
+                    Text("Quote")
+                }
+                .font(iconFont)
+                .foregroundColor(DS.Colors.textSecondary)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(Capsule(style: .continuous).fill(DS.Colors.surface3))
+                .overlay(Capsule(style: .continuous).stroke(DS.Colors.borderSubtle, lineWidth: 0.5))
+            }
+            .buttonStyle(.plain)
+            .pointerCursor()
+            .help("Quote in a new request")
+            .accessibilityLabel("Quote in a new request")
+        }
     }
 }

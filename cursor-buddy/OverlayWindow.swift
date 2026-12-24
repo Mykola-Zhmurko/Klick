@@ -796,11 +796,6 @@ struct BlueCursorView: View {
                 )
             }
 
-            if let activeControlGlowRect = cursorState.activeControlGlowRect,
-               activeControlGlowRect.intersects(screenFrame) {
-                activeControlGlow(activeControlGlowRect)
-            }
-
             ForEach(externalSecondaryCursorsOnThisScreen) { cursor in
                 externalSecondaryCursor(cursor)
             }
@@ -1060,19 +1055,6 @@ struct BlueCursorView: View {
         cursorState.visualGuidanceOverlays.filter { overlay in
             overlay.screenBounds.intersects(screenFrame)
         }
-    }
-
-    private func activeControlGlow(_ screenRect: CGRect) -> some View {
-        let localRect = convertScreenRectToSwiftUICoordinates(screenRect)
-        return OpenClickyActiveControlGlowView(
-            color: overlayCursorColor,
-            reduceMotion: accessibilityReduceMotion
-        )
-        .frame(width: max(1, localRect.width), height: max(1, localRect.height))
-        .position(x: localRect.midX, y: localRect.midY)
-        .transition(.opacity)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
     }
 
     @ViewBuilder
@@ -1692,48 +1674,6 @@ struct BlueCursorView: View {
     }
 }
 
-private struct OpenClickyActiveControlGlowView: View {
-    let color: Color
-    let reduceMotion: Bool
-
-    @State private var pulse = false
-
-    var body: some View {
-        GeometryReader { geometry in
-            let radius = min(max(min(geometry.size.width, geometry.size.height) * 0.05, 10), 30)
-            ZStack {
-                ForEach(0..<5, id: \.self) { index in
-                    let inset = CGFloat(index) * 5
-                    RoundedRectangle(cornerRadius: max(2, radius - inset * 0.35), style: .continuous)
-                        .inset(by: inset)
-                        .strokeBorder(
-                            color.opacity(glowOpacity(for: index)),
-                            lineWidth: CGFloat(5 - index)
-                        )
-                }
-
-                RoundedRectangle(cornerRadius: radius, style: .continuous)
-                    .strokeBorder(color.opacity(0.78), lineWidth: 1.4)
-            }
-            .blur(radius: reduceMotion ? 0.2 : (pulse ? 0.45 : 0.9))
-            .opacity(reduceMotion ? 0.82 : (pulse ? 0.92 : 0.68))
-            .compositingGroup()
-            .onAppear {
-                pulse = true
-            }
-            .animation(
-                reduceMotion ? nil : .easeInOut(duration: 0.75).repeatForever(autoreverses: true),
-                value: pulse
-            )
-        }
-    }
-
-    private func glowOpacity(for index: Int) -> Double {
-        let opacities = [0.55, 0.32, 0.20, 0.13, 0.08]
-        return opacities[min(max(index, 0), opacities.count - 1)]
-    }
-}
-
 private struct OpenClickyVisualGuidanceScribbleView: View {
     let points: [CGPoint]
     let color: Color
@@ -1792,7 +1732,12 @@ private struct OpenClickyFadingTrailView: View {
     var overallOpacity: Double = 1.0
 
     var body: some View {
-        if points.count >= 2 {
+        if points.count == 1, let only = points.first {
+            Circle()
+                .fill(color.opacity(overallOpacity))
+                .frame(width: 5, height: 5)
+                .position(only)
+        } else if points.count >= 2 {
             OpenClickySmoothScribblePath(points: points)
                 .stroke(
                     color.opacity(overallOpacity),
@@ -3665,11 +3610,11 @@ final class KlickTourOverlayWindowManager {
             panels.append(panel)
         }
 
-        let skipSize = CGSize(width: 340, height: 34)
+        let skipSize = CGSize(width: 360, height: 40)
         for screen in targetScreens {
             let skipOrigin = CGPoint(
                 x: screen.frame.midX - skipSize.width * 0.5,
-                y: screen.frame.minY + 28
+                y: max(screen.frame.minY + 28, screen.visibleFrame.minY + 16)
             )
             let skipRect = NSRect(origin: skipOrigin, size: skipSize)
             let skipPanel = KlickTourSkipPanel(contentRect: skipRect)
@@ -4207,7 +4152,7 @@ private struct KlickTourSkipButtonView: View {
                     .clickyInterfaceFont(size: 12, weight: .semibold)
                     .foregroundColor(.white)
                     .padding(.horizontal, 14)
-                    .frame(height: 30)
+                    .frame(height: 34)
                     .background(
                         Capsule()
                             .fill(Color.black.opacity(isHoveringStep ? 0.84 : 0.72))
@@ -4228,7 +4173,7 @@ private struct KlickTourSkipButtonView: View {
                     .clickyInterfaceFont(size: 12, weight: .semibold)
                     .foregroundColor(.white)
                     .padding(.horizontal, 14)
-                    .frame(height: 30)
+                    .frame(height: 34)
                     .background(
                         Capsule()
                             .fill(Color.black.opacity(isHoveringTutorial ? 0.84 : 0.72))

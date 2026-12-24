@@ -94,7 +94,7 @@ struct OpenClickyNotchPanelView: View {
     private var titleFontSize: CGFloat { CGFloat(appTitleFontSize) }
     var bodyFontSize: CGFloat { CGFloat(appBodyFontSize) }
     var subtextFontSize: CGFloat { CGFloat(appSubtextFontSize) }
-    private var appTextLineSpacing: CGFloat { CGFloat(appLineSpacing) }
+    var appTextLineSpacing: CGFloat { CGFloat(appLineSpacing) }
 
     var quickPromptAutocompleteOptions: [OpenClickyPromptAutocompleteOption] {
         OpenClickyPromptAutocomplete.options(
@@ -117,6 +117,11 @@ struct OpenClickyNotchPanelView: View {
             size: OpenClickyInterfaceTextSize.scaled(size, rawValue: interfaceTextSizeRawValue),
             weight: appResolvedWeight(weight)
         )
+    }
+
+    func compactChatMessageNSFont() -> NSFont {
+        let weight: NSFont.Weight = appBoldTextEnabled ? .semibold : .regular
+        return appFont.nsFont(size: scaledPanelFontSize(max(11, bodyFontSize - 1)), weight: weight)
     }
 
     func panelUIFont(size baseSize: CGFloat, weight: Font.Weight = .medium) -> Font {
@@ -179,8 +184,13 @@ struct OpenClickyNotchPanelView: View {
     @State var pendingArchiveAgentSessionID: UUID?
     @State var gogStatus: OpenClickyGogCLIStatus = .unknown
     @State var hasLoadedGogStatus = false
+    @State var editingHomeChatEntryID: String? = nil
+    @State var editingHomeChatDraft: String = ""
+    @State var quotedChatExcerpt: String? = nil
+    @State var homeChatSelectedText: [String: String] = [:]
     @FocusState var isQuickPromptFocused: Bool
     @FocusState var isExpandedAgentPromptFocused: Bool
+    @FocusState var isEditingHomeChatPromptFocused: Bool
 
     init(
         companionManager: CompanionManager,
