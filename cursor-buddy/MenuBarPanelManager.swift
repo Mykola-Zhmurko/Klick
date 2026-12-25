@@ -43,7 +43,7 @@ final class MenuBarPanelManager: NSObject {
     private var contentResizeWorkItem: DispatchWorkItem?
     private var isPanelPinned = false
     private var themeObserver: NSObjectProtocol?
-    private var glassBackdrop: OpenClickyLiquidGlassBackdropView?
+    private var glassBackdrop: KlickLiquidGlassBackdropView?
     private weak var observedStatusItemWindow: NSWindow?
     private var statusItemMoveObserver: NSObjectProtocol?
     private var statusItemResizeObserver: NSObjectProtocol?
@@ -441,7 +441,7 @@ final class MenuBarPanelManager: NSObject {
     }
 
     private func createPanel() {
-        let notchPanelView = OpenClickyNotchPanelView(
+        let notchPanelView = KlickNotchPanelView(
             companionManager: companionManager,
             isPanelPinned: isPanelPinned,
             setPanelPinned: { [weak self] isPinned in
@@ -468,7 +468,7 @@ final class MenuBarPanelManager: NSObject {
         )
 
         menuBarPanel.isFloatingPanel = true
-        OpenClickyWindowLevels.applyPanelDialogLevel(to: menuBarPanel)
+        KlickWindowLevels.applyPanelDialogLevel(to: menuBarPanel)
         menuBarPanel.isOpaque = false
         menuBarPanel.backgroundColor = .clear
         menuBarPanel.hasShadow = false
@@ -481,12 +481,12 @@ final class MenuBarPanelManager: NSObject {
         menuBarPanel.titlebarAppearsTransparent = true
         applyPanelMinimumSize(to: menuBarPanel)
 
-        let containerView = OpenClickyGlassContainerView(frame: NSRect(x: 0, y: 0, width: panelWidth, height: panelHeight))
+        let containerView = KlickGlassContainerView(frame: NSRect(x: 0, y: 0, width: panelWidth, height: panelHeight))
         containerView.autoresizingMask = [.width, .height]
         containerView.wantsLayer = true
         containerView.layer?.backgroundColor = .clear
 
-        let backdrop = OpenClickyLiquidGlassBackdropView(cornerRadius: 28)
+        let backdrop = KlickLiquidGlassBackdropView(cornerRadius: 28)
         backdrop.frame = containerView.bounds
         backdrop.autoresizingMask = [.width, .height]
         glassBackdrop = backdrop
@@ -506,7 +506,7 @@ final class MenuBarPanelManager: NSObject {
         glassBackdrop?.configure(
             cornerRadius: 28,
             roundsTopCorners: true,
-            accentColor: OpenClickyNotchCaptureWindowManager.nsAccentColor(for: nil),
+            accentColor: KlickNotchCaptureWindowManager.nsAccentColor(for: nil),
             strength: .expanded
         )
     }
@@ -734,7 +734,7 @@ final class MenuBarPanelManager: NSObject {
         panel.titlebarAppearsTransparent = true
         panel.isMovableByWindowBackground = true
         panel.isFloatingPanel = true
-        OpenClickyWindowLevels.applyPanelDialogLevel(to: panel)
+        KlickWindowLevels.applyPanelDialogLevel(to: panel)
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false

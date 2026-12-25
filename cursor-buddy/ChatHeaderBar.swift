@@ -16,9 +16,9 @@ struct ChatHeaderBar: View {
   @Binding var memoryDrawerOpen: Bool
   var openMemory: () -> Void
   var dismissHUD: () -> Void
-  @AppStorage(AppBundleConfiguration.userAppFontDefaultsKey) private var appFontRawValue = OpenClickyResponseCaptionFont.fallback.rawValue
+  @AppStorage(AppBundleConfiguration.userAppFontDefaultsKey) private var appFontRawValue = KlickResponseCaptionFont.fallback.rawValue
   @AppStorage(AppBundleConfiguration.userAppBoldTextDefaultsKey) private var appBoldTextEnabled = false
-  @AppStorage(AppBundleConfiguration.userInterfaceTextSizeDefaultsKey) private var interfaceTextSizeRawValue = OpenClickyInterfaceTextSize.fallback.rawValue
+  @AppStorage(AppBundleConfiguration.userInterfaceTextSizeDefaultsKey) private var interfaceTextSizeRawValue = KlickInterfaceTextSize.fallback.rawValue
   @AppStorage(AppBundleConfiguration.userAppTitleFontSizeDefaultsKey) private var appTitleFontSize = 26.0
   @AppStorage(AppBundleConfiguration.userAppBodyFontSizeDefaultsKey) private var appBodyFontSize = 13.0
   @AppStorage(AppBundleConfiguration.userAppSubtextFontSizeDefaultsKey) private var appSubtextFontSize = 11.0
@@ -28,8 +28,8 @@ struct ChatHeaderBar: View {
   static let textPrimary = DS.Colors.textPrimary
   static let textSecondary = DS.Colors.textSecondary
 
-  private var appFont: OpenClickyResponseCaptionFont {
-    OpenClickyResponseCaptionFont.resolved(appFontRawValue)
+  private var appFont: KlickResponseCaptionFont {
+    KlickResponseCaptionFont.resolved(appFontRawValue)
   }
 
   private var titleFontSize: CGFloat { CGFloat(appTitleFontSize) }
@@ -38,7 +38,7 @@ struct ChatHeaderBar: View {
 
   private func appUIFont(size: CGFloat, weight: Font.Weight = .medium) -> Font {
     appFont.swiftUIFont(
-      size: OpenClickyInterfaceTextSize.scaled(size, rawValue: interfaceTextSizeRawValue),
+      size: KlickInterfaceTextSize.scaled(size, rawValue: interfaceTextSizeRawValue),
       weight: appResolvedWeight(weight)
     )
   }
@@ -161,7 +161,7 @@ struct ChatHeaderBar: View {
     "Klick " + currentModelLabel
   }
 
-  private func modelButton(_ opt: OpenClickyModelOption) -> some View {
+  private func modelButton(_ opt: KlickModelOption) -> some View {
     Button(action: { selectModel(opt.id) }) {
       HStack {
         Text(opt.label)
@@ -181,16 +181,16 @@ struct ChatHeaderBar: View {
     return id
   }
 
-  private var appleOptions: [OpenClickyModelOption] {
-    OpenClickyModelCatalog.voiceResponseModels.filter { $0.provider == .apple }
+  private var appleOptions: [KlickModelOption] {
+    KlickModelCatalog.voiceResponseModels.filter { $0.provider == .apple }
   }
 
-  private var claudeOptions: [OpenClickyModelOption] {
-    OpenClickyModelCatalog.voiceResponseModels.filter { $0.provider == .anthropic }
+  private var claudeOptions: [KlickModelOption] {
+    KlickModelCatalog.voiceResponseModels.filter { $0.provider == .anthropic }
   }
 
-  private var codexOptions: [OpenClickyModelOption] {
-    OpenClickyModelCatalog.codexActionsModels
+  private var codexOptions: [KlickModelOption] {
+    KlickModelCatalog.codexActionsModels
   }
 
   private func selectModel(_ id: String) {
@@ -199,8 +199,8 @@ struct ChatHeaderBar: View {
     // via the bubble / notch selector.
     session.model = id
     UserDefaults.standard.set(id, forKey: "clickyCodexModel")
-    if OpenClickyModelCatalog.voiceResponseModel(withID: id).provider == .apple
-        || OpenClickyModelCatalog.voiceResponseModel(withID: id).provider == .anthropic {
+    if KlickModelCatalog.voiceResponseModel(withID: id).provider == .apple
+        || KlickModelCatalog.voiceResponseModel(withID: id).provider == .anthropic {
       companion.setSelectedModel(id)
     }
   }

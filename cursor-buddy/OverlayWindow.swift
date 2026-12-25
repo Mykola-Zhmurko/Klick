@@ -161,7 +161,7 @@ final class OverlayWindow: NSPanel {
         // itself must ignore events to stay transparent.
         self.isOpaque = false
         self.backgroundColor = .clear
-        OpenClickyWindowLevels.applyCursorOverlayLevel(to: self)
+        KlickWindowLevels.applyCursorOverlayLevel(to: self)
         self.ignoresMouseEvents = true
         self.collectionBehavior = Self.overlayCollectionBehavior
         self.isReleasedWhenClosed = false
@@ -328,7 +328,7 @@ private struct ClickyTriangleShape: Shape {
     }
 }
 
-private struct OpenClickyCalibrationCursorBoxView: View {
+private struct KlickCalibrationCursorBoxView: View {
     let color: Color
     let reduceMotion: Bool
     @State private var pulse = false
@@ -391,7 +391,7 @@ struct ExternalProxyBubbleSizePreferenceKey: PreferenceKey {
 /// The buddy's behavioral mode. Controls whether it follows the cursor,
 /// is flying toward a detected UI element, or is pointing at an element.
 
-nonisolated enum OpenClickyResponseCaptionFont: String, CaseIterable, Identifiable {
+nonisolated enum KlickResponseCaptionFont: String, CaseIterable, Identifiable {
     case systemRounded
     case systemSerif
     case systemMonospaced
@@ -460,10 +460,10 @@ nonisolated enum OpenClickyResponseCaptionFont: String, CaseIterable, Identifiab
         }
     }
 
-    static var fallback: OpenClickyResponseCaptionFont { .systemRounded }
+    static var fallback: KlickResponseCaptionFont { .systemRounded }
 
-    static func resolved(_ rawValue: String) -> OpenClickyResponseCaptionFont {
-        OpenClickyResponseCaptionFont(rawValue: rawValue) ?? .fallback
+    static func resolved(_ rawValue: String) -> KlickResponseCaptionFont {
+        KlickResponseCaptionFont(rawValue: rawValue) ?? .fallback
     }
 
     func swiftUIFont(size: CGFloat, weight: Font.Weight = .semibold) -> Font {
@@ -482,7 +482,7 @@ nonisolated enum OpenClickyResponseCaptionFont: String, CaseIterable, Identifiab
 }
 
 /// Four-step size for Klick's interface labels and messages.
-nonisolated enum OpenClickyInterfaceTextSize: String, CaseIterable, Identifiable {
+nonisolated enum KlickInterfaceTextSize: String, CaseIterable, Identifiable {
     case small
     case medium
     case large
@@ -508,10 +508,10 @@ nonisolated enum OpenClickyInterfaceTextSize: String, CaseIterable, Identifiable
         }
     }
 
-    static var fallback: OpenClickyInterfaceTextSize { .medium }
+    static var fallback: KlickInterfaceTextSize { .medium }
 
-    static func resolved(_ rawValue: String) -> OpenClickyInterfaceTextSize {
-        OpenClickyInterfaceTextSize(rawValue: rawValue) ?? .fallback
+    static func resolved(_ rawValue: String) -> KlickInterfaceTextSize {
+        KlickInterfaceTextSize(rawValue: rawValue) ?? .fallback
     }
 
     static func scaled(_ baseSize: CGFloat, rawValue: String) -> CGFloat {
@@ -520,16 +520,16 @@ nonisolated enum OpenClickyInterfaceTextSize: String, CaseIterable, Identifiable
 }
 
 /// Font that follows the "Interface text size" setting and re-renders when it changes.
-private struct OpenClickyInterfaceFontModifier: ViewModifier {
+private struct KlickInterfaceFontModifier: ViewModifier {
     let size: CGFloat
     let weight: Font.Weight
     let design: Font.Design
-    @AppStorage(AppBundleConfiguration.userInterfaceTextSizeDefaultsKey) private var interfaceTextSizeRawValue = OpenClickyInterfaceTextSize.fallback.rawValue
+    @AppStorage(AppBundleConfiguration.userInterfaceTextSizeDefaultsKey) private var interfaceTextSizeRawValue = KlickInterfaceTextSize.fallback.rawValue
 
     func body(content: Content) -> some View {
         content.font(
             .system(
-                size: OpenClickyInterfaceTextSize.scaled(size, rawValue: interfaceTextSizeRawValue),
+                size: KlickInterfaceTextSize.scaled(size, rawValue: interfaceTextSizeRawValue),
                 weight: weight,
                 design: design
             )
@@ -539,7 +539,7 @@ private struct OpenClickyInterfaceFontModifier: ViewModifier {
 
 extension View {
     func clickyInterfaceFont(size: CGFloat, weight: Font.Weight = .regular, design: Font.Design = .default) -> some View {
-        modifier(OpenClickyInterfaceFontModifier(size: size, weight: weight, design: design))
+        modifier(KlickInterfaceFontModifier(size: size, weight: weight, design: design))
     }
 }
 
@@ -566,7 +566,7 @@ struct BlueCursorView: View {
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
     @AppStorage(ClickyAccentTheme.userDefaultsKey) private var selectedAccentThemeID = ClickyAccentTheme.mint.rawValue
     @AppStorage(ClickyCursorAvatarSizePreference.userDefaultsKey) private var cursorAvatarSizeScale = ClickyCursorAvatarSizePreference.defaultScale
-    @AppStorage(AppBundleConfiguration.userVoiceResponseCaptionFontDefaultsKey) private var voiceResponseCaptionFontRawValue = OpenClickyResponseCaptionFont.fallback.rawValue
+    @AppStorage(AppBundleConfiguration.userVoiceResponseCaptionFontDefaultsKey) private var voiceResponseCaptionFontRawValue = KlickResponseCaptionFont.fallback.rawValue
     @AppStorage(AppBundleConfiguration.userVoiceResponseCaptionOpacityDefaultsKey) private var voiceResponseCaptionOpacity = AppBundleConfiguration.defaultVoiceResponseCaptionOpacity
 
     @State private var cursorPosition: CGPoint
@@ -861,7 +861,7 @@ struct BlueCursorView: View {
             // their own running-left/running-right rows for direction instead.
             ZStack {
                 if isCalibrationCursorBoxActive {
-                    OpenClickyCalibrationCursorBoxView(
+                    KlickCalibrationCursorBoxView(
                         color: overlayCursorColor,
                         reduceMotion: accessibilityReduceMotion
                     )
@@ -1024,7 +1024,7 @@ struct BlueCursorView: View {
         colorFromHex(cursorState.externalPrimaryCaptionAccentHex) ?? overlayCursorColor
     }
 
-    private var externalSecondaryCursorsOnThisScreen: [OpenClickyExternalProxyCursor] {
+    private var externalSecondaryCursorsOnThisScreen: [KlickExternalProxyCursor] {
         cursorState.externalSecondaryCursors.filter { cursor in
             screenFrame.contains(cursor.screenLocation)
         }
@@ -1041,7 +1041,7 @@ struct BlueCursorView: View {
 
     @ViewBuilder
     private func circleSelectLiveTrail(_ localPoints: [CGPoint]) -> some View {
-        OpenClickyFadingTrailView(
+        KlickFadingTrailView(
             points: localPoints,
             color: Color(red: 0.18, green: 0.92, blue: 0.55),
             reduceMotion: accessibilityReduceMotion,
@@ -1051,14 +1051,14 @@ struct BlueCursorView: View {
         .accessibilityHidden(true)
     }
 
-    private var visualGuidanceOverlaysOnThisScreen: [OpenClickyVisualGuidanceOverlay] {
+    private var visualGuidanceOverlaysOnThisScreen: [KlickVisualGuidanceOverlay] {
         cursorState.visualGuidanceOverlays.filter { overlay in
             overlay.screenBounds.intersects(screenFrame)
         }
     }
 
     @ViewBuilder
-    private func visualGuidanceOverlay(_ overlay: OpenClickyVisualGuidanceOverlay) -> some View {
+    private func visualGuidanceOverlay(_ overlay: KlickVisualGuidanceOverlay) -> some View {
         let color = colorFromHex(overlay.style.accentHex) ?? overlayCursorColor
         ZStack {
             switch overlay.kind {
@@ -1079,9 +1079,9 @@ struct BlueCursorView: View {
     }
 
     @ViewBuilder
-    private func visualGuidanceScribble(_ overlay: OpenClickyVisualGuidanceOverlay, color: Color) -> some View {
+    private func visualGuidanceScribble(_ overlay: KlickVisualGuidanceOverlay, color: Color) -> some View {
         let localPoints = overlay.points.map { convertScreenPointToSwiftUICoordinates($0.cgPoint) }
-        OpenClickyVisualGuidanceScribbleView(
+        KlickVisualGuidanceScribbleView(
             points: localPoints,
             color: color,
             lineWidth: CGFloat(overlay.style.lineWidth),
@@ -1091,10 +1091,10 @@ struct BlueCursorView: View {
     }
 
     @ViewBuilder
-    private func visualGuidanceRectangle(_ overlay: OpenClickyVisualGuidanceOverlay, color: Color) -> some View {
+    private func visualGuidanceRectangle(_ overlay: KlickVisualGuidanceOverlay, color: Color) -> some View {
         if let rect = overlay.rect?.normalized.cgRect {
             let localRect = convertScreenRectToSwiftUICoordinates(rect)
-            OpenClickyVisualGuidanceRectangleView(
+            KlickVisualGuidanceRectangleView(
                 color: color,
                 lineWidth: CGFloat(overlay.style.lineWidth),
                 fillOpacity: overlay.style.fillOpacity,
@@ -1107,7 +1107,7 @@ struct BlueCursorView: View {
         }
     }
 
-    private func captionAnchor(for overlay: OpenClickyVisualGuidanceOverlay) -> CGPoint {
+    private func captionAnchor(for overlay: KlickVisualGuidanceOverlay) -> CGPoint {
         let bounds = overlay.screenBounds
         guard !bounds.isNull else { return cursorPosition }
         return convertScreenPointToSwiftUICoordinates(CGPoint(x: bounds.midX, y: bounds.maxY))
@@ -1119,7 +1119,7 @@ struct BlueCursorView: View {
     }
 
     @ViewBuilder
-    private func externalSecondaryCursor(_ cursor: OpenClickyExternalProxyCursor) -> some View {
+    private func externalSecondaryCursor(_ cursor: KlickExternalProxyCursor) -> some View {
         let local = convertScreenPointToSwiftUICoordinates(cursor.screenLocation)
         let position = CGPoint(x: local.x + 35, y: local.y + 25)
         let color = colorFromHex(cursor.accentHex) ?? overlayCursorColor
@@ -1150,7 +1150,7 @@ struct BlueCursorView: View {
 
         VStack(alignment: .leading, spacing: 3) {
             Text(caption)
-                .font(OpenClickyResponseCaptionFont.resolved(voiceResponseCaptionFontRawValue).swiftUIFont(size: 11, weight: .semibold))
+                .font(KlickResponseCaptionFont.resolved(voiceResponseCaptionFontRawValue).swiftUIFont(size: 11, weight: .semibold))
                 .foregroundColor(captionBubbleTextColor)
                 .lineLimit(5)
                 .multilineTextAlignment(.leading)
@@ -1674,7 +1674,7 @@ struct BlueCursorView: View {
     }
 }
 
-private struct OpenClickyVisualGuidanceScribbleView: View {
+private struct KlickVisualGuidanceScribbleView: View {
     let points: [CGPoint]
     let color: Color
     let lineWidth: CGFloat
@@ -1687,7 +1687,7 @@ private struct OpenClickyVisualGuidanceScribbleView: View {
         let clampedProgress = min(max(drawProgress, 0), 1)
 
         ZStack(alignment: .topLeading) {
-            OpenClickySmoothScribblePath(points: points)
+            KlickSmoothScribblePath(points: points)
                 .trim(from: 0, to: clampedProgress)
                 .stroke(
                     color,
@@ -1705,7 +1705,7 @@ private struct OpenClickyVisualGuidanceScribbleView: View {
                 )
 
             if !reduceMotion,
-               let cursorPoint = OpenClickySmoothScribblePath.point(on: points, progress: clampedProgress),
+               let cursorPoint = KlickSmoothScribblePath.point(on: points, progress: clampedProgress),
                clampedProgress < 0.995 {
                 ClickyCursorAvatarView(accentColor: color)
                     .frame(width: 18, height: 24)
@@ -1725,7 +1725,7 @@ private struct OpenClickyVisualGuidanceScribbleView: View {
 }
 
 /// Freehand circle-select stroke: single semi-transparent smooth path with round ends.
-private struct OpenClickyFadingTrailView: View {
+private struct KlickFadingTrailView: View {
     let points: [CGPoint]
     let color: Color
     let reduceMotion: Bool
@@ -1738,7 +1738,7 @@ private struct OpenClickyFadingTrailView: View {
                 .frame(width: 5, height: 5)
                 .position(only)
         } else if points.count >= 2 {
-            OpenClickySmoothScribblePath(points: points)
+            KlickSmoothScribblePath(points: points)
                 .stroke(
                     color.opacity(overallOpacity),
                     style: StrokeStyle(lineWidth: 5.0, lineCap: .round, lineJoin: .round)
@@ -1747,7 +1747,7 @@ private struct OpenClickyFadingTrailView: View {
     }
 }
 
-private struct OpenClickySmoothScribblePath: Shape {
+private struct KlickSmoothScribblePath: Shape {
     let points: [CGPoint]
 
     func path(in rect: CGRect) -> Path {
@@ -1810,7 +1810,7 @@ private struct OpenClickySmoothScribblePath: Shape {
     }
 }
 
-private struct OpenClickyVisualGuidanceRectangleView: View {
+private struct KlickVisualGuidanceRectangleView: View {
     let color: Color
     let lineWidth: CGFloat
     let fillOpacity: Double
@@ -1828,7 +1828,7 @@ private struct OpenClickyVisualGuidanceRectangleView: View {
                 Rectangle()
                     .fill(color.opacity(fillOpacity * Double(clampedProgress)))
 
-                OpenClickyTopLeftRectangleOutline()
+                KlickTopLeftRectangleOutline()
                     .trim(from: 0, to: clampedProgress)
                     .stroke(
                         color,
@@ -1873,7 +1873,7 @@ private struct OpenClickyVisualGuidanceRectangleView: View {
     }
 }
 
-private struct OpenClickyTopLeftRectangleOutline: Shape {
+private struct KlickTopLeftRectangleOutline: Shape {
     func path(in rect: CGRect) -> Path {
         var path = Path()
         path.move(to: CGPoint(x: rect.minX, y: rect.minY))
@@ -2922,7 +2922,7 @@ final class ClickyAgentDockWindowManager {
         )
         dockPanel.isOpaque = false
         dockPanel.backgroundColor = .clear
-        OpenClickyWindowLevels.applyCursorOverlayLevel(to: dockPanel)
+        KlickWindowLevels.applyCursorOverlayLevel(to: dockPanel)
         dockPanel.hasShadow = false
         dockPanel.hidesOnDeactivate = false
         dockPanel.isReleasedWhenClosed = false
@@ -3252,7 +3252,7 @@ class OverlayWindowManager {
     private func raiseOverlayWindows() {
         guard !overlayWindows.isEmpty else { return }
         for window in overlayWindows {
-            OpenClickyWindowLevels.applyCursorOverlayLevel(to: window)
+            KlickWindowLevels.applyCursorOverlayLevel(to: window)
             window.collectionBehavior = OverlayWindow.overlayCollectionBehavior
             window.orderFrontRegardless()
         }
@@ -3503,7 +3503,7 @@ private final class KlickTourOverlayPanel: NSPanel {
         self.worksWhenModal = false
         self.isOpaque = false
         self.backgroundColor = .clear
-        OpenClickyWindowLevels.applyCursorOverlayLevel(to: self)
+        KlickWindowLevels.applyCursorOverlayLevel(to: self)
         self.ignoresMouseEvents = true
         self.collectionBehavior = OverlayWindow.overlayCollectionBehavior
         self.isReleasedWhenClosed = false
@@ -3529,7 +3529,7 @@ private final class KlickTourSkipPanel: NSPanel {
         self.worksWhenModal = false
         self.isOpaque = false
         self.backgroundColor = .clear
-        OpenClickyWindowLevels.applyCursorOverlayLevel(to: self)
+        KlickWindowLevels.applyCursorOverlayLevel(to: self)
         self.ignoresMouseEvents = false
         self.collectionBehavior = OverlayWindow.overlayCollectionBehavior
         self.isReleasedWhenClosed = false
@@ -3605,7 +3605,7 @@ final class KlickTourOverlayWindowManager {
             hostingView.frame = NSRect(origin: .zero, size: screen.frame.size)
             hostingView.autoresizingMask = [.width, .height]
             panel.contentView = hostingView
-            OpenClickyWindowLevels.applyCursorOverlayLevel(to: panel)
+            KlickWindowLevels.applyCursorOverlayLevel(to: panel)
             panel.orderFrontRegardless()
             panels.append(panel)
         }
@@ -3641,7 +3641,7 @@ final class KlickTourOverlayWindowManager {
             hostingView.frame = NSRect(origin: .zero, size: skipSize)
             hostingView.autoresizingMask = [.width, .height]
             skipPanel.contentView = hostingView
-            OpenClickyWindowLevels.applyCursorOverlayLevel(to: skipPanel)
+            KlickWindowLevels.applyCursorOverlayLevel(to: skipPanel)
             skipPanel.orderFrontRegardless()
             skipPanels.append(skipPanel)
         }

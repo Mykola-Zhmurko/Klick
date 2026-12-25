@@ -148,7 +148,7 @@ class OpenAIAPI {
               (200...299).contains(httpResponse.statusCode) else {
             let statusCode = (response as? HTTPURLResponse)?.statusCode ?? -1
             let responseString = String(data: data, encoding: .utf8) ?? "Unknown error"
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "voice",
                 direction: "error",
                 event: "openai.request.error",
@@ -230,7 +230,7 @@ class OpenAIAPI {
         request.httpBody = bodyData
         let payloadMB = Double(bodyData.count) / 1_048_576.0
         print("OpenAI streaming request: \(String(format: "%.1f", payloadMB))MB, \(images.count) image(s), model=\(resolvedModel), url=\(requestURL.absoluteString)")
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "voice",
             direction: "outgoing",
             event: "openai.streaming.request",
@@ -260,7 +260,7 @@ class OpenAIAPI {
 
         let connectedAt = Date()
         let contentType = httpResponse.value(forHTTPHeaderField: "Content-Type") ?? "unknown"
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "voice",
             direction: "incoming",
             event: "openai.streaming.connected",
@@ -282,7 +282,7 @@ class OpenAIAPI {
                 errorBodyChunks.append(line)
             }
             let errorBody = errorBodyChunks.joined(separator: "\n")
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "voice",
                 direction: "error",
                 event: "openai.streaming.error",
@@ -325,7 +325,7 @@ class OpenAIAPI {
                 textDeltaCount += 1
                 if firstTextDeltaAt == nil {
                     firstTextDeltaAt = Date()
-                    OpenClickyMessageLogStore.shared.append(
+                    KlickMessageLogStore.shared.append(
                         lane: "voice",
                         direction: "incoming",
                         event: "openai.streaming.first_text_delta",
@@ -363,7 +363,7 @@ class OpenAIAPI {
                 }
             } else if eventType == "error" {
                 let message = Self.extractErrorMessage(from: eventPayload)
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "voice",
                     direction: "error",
                     event: "openai.streaming.error",
@@ -390,7 +390,7 @@ class OpenAIAPI {
         }
 
         let duration = Date().timeIntervalSince(startTime)
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "voice",
             direction: "incoming",
             event: "openai.streaming.response",

@@ -3,7 +3,7 @@ import PackageDescription
 
 // OCAutomation: scheduled-prompt models and a self-contained 5-field cron
 // evaluator. Foundation-only. Floor is macOS 10.15 because
-// OpenClickyAutomation conforms to Identifiable.
+// KlickAutomation conforms to Identifiable.
 let package = Package(
     name: "OCAutomation",
     platforms: [

@@ -6,14 +6,14 @@
 import Combine
 import Foundation
 
-nonisolated enum OpenClickySelfSettingKind {
+nonisolated enum KlickSelfSettingKind {
     case choice([String])
     case flag
     case percent(range: ClosedRange<Double>, step: Double, defaultValue: Double)
     case step(values: [String], defaultValue: String)
 }
 
-nonisolated enum OpenClickySelfSettingWriteTarget {
+nonisolated enum KlickSelfSettingWriteTarget {
     case userDefaults(key: String)
     case setter(name: String)
 
@@ -27,15 +27,15 @@ nonisolated enum OpenClickySelfSettingWriteTarget {
     }
 }
 
-nonisolated struct OpenClickySelfSettingDefinition {
+nonisolated struct KlickSelfSettingDefinition {
     let id: String
     let title: String
-    let kind: OpenClickySelfSettingKind
-    let writeTarget: OpenClickySelfSettingWriteTarget
+    let kind: KlickSelfSettingKind
+    let writeTarget: KlickSelfSettingWriteTarget
     let settingsTab: String
 }
 
-nonisolated enum OpenClickySelfSettingValue: Equatable {
+nonisolated enum KlickSelfSettingValue: Equatable {
     case string(String)
     case bool(Bool)
     case double(Double)
@@ -52,9 +52,9 @@ nonisolated enum OpenClickySelfSettingValue: Equatable {
     }
 }
 
-nonisolated struct OpenClickySelfSettingsChangeRequest {
+nonisolated struct KlickSelfSettingsChangeRequest {
     let settingID: String
-    let value: OpenClickySelfSettingValue
+    let value: KlickSelfSettingValue
     let executionMethod: String
     let settingsTab: String
 }
@@ -62,26 +62,26 @@ nonisolated struct OpenClickySelfSettingsChangeRequest {
 extension CompanionManager {
     // MARK: - Self Settings Catalog
 
-    static let selfSettingsCatalog: [OpenClickySelfSettingDefinition] = [
+    static let selfSettingsCatalog: [KlickSelfSettingDefinition] = [
         // a) interfaceTextSize
-        OpenClickySelfSettingDefinition(
+        KlickSelfSettingDefinition(
             id: "interfaceTextSize",
             title: "interface text size",
             kind: .step(
                 values: [
-                    OpenClickyInterfaceTextSize.small.rawValue,
-                    OpenClickyInterfaceTextSize.medium.rawValue,
-                    OpenClickyInterfaceTextSize.large.rawValue,
-                    OpenClickyInterfaceTextSize.extraLarge.rawValue
+                    KlickInterfaceTextSize.small.rawValue,
+                    KlickInterfaceTextSize.medium.rawValue,
+                    KlickInterfaceTextSize.large.rawValue,
+                    KlickInterfaceTextSize.extraLarge.rawValue
                 ],
-                defaultValue: OpenClickyInterfaceTextSize.fallback.rawValue
+                defaultValue: KlickInterfaceTextSize.fallback.rawValue
             ),
             writeTarget: .userDefaults(key: AppBundleConfiguration.userInterfaceTextSizeDefaultsKey),
             settingsTab: "Appearance"
         ),
 
         // b) appBoldText
-        OpenClickySelfSettingDefinition(
+        KlickSelfSettingDefinition(
             id: "appBoldText",
             title: "bold interface text",
             kind: .flag,
@@ -90,30 +90,30 @@ extension CompanionManager {
         ),
 
         // c) appFont
-        OpenClickySelfSettingDefinition(
+        KlickSelfSettingDefinition(
             id: "appFont",
             title: "app font",
             kind: .choice([
-                OpenClickyResponseCaptionFont.systemRounded.rawValue,
-                OpenClickyResponseCaptionFont.systemSerif.rawValue,
-                OpenClickyResponseCaptionFont.systemMonospaced.rawValue,
-                OpenClickyResponseCaptionFont.avenirRounded.rawValue,
-                OpenClickyResponseCaptionFont.avenirNext.rawValue,
-                OpenClickyResponseCaptionFont.helveticaNeue.rawValue,
-                OpenClickyResponseCaptionFont.georgia.rawValue,
-                OpenClickyResponseCaptionFont.baskerville.rawValue,
-                OpenClickyResponseCaptionFont.palatino.rawValue,
-                OpenClickyResponseCaptionFont.markerFelt.rawValue,
-                OpenClickyResponseCaptionFont.chalkboard.rawValue,
-                OpenClickyResponseCaptionFont.comicSans.rawValue,
-                OpenClickyResponseCaptionFont.noteworthy.rawValue
+                KlickResponseCaptionFont.systemRounded.rawValue,
+                KlickResponseCaptionFont.systemSerif.rawValue,
+                KlickResponseCaptionFont.systemMonospaced.rawValue,
+                KlickResponseCaptionFont.avenirRounded.rawValue,
+                KlickResponseCaptionFont.avenirNext.rawValue,
+                KlickResponseCaptionFont.helveticaNeue.rawValue,
+                KlickResponseCaptionFont.georgia.rawValue,
+                KlickResponseCaptionFont.baskerville.rawValue,
+                KlickResponseCaptionFont.palatino.rawValue,
+                KlickResponseCaptionFont.markerFelt.rawValue,
+                KlickResponseCaptionFont.chalkboard.rawValue,
+                KlickResponseCaptionFont.comicSans.rawValue,
+                KlickResponseCaptionFont.noteworthy.rawValue
             ]),
             writeTarget: .userDefaults(key: AppBundleConfiguration.userAppFontDefaultsKey),
             settingsTab: "Appearance"
         ),
 
         // d) glassOpacity
-        OpenClickySelfSettingDefinition(
+        KlickSelfSettingDefinition(
             id: "glassOpacity",
             title: "glass tint",
             kind: .percent(range: 0.1...1.0, step: 0.10, defaultValue: 0.75),
@@ -122,7 +122,7 @@ extension CompanionManager {
         ),
 
         // e) glassFrosting
-        OpenClickySelfSettingDefinition(
+        KlickSelfSettingDefinition(
             id: "glassFrosting",
             title: "glass frosting",
             kind: .percent(range: 0.0...1.0, step: 0.10, defaultValue: 0.20),
@@ -131,7 +131,7 @@ extension CompanionManager {
         ),
 
         // f) voiceVolume
-        OpenClickySelfSettingDefinition(
+        KlickSelfSettingDefinition(
             id: "voiceVolume",
             title: "Klick volume",
             kind: .percent(range: 0.0...1.0, step: 0.10, defaultValue: 1.0),
@@ -140,7 +140,7 @@ extension CompanionManager {
         ),
 
         // g) voiceResponseCaptions
-        OpenClickySelfSettingDefinition(
+        KlickSelfSettingDefinition(
             id: "voiceResponseCaptions",
             title: "response captions",
             kind: .flag,
@@ -149,7 +149,7 @@ extension CompanionManager {
         ),
 
         // h) circleWhileTalking
-        OpenClickySelfSettingDefinition(
+        KlickSelfSettingDefinition(
             id: "circleWhileTalking",
             title: "circle while talking",
             kind: .flag,
@@ -158,7 +158,7 @@ extension CompanionManager {
         ),
 
         // i) circleWhileTalkingRequireClick
-        OpenClickySelfSettingDefinition(
+        KlickSelfSettingDefinition(
             id: "circleWhileTalkingRequireClick",
             title: "click and drag to draw",
             kind: .flag,
@@ -167,7 +167,7 @@ extension CompanionManager {
         ),
 
         // j) showCursor
-        OpenClickySelfSettingDefinition(
+        KlickSelfSettingDefinition(
             id: "showCursor",
             title: "Klick cursor",
             kind: .flag,
@@ -176,7 +176,7 @@ extension CompanionManager {
         ),
 
         // k) selfSettingsChange
-        OpenClickySelfSettingDefinition(
+        KlickSelfSettingDefinition(
             id: "selfSettingsChange",
             title: "changing own settings",
             kind: .flag,
@@ -185,7 +185,7 @@ extension CompanionManager {
         ),
 
         // l) clickAndType
-        OpenClickySelfSettingDefinition(
+        KlickSelfSettingDefinition(
             id: "clickAndType",
             title: "click and type",
             kind: .flag,
@@ -194,20 +194,20 @@ extension CompanionManager {
         ),
 
         // m) answerMode
-        OpenClickySelfSettingDefinition(
+        KlickSelfSettingDefinition(
             id: "answerMode",
             title: "answer mode",
             kind: .choice([
-                OpenClickyAnswerMode.automatic.rawValue,
-                OpenClickyAnswerMode.textOnly.rawValue,
-                OpenClickyAnswerMode.voiceOnly.rawValue
+                KlickAnswerMode.automatic.rawValue,
+                KlickAnswerMode.textOnly.rawValue,
+                KlickAnswerMode.voiceOnly.rawValue
             ]),
             writeTarget: .userDefaults(key: AppBundleConfiguration.userAnswerModeDefaultsKey),
             settingsTab: "Basic"
         ),
 
         // n) voiceActivationMode
-        OpenClickySelfSettingDefinition(
+        KlickSelfSettingDefinition(
             id: "voiceActivationMode",
             title: "voice controls",
             kind: .choice([
@@ -221,7 +221,7 @@ extension CompanionManager {
 
     // MARK: - Resolution
 
-    static func selfSettingDefinition(matching query: String) -> OpenClickySelfSettingDefinition? {
+    static func selfSettingDefinition(matching query: String) -> KlickSelfSettingDefinition? {
         let normalizedQuery = normalizedSelfSettingKey(query)
         guard !normalizedQuery.isEmpty else { return nil }
         return selfSettingsCatalog.first { definition in
@@ -233,12 +233,12 @@ extension CompanionManager {
     static func selfSettingsChangeRequest(
         setting: String,
         value: String
-    ) -> OpenClickySelfSettingsChangeRequest? {
+    ) -> KlickSelfSettingsChangeRequest? {
         guard let definition = selfSettingDefinition(matching: setting) else { return nil }
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
 
-        let resolvedValue: OpenClickySelfSettingValue
+        let resolvedValue: KlickSelfSettingValue
         switch definition.kind {
         case .flag:
             let folded = trimmed
@@ -282,7 +282,7 @@ extension CompanionManager {
             resolvedValue = .string(matched)
         }
 
-        return OpenClickySelfSettingsChangeRequest(
+        return KlickSelfSettingsChangeRequest(
             settingID: definition.id,
             value: resolvedValue,
             executionMethod: definition.writeTarget.executionMethod,
@@ -292,7 +292,7 @@ extension CompanionManager {
 
     // MARK: - Execution
 
-    func applySelfSettingChange(_ request: OpenClickySelfSettingsChangeRequest) {
+    func applySelfSettingChange(_ request: KlickSelfSettingsChangeRequest) {
         switch request.settingID {
         case "showCursor":
             if case .bool(let enabled) = request.value {
@@ -308,7 +308,7 @@ extension CompanionManager {
             }
         case "voiceActivationMode":
             if case .string(let rawValue) = request.value,
-               let mode = OpenClickyVoiceActivationMode(rawValue: rawValue) {
+               let mode = KlickVoiceActivationMode(rawValue: rawValue) {
                 setVoiceActivationMode(mode)
             }
         default:

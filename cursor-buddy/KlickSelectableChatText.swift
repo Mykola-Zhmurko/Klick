@@ -306,7 +306,7 @@ final class KlickChatTextView: NSTextView {
     }
 }
 
-extension OpenClickyResponseCaptionFont {
+extension KlickResponseCaptionFont {
     func nsFont(size: CGFloat, weight: NSFont.Weight = .regular) -> NSFont {
         if let fontName, let named = NSFont(name: fontName, size: size) {
             if weight.rawValue >= NSFont.Weight.semibold.rawValue {

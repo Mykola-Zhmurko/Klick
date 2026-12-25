@@ -285,7 +285,7 @@ struct CodexAgentModeTests {
         defer { try? FileManager.default.removeItem(at: directory) }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
 
-        let store = OpenClickyMessageLogStore(logDirectory: directory)
+        let store = KlickMessageLogStore(logDirectory: directory)
         try Data("# Existing review notes\n".utf8).write(to: store.agentReviewCommentsFile)
         store.ensureAgentReviewCommentsFile()
 
@@ -632,7 +632,7 @@ struct CodexAgentModeTests {
     }
 
     @MainActor @Test func quickScreenPromptEnforcesScreenThenSuggestionsThenFollowUp() throws {
-        let prompt = OpenClickyQuickActionPrompts.screen
+        let prompt = KlickQuickActionPrompts.screen
 
         #expect(prompt.contains("what is on the screen"))
         #expect(prompt.contains("give a few useful suggestions"))
@@ -640,7 +640,7 @@ struct CodexAgentModeTests {
     }
 
     @MainActor @Test func quickSkillsPromptEnforcesSuggestionFlowAndFollowUp() throws {
-        let prompt = OpenClickyQuickActionPrompts.skills
+        let prompt = KlickQuickActionPrompts.skills
 
         #expect(prompt.contains("suggest relevant skills or connections"))
         #expect(prompt.contains("Explain why they fit"))

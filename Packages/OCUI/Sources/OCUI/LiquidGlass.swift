@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import OCCore
 
-public enum OpenClickyWindowLevels {
+public enum KlickWindowLevels {
     /// The main OpenClicky panel sits at `.statusBar`; first-party dialogs and
     /// document windows need to float one step above it so they never tuck
     /// underneath when launched from the panel.
@@ -14,7 +14,7 @@ public enum OpenClickyWindowLevels {
 }
 
 @MainActor
-public enum OpenClickyLiquidGlassWindowSurface {
+public enum KlickLiquidGlassWindowSurface {
     @discardableResult
     public static func install<Content: View>(
         hostingView: NSHostingView<Content>,
@@ -23,17 +23,17 @@ public enum OpenClickyLiquidGlassWindowSurface {
         cornerRadius: CGFloat,
         roundsTopCorners: Bool = true,
         accentColor: NSColor? = nil,
-        strength: OpenClickyLiquidGlassBackdropView.Strength = .expanded
-    ) -> OpenClickyLiquidGlassBackdropView {
+        strength: KlickLiquidGlassBackdropView.Strength = .expanded
+    ) -> KlickLiquidGlassBackdropView {
         window.isOpaque = false
         window.backgroundColor = .clear
 
-        let containerView = OpenClickyGlassContainerView(frame: frame)
+        let containerView = KlickGlassContainerView(frame: frame)
         containerView.autoresizingMask = [.width, .height]
         containerView.wantsLayer = true
         containerView.layer?.backgroundColor = NSColor.clear.cgColor
 
-        let backdrop = OpenClickyLiquidGlassBackdropView(cornerRadius: cornerRadius)
+        let backdrop = KlickLiquidGlassBackdropView(cornerRadius: cornerRadius)
         backdrop.frame = containerView.bounds
         backdrop.autoresizingMask = [.width, .height]
         backdrop.configure(
@@ -74,7 +74,7 @@ public enum OpenClickyLiquidGlassWindowSurface {
 }
 
 @MainActor
-public final class OpenClickyGlassContainerView: NSView {
+public final class KlickGlassContainerView: NSView {
     public override func hitTest(_ point: NSPoint) -> NSView? {
         guard bounds.contains(point) else { return nil }
         return super.hitTest(point) ?? self
@@ -82,7 +82,7 @@ public final class OpenClickyGlassContainerView: NSView {
 }
 
 @MainActor
-public final class OpenClickyLiquidGlassBackdropView: NSView {
+public final class KlickLiquidGlassBackdropView: NSView {
     public enum Strength {
         case compact
         case expanded
@@ -95,7 +95,7 @@ public final class OpenClickyLiquidGlassBackdropView: NSView {
     private let glassContainerView = NSGlassEffectContainerView()
     private let glassContentView = NSView()
     private let glassView = NSGlassEffectView()
-    private let persistentAccentView = OpenClickyLiquidGlassAccentWashView()
+    private let persistentAccentView = KlickLiquidGlassAccentWashView()
     private var defaultsObserver: NSObjectProtocol?
     private let maskLayer = CAShapeLayer()
     private var cornerRadius: CGFloat
@@ -282,13 +282,13 @@ public final class OpenClickyLiquidGlassBackdropView: NSView {
 }
 
 @MainActor
-private final class OpenClickyLiquidGlassAccentWashView: NSView {
+private final class KlickLiquidGlassAccentWashView: NSView {
     var accentColor: NSColor = .systemBlue { didSet { needsDisplay = true } }
     var glassOpacity: Double = 0.75 { didSet { needsDisplay = true } }
     var glassFrosting: Double = 0.20 { didSet { needsDisplay = true } }
     var cornerRadius: CGFloat = 28 { didSet { needsDisplay = true } }
     var roundsTopCorners: Bool = true { didSet { needsDisplay = true } }
-    var strength: OpenClickyLiquidGlassBackdropView.Strength = .expanded { didSet { needsDisplay = true } }
+    var strength: KlickLiquidGlassBackdropView.Strength = .expanded { didSet { needsDisplay = true } }
 
     override var isFlipped: Bool { true }
 
@@ -298,7 +298,7 @@ private final class OpenClickyLiquidGlassAccentWashView: NSView {
         frosting: Double,
         cornerRadius: CGFloat,
         roundsTopCorners: Bool,
-        strength: OpenClickyLiquidGlassBackdropView.Strength
+        strength: KlickLiquidGlassBackdropView.Strength
     ) {
         self.accentColor = accentColor
         self.glassOpacity = opacity

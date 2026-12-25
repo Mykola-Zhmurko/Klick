@@ -32,32 +32,32 @@ enum CompanionVoiceState: String {
     case responding
 }
 
-enum OpenClickyCompanionRuntimeMode {
+enum KlickCompanionRuntimeMode {
     case menuBar
     case embeddedWindow
 }
 
-enum OpenClickyInputModality {
+enum KlickInputModality {
     case voice
     case text
 }
 
-struct OpenClickyExternalProxyCursor: Identifiable {
+struct KlickExternalProxyCursor: Identifiable {
     let id: UUID
     var screenLocation: CGPoint
     var caption: String?
     var accentHex: String?
 }
 
-struct OpenClickySettingsPresentation: Equatable {
+struct KlickSettingsPresentation: Equatable {
     let id: UUID
-    let section: OpenClickySettingsSection
+    let section: KlickSettingsSection
     let groupID: String?
 }
 
 /// Switch a requested action needs. When it is off, Klick says that this
 /// switch must be on and opens Settings at the same group.
-enum OpenClickyRequiredSetting: String {
+enum KlickRequiredSetting: String {
     case clickAndType
     case changeOwnSettings
 
@@ -69,11 +69,11 @@ enum OpenClickyRequiredSetting: String {
         }
     }
 
-    var section: OpenClickySettingsSection {
+    var section: KlickSettingsSection {
         .basic
     }
 
-    /// Group id as set by `settingsGroup(<title>)` in OpenClickySettingsWindowManager.swift.
+    /// Group id as set by `settingsGroup(<title>)` in KlickSettingsWindowManager.swift.
     var groupID: String {
         switch self {
         case .clickAndType: return "settings-group-Let Klick click and type"
@@ -83,7 +83,7 @@ enum OpenClickyRequiredSetting: String {
 }
 
 /// Action the user asked for; picks the sentence of the hint.
-enum OpenClickyBlockedAction: String {
+enum KlickBlockedAction: String {
     case click
     case type
     case pressKey
@@ -114,7 +114,7 @@ enum OpenClickyBlockedAction: String {
     }
 }
 
-private struct OpenClickyPendingVisualGuidanceCalibrationAnchor {
+private struct KlickPendingVisualGuidanceCalibrationAnchor {
     let overlayID: UUID
     let caption: String
     let predictedRect: CGRect
@@ -162,8 +162,8 @@ final class CursorOverlayState: ObservableObject {
     @Published var agentTaskBubbleText: String?
     @Published var externalPrimaryCaptionText: String?
     @Published var externalPrimaryCaptionAccentHex: String?
-    @Published var externalSecondaryCursors: [OpenClickyExternalProxyCursor] = []
-    @Published var visualGuidanceOverlays: [OpenClickyVisualGuidanceOverlay] = []
+    @Published var externalSecondaryCursors: [KlickExternalProxyCursor] = []
+    @Published var visualGuidanceOverlays: [KlickVisualGuidanceOverlay] = []
     /// Live freehand trail while push-to-talk circle-select is active (AppKit screen coords).
     @Published var circleSelectLivePoints: [CGPoint] = []
     /// Intelligent snap rect locked after a completed circle (AppKit screen coords).
@@ -225,47 +225,47 @@ struct ClickyAgentDockItem: Identifiable, Equatable {
     var createdAt: Date
 }
 
-private struct OpenClickyAppOpenRequest {
+private struct KlickAppOpenRequest {
     let appName: String
     let instruction: String
 }
 
-private struct OpenClickyAgentSelectionRequest {
+private struct KlickAgentSelectionRequest {
     let agentName: String
     let followUpText: String?
     let instruction: String
 }
 
-private struct OpenClickyNativeTypeRequest {
+private struct KlickNativeTypeRequest {
     let text: String
     let targetDescription: String
 }
 
-private struct OpenClickyNativeKeyPressRequest {
+private struct KlickNativeKeyPressRequest {
     let key: String
     let modifiers: [String]
     let targetDescription: String
 }
 
-private enum OpenClickyNativeClickKind: String {
+private enum KlickNativeClickKind: String {
     case single, double, right
 }
 
-private struct OpenClickyNativeClickRequest {
+private struct KlickNativeClickRequest {
     let targetDescription: String
     let targetPhrase: String?
     let prefersLastPointedElement: Bool
-    var clickKind: OpenClickyNativeClickKind = .single
+    var clickKind: KlickNativeClickKind = .single
 }
 
-private struct OpenClickyNativeScrollRequest {
+private struct KlickNativeScrollRequest {
     enum Direction: String { case up, down, top, bottom }
     let direction: Direction
     let amountPixels: Int32
     let targetDescription: String
 }
 
-private enum OpenClickyActionStepKind: String {
+private enum KlickActionStepKind: String {
     case openApp = "open_app"
     case openURL = "open_url"
     case newTab = "new_tab"
@@ -277,21 +277,21 @@ private enum OpenClickyActionStepKind: String {
     case wait = "wait"
 }
 
-private struct OpenClickyActionStep {
+private struct KlickActionStep {
     enum Kind {
         case openApp(String)
         case openURL(URL, browser: String?)
         case newTab(URL?)
         case sendMessage(chat: String?, text: String)
         case typeText(String)
-        case click(OpenClickyNativeClickRequest)
-        case pressKey(OpenClickyNativeKeyPressRequest)
-        case scroll(OpenClickyNativeScrollRequest)
+        case click(KlickNativeClickRequest)
+        case pressKey(KlickNativeKeyPressRequest)
+        case scroll(KlickNativeScrollRequest)
         case wait(milliseconds: Int)
     }
     let kind: Kind
     let fragment: String
-    var kindName: OpenClickyActionStepKind {
+    var kindName: KlickActionStepKind {
         switch kind {
         case .openApp: return .openApp
         case .openURL: return .openURL
@@ -306,20 +306,20 @@ private struct OpenClickyActionStep {
     }
 }
 
-private struct OpenClickyFolderOpenRequest {
+private struct KlickFolderOpenRequest {
     let url: URL
     let displayName: String
     let instruction: String
 }
 
-private struct OpenClickyWebOpenRequest {
+private struct KlickWebOpenRequest {
     let url: URL
     let displayName: String
     let instruction: String
     let browserAppName: String?
 }
 
-private struct OpenClickyBrowserNewTabRequest {
+private struct KlickBrowserNewTabRequest {
     let url: URL?
     let displayName: String?
     let instruction: String
@@ -327,33 +327,33 @@ private struct OpenClickyBrowserNewTabRequest {
     let browserAppName: String?
 }
 
-private struct OpenClickyReminderAddRequest {
+private struct KlickReminderAddRequest {
     let title: String
     let instruction: String
 }
 
-private struct OpenClickyReminderCountRequest {
+private struct KlickReminderCountRequest {
     let instruction: String
 }
 
-private struct OpenClickyMessagesSearchRequest {
+private struct KlickMessagesSearchRequest {
     let personName: String
     let instruction: String
 }
 
-private struct OpenClickyCompositeAppActionRequest {
+private struct KlickCompositeAppActionRequest {
     let appName: String
     let actionText: String
     let instruction: String
 }
 
-private struct OpenClickyCompositeAppSearchActionRequest {
+private struct KlickCompositeAppSearchActionRequest {
     let appName: String
     let query: String
     let instruction: String
 }
 
-private struct OpenClickySpotifyPlaybackControlAction {
+private struct KlickSpotifyPlaybackControlAction {
     enum Kind: String {
         case play
         case pause
@@ -386,7 +386,7 @@ private struct OpenClickySpotifyPlaybackControlAction {
     }
 }
 
-enum OpenClickyComputerUsePointingResolver: String {
+enum KlickComputerUsePointingResolver: String {
     case openAIRealtime = "openai_realtime"
     case anthropicAPI = "anthropic_api"
     case codexCLI = "codex_cli"
@@ -394,13 +394,13 @@ enum OpenClickyComputerUsePointingResolver: String {
     case unsupported = "unsupported"
 }
 
-nonisolated private struct OpenClickyLocalAutomationResult: Sendable {
+nonisolated private struct KlickLocalAutomationResult: Sendable {
     let output: String
     let errorOutput: String
     let terminationStatus: Int32
 }
 
-struct OpenClickyRequestTiming {
+struct KlickRequestTiming {
     let requestID: String
     let source: String
     let text: String
@@ -411,7 +411,7 @@ struct OpenClickyRequestTiming {
 // didComplete` — safe only because all access happened to land on the main
 // actor, with nothing enforcing that. Now the flag is guarded by an
 // OSAllocatedUnfairLock so the invariant holds regardless of caller context.
-final class OpenClickyRequestCompletionState: @unchecked Sendable {
+final class KlickRequestCompletionState: @unchecked Sendable {
     private let didCompleteStorage = OSAllocatedUnfairLock(initialState: false)
     var didComplete: Bool {
         get { didCompleteStorage.withLock { $0 } }
@@ -419,8 +419,8 @@ final class OpenClickyRequestCompletionState: @unchecked Sendable {
     }
 }
 
-nonisolated private enum OpenClickyLocalAutomationRunner {
-    static func runAppleScript(_ script: String) -> OpenClickyLocalAutomationResult {
+nonisolated private enum KlickLocalAutomationRunner {
+    static func runAppleScript(_ script: String) -> KlickLocalAutomationResult {
         let process = Process()
         let outputPipe = Pipe()
         let errorPipe = Pipe()
@@ -433,7 +433,7 @@ nonisolated private enum OpenClickyLocalAutomationRunner {
             try process.run()
             process.waitUntilExit()
         } catch {
-            return OpenClickyLocalAutomationResult(
+            return KlickLocalAutomationResult(
                 output: "",
                 errorOutput: error.localizedDescription,
                 terminationStatus: -1
@@ -442,7 +442,7 @@ nonisolated private enum OpenClickyLocalAutomationRunner {
 
         let output = String(data: outputPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
         let errorOutput = String(data: errorPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-        return OpenClickyLocalAutomationResult(
+        return KlickLocalAutomationResult(
             output: output.trimmingCharacters(in: .whitespacesAndNewlines),
             errorOutput: errorOutput.trimmingCharacters(in: .whitespacesAndNewlines),
             terminationStatus: process.terminationStatus
@@ -459,7 +459,7 @@ nonisolated private enum OpenClickyLocalAutomationRunner {
     }
 }
 
-private enum OpenClickyExternalBrowser {
+private enum KlickExternalBrowser {
     enum Family: String {
         case safari
         case chromium
@@ -580,7 +580,7 @@ private enum OpenClickyExternalBrowser {
             }
         }
 
-        let contextApp = OpenClickyInputFocusReturn.contextApp
+        let contextApp = KlickInputFocusReturn.contextApp
         if let bundleID = contextApp.bundleIdentifier,
            let browserFamily = family(forBundleIdentifier: bundleID) {
             let runningApp = contextApp.pid.flatMap { NSRunningApplication(processIdentifier: $0) }
@@ -669,7 +669,7 @@ private enum OpenClickyExternalBrowser {
                (target.family == .safari || target.family == .chromium),
                let scriptSource = appleScriptSource(for: target, url: url) {
                 if let errorMessage = runAppleScript(scriptSource) {
-                    OpenClickyMessageLogStore.shared.append(
+                    KlickMessageLogStore.shared.append(
                         lane: "computer-use",
                         direction: "error",
                         event: "native_cua.browser_new_tab.applescript_fallback",
@@ -694,7 +694,7 @@ private enum OpenClickyExternalBrowser {
                         ["Datei", "Neuer Tab"]
                     ]
                     for titles in menuCandidates {
-                        if OpenClickyAccessibilityMenu.pressMenuItem(forPid: pid, titles: titles) != nil {
+                        if KlickAccessibilityMenu.pressMenuItem(forPid: pid, titles: titles) != nil {
                             finish(true, "ax_menu")
                             return
                         }
@@ -709,7 +709,7 @@ private enum OpenClickyExternalBrowser {
                     configuration.activates = true
                     NSWorkspace.shared.openApplication(at: appURL, configuration: configuration) { runningApp, error in
                         if let error {
-                            OpenClickyMessageLogStore.shared.append(
+                            KlickMessageLogStore.shared.append(
                                 lane: "computer-use",
                                 direction: "error",
                                 event: "native_cua.browser_new_tab.app_launch_failed",
@@ -758,14 +758,14 @@ private enum OpenClickyExternalBrowser {
             usleep(50_000)
         }
         do {
-            try OpenClickyComputerUseKeyboardInput.press("t", modifiers: ["command"], toPid: nil)
+            try KlickComputerUseKeyboardInput.press("t", modifiers: ["command"], toPid: nil)
             finish(true, "cg_event_cmd_t")
         } catch {
             do {
-                try OpenClickyComputerUseKeyboardInput.press("t", modifiers: ["command"], toPid: pid)
+                try KlickComputerUseKeyboardInput.press("t", modifiers: ["command"], toPid: pid)
                 finish(true, "cg_event_cmd_t")
             } catch {
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "computer-use",
                     direction: "error",
                     event: "native_cua.browser_new_tab.keystroke_failed",
@@ -782,11 +782,11 @@ private enum OpenClickyExternalBrowser {
 
     private static func appleScriptSource(for target: Target, url: URL?) -> String? {
         guard let bundleID = target.bundleIdentifier else { return nil }
-        let escapedBundleID = OpenClickyLocalAutomationRunner.appleScriptStringLiteral(bundleID)
+        let escapedBundleID = KlickLocalAutomationRunner.appleScriptStringLiteral(bundleID)
         switch target.family {
         case .safari:
             if let url {
-                let escapedURL = OpenClickyLocalAutomationRunner.appleScriptStringLiteral(url.absoluteString)
+                let escapedURL = KlickLocalAutomationRunner.appleScriptStringLiteral(url.absoluteString)
                 return """
                 tell application id \(escapedBundleID)
                     activate
@@ -815,7 +815,7 @@ private enum OpenClickyExternalBrowser {
             }
         case .chromium:
             if let url {
-                let escapedURL = OpenClickyLocalAutomationRunner.appleScriptStringLiteral(url.absoluteString)
+                let escapedURL = KlickLocalAutomationRunner.appleScriptStringLiteral(url.absoluteString)
                 return """
                 tell application id \(escapedBundleID)
                     activate
@@ -849,7 +849,7 @@ private enum OpenClickyExternalBrowser {
     }
 
     private static func runAppleScript(_ source: String) -> String? {
-        let result = OpenClickyLocalAutomationRunner.runAppleScript(source)
+        let result = KlickLocalAutomationRunner.runAppleScript(source)
         if result.terminationStatus == 0 && result.errorOutput.isEmpty {
             return nil
         }
@@ -869,7 +869,7 @@ private enum OpenClickyExternalBrowser {
             configuration.activates = true
             NSWorkspace.shared.open([url], withApplicationAt: appURL, configuration: configuration) { _, error in
                 if let error {
-                    OpenClickyMessageLogStore.shared.append(
+                    KlickMessageLogStore.shared.append(
                         lane: "computer-use",
                         direction: "error",
                         event: "native_cua.browser_new_tab.workspace_open_failed",
@@ -910,7 +910,7 @@ private enum OpenClickyExternalBrowser {
     }
 }
 
-nonisolated private enum OpenClickySystemOutputVolume {
+nonisolated private enum KlickSystemOutputVolume {
     static func currentScalar() -> Float? {
         guard let deviceID = defaultOutputDeviceID() else { return nil }
         if let master = scalar(for: deviceID, element: kAudioObjectPropertyElementMain) {
@@ -995,7 +995,7 @@ nonisolated private enum OpenClickySystemOutputVolume {
 }
 
 @MainActor
-private final class OpenClickyWakeWordAudioDucker {
+private final class KlickWakeWordAudioDucker {
     private let duckedVolume: Float = 0.08
     private var restoreVolume: Float?
     private var isDucked = false
@@ -1003,7 +1003,7 @@ private final class OpenClickyWakeWordAudioDucker {
 
     func duck(reason: String) {
         guard !isDucked else {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "voice",
                 direction: "internal",
                 event: "voice.wake_word.audio_duck_unchanged",
@@ -1012,10 +1012,10 @@ private final class OpenClickyWakeWordAudioDucker {
             return
         }
 
-        guard let currentVolume = OpenClickySystemOutputVolume.currentScalar() else {
+        guard let currentVolume = KlickSystemOutputVolume.currentScalar() else {
             if !outputVolumeUnavailableLogged {
                 outputVolumeUnavailableLogged = true
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "voice",
                     direction: "internal",
                     event: "voice.wake_word.audio_duck_skipped",
@@ -1030,8 +1030,8 @@ private final class OpenClickyWakeWordAudioDucker {
         outputVolumeUnavailableLogged = false
 
         let targetVolume = min(currentVolume, duckedVolume)
-        guard currentVolume <= duckedVolume || OpenClickySystemOutputVolume.setScalar(targetVolume) else {
-            OpenClickyMessageLogStore.shared.append(
+        guard currentVolume <= duckedVolume || KlickSystemOutputVolume.setScalar(targetVolume) else {
+            KlickMessageLogStore.shared.append(
                 lane: "voice",
                 direction: "internal",
                 event: "voice.wake_word.audio_duck_failed",
@@ -1047,7 +1047,7 @@ private final class OpenClickyWakeWordAudioDucker {
 
         restoreVolume = currentVolume
         isDucked = true
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "voice",
             direction: "internal",
             event: "voice.wake_word.audio_ducked",
@@ -1066,8 +1066,8 @@ private final class OpenClickyWakeWordAudioDucker {
         isDucked = false
 
         guard let previousVolume else { return }
-        let didRestore = OpenClickySystemOutputVolume.setScalar(previousVolume)
-        OpenClickyMessageLogStore.shared.append(
+        let didRestore = KlickSystemOutputVolume.setScalar(previousVolume)
+        KlickMessageLogStore.shared.append(
             lane: "voice",
             direction: didRestore ? "internal" : "error",
             event: didRestore ? "voice.wake_word.audio_restored" : "voice.wake_word.audio_restore_failed",
@@ -1098,7 +1098,7 @@ final class CompanionManager: ObservableObject {
         }
     }
     @Published private(set) var lastTranscript: String?
-    @Published private(set) var currentRequestInputModality: OpenClickyInputModality = .voice
+    @Published private(set) var currentRequestInputModality: KlickInputModality = .voice
     /// Language of the request being answered right now, e.g. "german (de)".
     private(set) var currentUtteranceLanguageHint: String?
 
@@ -1118,7 +1118,7 @@ final class CompanionManager: ObservableObject {
             notchCaptureWindowManager.updateAudioPowerLevel(currentAudioPowerLevel)
         }
     }
-    private static func notchVoicePhase(for voiceState: CompanionVoiceState) -> OpenClickyNotchVoicePhase {
+    private static func notchVoicePhase(for voiceState: CompanionVoiceState) -> KlickNotchVoicePhase {
         switch voiceState {
         case .idle: return .idle
         case .listening: return .listening
@@ -1209,23 +1209,23 @@ final class CompanionManager: ObservableObject {
     private var onboardingMusicFadeVolumeDecrement: Float = 0
 
     let buddyDictationManager = BuddyDictationManager()
-    let wakeWordManager = OpenClickyWakeWordManager()
-    private let wakeWordAudioDucker = OpenClickyWakeWordAudioDucker()
+    let wakeWordManager = KlickWakeWordManager()
+    private let wakeWordAudioDucker = KlickWakeWordAudioDucker()
     let globalPushToTalkShortcutMonitor = GlobalPushToTalkShortcutMonitor()
     let overlayWindowManager = OverlayWindowManager()
-    let notchCaptureWindowManager = OpenClickyNotchCaptureWindowManager()
+    let notchCaptureWindowManager = KlickNotchCaptureWindowManager()
     let agentDockWindowManager = ClickyAgentDockWindowManager()
-    let settingsWindowManager = OpenClickySettingsWindowManager()
-    @Published var settingsPresentation: OpenClickySettingsPresentation?
-    let visualIntelligenceWindowManager = OpenClickyVisualIntelligenceWindowManager()
-    let markdownViewerWindowManager = OpenClickyMarkdownViewerWindowManager()
-    let widgetStateStore = OpenClickyWidgetStateStore()
+    let settingsWindowManager = KlickSettingsWindowManager()
+    @Published var settingsPresentation: KlickSettingsPresentation?
+    let visualIntelligenceWindowManager = KlickVisualIntelligenceWindowManager()
+    let markdownViewerWindowManager = KlickMarkdownViewerWindowManager()
+    let widgetStateStore = KlickWidgetStateStore()
     let codexHomeManager = CodexHomeManager()
-    let nativeComputerUseController = OpenClickyNativeComputerUseController()
-    private var activeAPIAgentLoop: OpenClickyAPIAgentLoop?
+    let nativeComputerUseController = KlickNativeComputerUseController()
+    private var activeAPIAgentLoop: KlickAPIAgentLoop?
     private var activeActionChainTask: Task<Void, Never>?
-    private var lastAPIAgentUISnapshot: OpenClickyAccessibilitySnapshot.Snapshot?
-    private var lastAPIAgentVisionElements: [OpenClickyAccessibilityVisionFallback.Element] = []
+    private var lastAPIAgentUISnapshot: KlickAccessibilitySnapshot.Snapshot?
+    private var lastAPIAgentVisionElements: [KlickAccessibilityVisionFallback.Element] = []
     private var lastAPIAgentSnapshotChangeCount: Int = 0
     private var lastAPIAgentUIContentSignature: String = ""
     private var lastAPIAgentUIWebContentSignature: String = ""
@@ -1243,7 +1243,7 @@ final class CompanionManager: ObservableObject {
         let instruction: String
     }
     private var pendingAPIAgentConfirmation: PendingAPIAgentConfirmation?
-    let backgroundComputerUseController = OpenClickyBackgroundComputerUseController()
+    let backgroundComputerUseController = KlickBackgroundComputerUseController()
     @Published private(set) var codexAgentSessions: [CodexAgentSession]
     @Published private(set) var activeCodexAgentSessionID: UUID
     /// Session IDs the user has archived from the chat sidebar. Persisted to UserDefaults.
@@ -1285,7 +1285,7 @@ final class CompanionManager: ObservableObject {
     private static let elevenLabsVoiceID = AppBundleConfiguration.elevenLabsVoiceID()
 
     lazy var claudeAPI: ClaudeAPI = {
-        let modelOption = OpenClickyModelCatalog.voiceResponseModel(withID: selectedModel)
+        let modelOption = KlickModelCatalog.voiceResponseModel(withID: selectedModel)
         return ClaudeAPI(
             apiKey: Self.anthropicAPIKey,
             model: modelOption.id,
@@ -1294,7 +1294,7 @@ final class CompanionManager: ObservableObject {
     }()
 
     lazy var openAIAPI: OpenAIAPI = {
-        let modelOption = OpenClickyModelCatalog.voiceAnalysisModel(withID: selectedModel)
+        let modelOption = KlickModelCatalog.voiceAnalysisModel(withID: selectedModel)
         let endpoint = OpenAIEndpointResolver.resolve(modelID: modelOption.id)
         return OpenAIAPI(
             apiKey: Self.openAIAPIKey,
@@ -1305,12 +1305,12 @@ final class CompanionManager: ObservableObject {
     }()
 
     lazy var claudeAgentSDKAPI: ClaudeAgentSDKAPI? = {
-        let modelOption = OpenClickyModelCatalog.voiceResponseModel(withID: selectedModel)
+        let modelOption = KlickModelCatalog.voiceResponseModel(withID: selectedModel)
         return ClaudeAgentSDKAPI(model: modelOption.id, maxOutputTokens: modelOption.maxOutputTokens)
     }()
 
     lazy var codexVoiceSession: CodexVoiceSession = {
-        let modelOption = OpenClickyModelCatalog.codexVoiceSessionModel(withID: selectedModel)
+        let modelOption = KlickModelCatalog.codexVoiceSessionModel(withID: selectedModel)
         return CodexVoiceSession(
             model: ClickyCodexBackend.resolvedModelID(for: modelOption.id),
             homeManager: codexHomeManager
@@ -1374,12 +1374,12 @@ final class CompanionManager: ObservableObject {
         cachedDeepgramTTSClient = refreshedClient
         cachedDeepgramTTSSnapshot = currentSnapshot
 
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "voice",
             direction: "internal",
             event: "voice.tts_client_refreshed",
             fields: [
-                "provider": OpenClickyTTSProvider.deepgram.rawValue,
+                "provider": KlickTTSProvider.deepgram.rawValue,
                 "reason": previousSnapshot == nil ? "initial" : reason,
                 "keyConfigured": currentSnapshot.hasAPIKey,
                 "voiceID": currentSnapshot.voiceID,
@@ -1396,12 +1396,12 @@ final class CompanionManager: ObservableObject {
         cachedDeepgramTTSClient?.stopPlayback()
         cachedDeepgramTTSClient = nil
         cachedDeepgramTTSSnapshot = nil
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "voice",
             direction: "internal",
             event: "voice.tts_client_invalidated",
             fields: [
-                "provider": OpenClickyTTSProvider.deepgram.rawValue,
+                "provider": KlickTTSProvider.deepgram.rawValue,
                 "reason": reason,
                 "keyConfigured": snapshotBeforeInvalidate?.hasAPIKey ?? liveSnapshot.hasAPIKey,
                 "voiceID": snapshotBeforeInvalidate?.voiceID ?? liveSnapshot.voiceID,
@@ -1428,9 +1428,9 @@ final class CompanionManager: ObservableObject {
         guard !hasCompletedRealtimeVoiceInputWarmupThisLaunch,
               realtimeVoiceInputWarmupTask == nil else { return }
         guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else { return }
-        let selectedVoiceResponseModel = OpenClickyModelCatalog.voiceResponseModel(withID: selectedModel)
+        let selectedVoiceResponseModel = KlickModelCatalog.voiceResponseModel(withID: selectedModel)
         guard selectedVoiceResponseModel.provider == .openAI,
-              OpenClickyModelCatalog.isSpeechModelID(selectedVoiceResponseModel.id) else { return }
+              KlickModelCatalog.isSpeechModelID(selectedVoiceResponseModel.id) else { return }
 
         realtimeVoiceInputWarmupTask = Task.detached(priority: .utility) {
             let startedAt = Date()
@@ -1444,7 +1444,7 @@ final class CompanionManager: ObservableObject {
                 await MainActor.run {
                     self.hasCompletedRealtimeVoiceInputWarmupThisLaunch = true
                     self.realtimeVoiceInputWarmupTask = nil
-                    OpenClickyMessageLogStore.shared.append(
+                    KlickMessageLogStore.shared.append(
                         lane: "voice",
                         direction: "internal",
                         event: "voice.realtime_bidirectional.input_warmed",
@@ -1457,7 +1457,7 @@ final class CompanionManager: ObservableObject {
             } catch {
                 await MainActor.run {
                     self.realtimeVoiceInputWarmupTask = nil
-                    OpenClickyMessageLogStore.shared.append(
+                    KlickMessageLogStore.shared.append(
                         lane: "voice",
                         direction: "internal",
                         event: "voice.realtime_bidirectional.input_warmup_failed",
@@ -1521,21 +1521,21 @@ final class CompanionManager: ObservableObject {
 
     /// Currently selected playback engine. Persisted to UserDefaults under
     /// `openClickyTTSProvider` for compatibility with earlier builds.
-    @Published var selectedTTSProvider: OpenClickyTTSProvider = OpenClickyTTSProvider.resolve(
+    @Published var selectedTTSProvider: KlickTTSProvider = KlickTTSProvider.resolve(
         AppBundleConfiguration.ttsProviderRaw()
     )
 
     /// Realtime speech/audio model selection. This is deliberately separate
     /// from `selectedModel`, which chooses the text reasoning model for
     /// OpenClicky's spoken replies.
-    @Published var selectedSpeechModel: String = OpenClickyModelCatalog.speechModel(
+    @Published var selectedSpeechModel: String = KlickModelCatalog.speechModel(
         withID: UserDefaults.standard.string(forKey: "openClickySpeechModel")
     ).id
 
     /// Active TTS client for the current provider. All voice playback
     /// paths route through this — voice response, completion narration,
     /// short system responses.
-    var voiceTTSClient: any OpenClickyTTSClient {
+    var voiceTTSClient: any KlickTTSClient {
         switch effectiveTTSProvider {
         case .localMLXAudio, .localEndpoint, .mainModel, .cloud, .systemVoice: return localMLXAudioTTSClient
         case .openAIRealtime: return openAIRealtimeSpeechClient
@@ -1600,8 +1600,8 @@ final class CompanionManager: ObservableObject {
         let modelID = selectedModelID
             ?? UserDefaults.standard.string(forKey: "selectedVoiceResponseModel")
             ?? UserDefaults.standard.string(forKey: "selectedClaudeModel")
-            ?? OpenClickyModelCatalog.defaultVoiceResponseModelID
-        let provider = OpenClickyModelCatalog.voiceResponseModel(withID: modelID).provider
+            ?? KlickModelCatalog.defaultVoiceResponseModelID
+        let provider = KlickModelCatalog.voiceResponseModel(withID: modelID).provider
         if provider == .apple {
             return true
         }
@@ -1621,17 +1621,17 @@ final class CompanionManager: ObservableObject {
 
     /// Resolved TTS provider: `.mainModel` maps to `.cloud`, and local providers
     /// fall back to `.systemVoice` when no local speech model is reachable.
-    var effectiveTTSProvider: OpenClickyTTSProvider {
+    var effectiveTTSProvider: KlickTTSProvider {
         if selectedTTSProvider == .mainModel {
             if isMainModelLocal {
-                OpenClickyLocalVoiceAvailability.shared.refreshIfStale()
-                return OpenClickyLocalVoiceAvailabilityStore.ttsReady ? .localEndpoint : .systemVoice
+                KlickLocalVoiceAvailability.shared.refreshIfStale()
+                return KlickLocalVoiceAvailabilityStore.ttsReady ? .localEndpoint : .systemVoice
             }
             return .cloud
         }
         if selectedTTSProvider == .localEndpoint || selectedTTSProvider == .localMLXAudio {
-            OpenClickyLocalVoiceAvailability.shared.refreshIfStale()
-            return OpenClickyLocalVoiceAvailabilityStore.ttsReady ? selectedTTSProvider : .systemVoice
+            KlickLocalVoiceAvailability.shared.refreshIfStale()
+            return KlickLocalVoiceAvailabilityStore.ttsReady ? selectedTTSProvider : .systemVoice
         }
         if selectedTTSProvider == .cloud {
             return .cloud
@@ -1680,7 +1680,7 @@ final class CompanionManager: ObservableObject {
 
     /// Whether the effective STT selection uses the local mlx-audio server.
     var isEffectiveLocalMLXAudioSTT: Bool {
-        OpenClickyLocalVoiceAvailability.shared.refreshIfStale()
+        KlickLocalVoiceAvailability.shared.refreshIfStale()
         let configuredDictationProviderID = buddyDictationManager.transcriptionProviderID
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let selectedSTT: BuddyTranscriptionProviderID
@@ -1692,7 +1692,7 @@ final class CompanionManager: ObservableObject {
         }
         switch selectedSTT {
         case .localMLXAudio:
-            return OpenClickyLocalVoiceAvailabilityStore.sttReady
+            return KlickLocalVoiceAvailabilityStore.sttReady
         case .localEndpoint:
             return false
         case .mainModel:
@@ -2039,8 +2039,8 @@ final class CompanionManager: ObservableObject {
         }
     }
 
-    func setTTSProvider(_ provider: OpenClickyTTSProvider) {
-        let resolvedProvider = OpenClickyTTSProvider.resolve(provider.rawValue)
+    func setTTSProvider(_ provider: KlickTTSProvider) {
+        let resolvedProvider = KlickTTSProvider.resolve(provider.rawValue)
         guard selectedTTSProvider != resolvedProvider else {
             if resolvedProvider == .localMLXAudio || resolvedProvider == .localEndpoint || resolvedProvider == .mainModel || resolvedProvider == .cloud || resolvedProvider == .systemVoice {
                 DispatchQueue.main.async { [weak self] in
@@ -2071,7 +2071,7 @@ final class CompanionManager: ObservableObject {
     }
 
     func setSelectedSpeechModel(_ model: String) {
-        let resolvedModel = OpenClickyModelCatalog.speechModel(withID: model).id
+        let resolvedModel = KlickModelCatalog.speechModel(withID: model).id
         selectedSpeechModel = resolvedModel
         UserDefaults.standard.set(resolvedModel, forKey: "openClickySpeechModel")
         if selectedTTSProvider != .localMLXAudio && selectedTTSProvider != .localEndpoint && selectedTTSProvider != .mainModel && selectedTTSProvider != .cloud && selectedTTSProvider != .systemVoice {
@@ -2143,7 +2143,7 @@ final class CompanionManager: ObservableObject {
     func setHomeChatModeActive(_ isActive: Bool, source: String) {
         guard isHomeChatModeActive != isActive else { return }
         isHomeChatModeActive = isActive
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "voice",
             direction: "internal",
             event: "openclicky.home_chat.mode_changed",
@@ -2199,7 +2199,7 @@ final class CompanionManager: ObservableObject {
         guard suppressesCursorResponseCaptionForVisibleChat else { return }
         guard cursorOverlayState.externalPrimaryCaptionText != nil || responseOverlayManager.isVisible else { return }
         clearVoiceResponseCaptionAndInteractiveBubble()
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "voice",
             direction: "internal",
             event: "voice.response.cursor_caption_suppressed",
@@ -2219,7 +2219,7 @@ final class CompanionManager: ObservableObject {
         guard !trimmed.isEmpty else { return }
         let session = codexAgentSession
         if session.entries.contains(where: { $0.id == entryID && $0.role == .user }) {
-            OpenClickyConversationArchive.shared.rewriteConversationTail(
+            KlickConversationArchive.shared.rewriteConversationTail(
                 conversationID: session.id.uuidString,
                 replacingRecordID: entryID,
                 with: trimmed
@@ -2232,7 +2232,7 @@ final class CompanionManager: ObservableObject {
             interruptCurrentVoiceResponse()
         }
         let conversationID = session.id.uuidString
-        let removed = OpenClickyConversationArchive.shared.removeConversationTail(
+        let removed = KlickConversationArchive.shared.removeConversationTail(
             conversationID: conversationID,
             fromRecordID: entryID
         )
@@ -2273,10 +2273,10 @@ final class CompanionManager: ObservableObject {
     /// the Ask context window is at least 80 % full.
     private func startNewHomeChatIfContextNearlyFull() {
         guard !codexAgentSession.isTurnActiveForChatQueue else { return }
-        guard let usage = OpenClickyContextUsageStore.shared.ask,
+        guard let usage = KlickContextUsageStore.shared.ask,
               usage.maxTokens > 0,
               Double(usage.usedTokens) / Double(usage.maxTokens) >= 0.8 else { return }
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "agent",
             direction: "internal",
             event: "openclicky.home_chat.new_session_context_full",
@@ -2288,14 +2288,14 @@ final class CompanionManager: ObservableObject {
         )
         _ = createAndSelectNewCodexAgentSession()
         // The new conversation starts with an empty context window.
-        OpenClickyContextUsageStore.shared.ask = nil
+        KlickContextUsageStore.shared.ask = nil
     }
 
     private func submitHomeChatPromptToAskAgent(_ prompt: String, source: String) {
         let trimmedPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedPrompt.isEmpty else { return }
         guard CodexRuntimeLocator.isRuntimeAvailable() else {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "computer-use",
                 direction: "internal",
                 event: "codex_runtime_missing.skipped",
@@ -2306,7 +2306,7 @@ final class CompanionManager: ObservableObject {
         startNewHomeChatIfContextNearlyFull()
         let session = codexAgentSession
         session.conversationSource = .panelChat
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "agent",
             direction: "incoming",
             event: "openclicky.home_chat.ask_agent_prompt",
@@ -2328,7 +2328,7 @@ final class CompanionManager: ObservableObject {
     private func appendHomeChatEntry(
         role: CodexTranscriptEntry.Role,
         text: String,
-        source: OpenClickyConversationSource = .voice
+        source: KlickConversationSource = .voice
     ) {
         let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedText.isEmpty else { return }
@@ -2345,7 +2345,7 @@ final class CompanionManager: ObservableObject {
         let entry = CodexTranscriptEntry(role: role, text: trimmedText)
         homeChatEntries.append(entry)
         session.appendTranscriptEntry(entry)
-        OpenClickyConversationArchive.shared.append(
+        KlickConversationArchive.shared.append(
             id: entry.id,
             role: role,
             text: trimmedText,
@@ -2369,7 +2369,7 @@ final class CompanionManager: ObservableObject {
         let trimmedAssistantResponse = assistantResponse.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedUserTranscript.isEmpty, !trimmedAssistantResponse.isEmpty else { return }
         if Self.looksLikeServerErrorPayload(trimmedUserTranscript) {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "voice",
                 direction: "internal",
                 event: "voice.exchange.rejected_error_payload",
@@ -2387,7 +2387,7 @@ final class CompanionManager: ObservableObject {
         let scanned = ThreeDGenerationDispatcher.scanAndDispatch(trimmedUserTranscript)
             + ThreeDGenerationDispatcher.scanAndDispatch(trimmedAssistantResponse)
         if !scanned.isEmpty {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "voice",
                 direction: "internal",
                 event: "three_d.dispatcher.matched",
@@ -2400,7 +2400,7 @@ final class CompanionManager: ObservableObject {
             )
         }
 
-        let exchangeSource: OpenClickyConversationSource =
+        let exchangeSource: KlickConversationSource =
             currentRequestInputModality == .text ? .quickAsk : .voice
         appendHomeChatEntry(role: .user, text: trimmedUserTranscript, source: exchangeSource)
         appendHomeChatEntry(role: .assistant, text: trimmedAssistantResponse, source: exchangeSource)
@@ -2411,7 +2411,7 @@ final class CompanionManager: ObservableObject {
             conversationID: codexAgentSession.id.uuidString
         ))
         compactVoiceConversationHistoryIfNeeded(reason: reason)
-        OpenClickyMessageLogStore.shared.appendConversationTurn(
+        KlickMessageLogStore.shared.appendConversationTurn(
             lane: "voice",
             direction: "incoming",
             role: "user",
@@ -2423,7 +2423,7 @@ final class CompanionManager: ObservableObject {
                 "archiveSummaryLength": compactedVoiceConversationArchive?.count ?? 0
             ]
         )
-        OpenClickyMessageLogStore.shared.appendConversationTurn(
+        KlickMessageLogStore.shared.appendConversationTurn(
             lane: "voice",
             direction: "outgoing",
             role: "assistant",
@@ -2435,7 +2435,7 @@ final class CompanionManager: ObservableObject {
                 "archiveSummaryLength": compactedVoiceConversationArchive?.count ?? 0
             ]
         )
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "voice",
             direction: "internal",
             event: "voice.conversation_history.updated",
@@ -2461,7 +2461,7 @@ final class CompanionManager: ObservableObject {
             conversationID: codexAgentSession.id.uuidString
         ))
         compactVoiceConversationHistoryIfNeeded(reason: reason)
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "voice",
             direction: "internal",
             event: "voice.agent_handoff_context_preserved",
@@ -2561,7 +2561,7 @@ final class CompanionManager: ObservableObject {
             let cleaned = summary.trimmingCharacters(in: .whitespacesAndNewlines)
             return cleaned.isEmpty ? nil : cleaned
         } catch {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "voice",
                 direction: "internal",
                 event: "context.compression.failed",
@@ -2617,7 +2617,7 @@ final class CompanionManager: ObservableObject {
             archivedExchangeCount: archivedEntries.count
         )
 
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "voice",
             direction: "internal",
             event: "voice.conversation_history.compacted",
@@ -2647,7 +2647,7 @@ final class CompanionManager: ObservableObject {
             self.compactedVoiceConversationArchive = summary
             UserDefaults.standard.set(summary, forKey: Self.compactedVoiceConversationArchiveDefaultsKey)
             UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: Self.compactedVoiceConversationArchiveUpdatedAtDefaultsKey)
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "voice",
                 direction: "internal",
                 event: "voice.conversation_history.summarized",
@@ -2704,7 +2704,7 @@ final class CompanionManager: ObservableObject {
         lastVoiceUserTranscriptAt = Date()
         appendHomeChatEntry(role: .user, text: trimmedTranscript, source: source == "text_mode" ? .quickAsk : .voice)
 
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "voice",
             direction: "internal",
             event: "voice.main_conversation_context.updated",
@@ -3063,8 +3063,8 @@ final class CompanionManager: ObservableObject {
     private var lastAgentProgressNarrationSignatures: [UUID: String] = [:]
     private static let agentProgressVoiceUpdatesDefaultsKey = "agentProgressVoiceUpdatesEnabled"
     private var currentFolderContextURL: URL?
-    var activeRequestTiming: OpenClickyRequestTiming?
-    private var agentRequestTimingsBySessionID: [UUID: OpenClickyRequestTiming] = [:]
+    var activeRequestTiming: KlickRequestTiming?
+    private var agentRequestTimingsBySessionID: [UUID: KlickRequestTiming] = [:]
     private var agentExecutionStartDatesBySessionID: [UUID: Date] = [:]
     /// Sessions whose terminal outcome (success, failure, cancellation) has
     /// already been narrated — so we don't re-announce on every Combine republish.
@@ -3077,13 +3077,13 @@ final class CompanionManager: ObservableObject {
     private var voiceStateCancellable: AnyCancellable?
     private var dictationErrorCancellable: AnyCancellable?
     private var audioPowerCancellable: AnyCancellable?
-    private var externalControlBridgeServer: OpenClickyExternalControlBridgeServer?
+    private var externalControlBridgeServer: KlickExternalControlBridgeServer?
     private var externalProxyClearTask: Task<Void, Never>?
     private var agentTaskBubbleClearTask: Task<Void, Never>?
     private var externalPrimaryCursorMoveTask: Task<Void, Never>?
     private var externalSecondaryCursorClearTasks: [UUID: Task<Void, Never>] = [:]
     private var visualGuidanceOverlayClearTasks: [UUID: Task<Void, Never>] = [:]
-    private var pendingVisualGuidanceCalibrationAnchor: OpenClickyPendingVisualGuidanceCalibrationAnchor?
+    private var pendingVisualGuidanceCalibrationAnchor: KlickPendingVisualGuidanceCalibrationAnchor?
     private var agentStatusCancellables: [UUID: AnyCancellable] = [:]
     private var agentActivityCancellables: [UUID: AnyCancellable] = [:]
     private var agentLoopActivityCancellables: [UUID: AnyCancellable] = [:]
@@ -3188,9 +3188,9 @@ final class CompanionManager: ObservableObject {
         }
     }
 
-    private let runtimeMode: OpenClickyCompanionRuntimeMode
+    private let runtimeMode: KlickCompanionRuntimeMode
 
-    init(runtimeMode: OpenClickyCompanionRuntimeMode = .menuBar) {
+    init(runtimeMode: KlickCompanionRuntimeMode = .menuBar) {
         self.runtimeMode = runtimeMode
         let restoredVoiceArchive = UserDefaults.standard
             .string(forKey: Self.compactedVoiceConversationArchiveDefaultsKey)?
@@ -3207,7 +3207,7 @@ final class CompanionManager: ObservableObject {
         codexAgentSessions = restoredRelaunchSessions + [initialAgentSession] + restoredArchivedSessions
         agentDockItems = []
         activeCodexAgentSessionID = initialAgentSession.id
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "system",
             direction: "outgoing",
             event: "openclicky.runtime.started",
@@ -3223,9 +3223,9 @@ final class CompanionManager: ObservableObject {
         }
         // Bind the automation scheduler so cron / interval prompts can fire
         // through this CompanionManager while the app is running.
-        OpenClickyAutomationStore.shared.bind(companion: self)
+        KlickAutomationStore.shared.bind(companion: self)
         // Seed bundled built-in specialist agents on first launch.
-        OpenClickyAgentStore.shared.seedBuiltinsFromBundleIfNeeded()
+        KlickAgentStore.shared.seedBuiltinsFromBundleIfNeeded()
     }
 
     /// Whether the blue cursor overlay is currently visible on screen.
@@ -3234,8 +3234,8 @@ final class CompanionManager: ObservableObject {
 
     /// The model used for voice responses. Persisted to UserDefaults.
     @Published var selectedModel: String = CompanionManager.initialVoiceResponseModelID()
-    @Published var selectedComputerUseModel: String = OpenClickyModelCatalog.computerUseModel(
-        withID: UserDefaults.standard.string(forKey: "selectedComputerUseModel") ?? OpenClickyModelCatalog.defaultComputerUseModelID
+    @Published var selectedComputerUseModel: String = KlickModelCatalog.computerUseModel(
+        withID: UserDefaults.standard.string(forKey: "selectedComputerUseModel") ?? KlickModelCatalog.defaultComputerUseModelID
     ).id
     @Published var customProviderModelID: String = ClickyCodexBackend.configuredCustomProviderModelID()
     /// Validated reasoning effort level for the active model/transport (`selectedReasoningEffort`).
@@ -3245,7 +3245,7 @@ final class CompanionManager: ObservableObject {
     @Published private(set) var reasoningEffortDiscoveryFailed: Bool = false
     @Published private(set) var isLoadingReasoningEfforts: Bool = false
     private var reasoningEffortResolutionGeneration: UInt64 = 0
-    @Published var selectedComputerUseBackendID: String = OpenClickyComputerUseBackendID.resolving(
+    @Published var selectedComputerUseBackendID: String = KlickComputerUseBackendID.resolving(
         UserDefaults.standard.string(forKey: AppBundleConfiguration.userComputerUseBackendDefaultsKey)
     ).rawValue
     /// Advanced-mode concept retired — the visible "Ask Agent" panel and the
@@ -3323,15 +3323,15 @@ final class CompanionManager: ObservableObject {
 
         let requestedModel = storedModel
             ?? defaults.string(forKey: "selectedClaudeModel")
-            ?? OpenClickyModelCatalog.defaultVoiceResponseModelID
-        let resolvedModel = OpenClickyModelCatalog.voiceResponseModel(withID: requestedModel).id
+            ?? KlickModelCatalog.defaultVoiceResponseModelID
+        let resolvedModel = KlickModelCatalog.voiceResponseModel(withID: requestedModel).id
 
         // Persist alias migrations (e.g. gpt-realtime-2 → gpt-realtime-2.1-mini)
         // so Settings and speech paths stop carrying retired IDs.
         if storedModel != resolvedModel {
             defaults.set(resolvedModel, forKey: "selectedVoiceResponseModel")
         }
-        if OpenClickyModelCatalog.isSpeechModelID(resolvedModel),
+        if KlickModelCatalog.isSpeechModelID(resolvedModel),
            storedSpeechModel != resolvedModel {
             defaults.set(resolvedModel, forKey: "openClickySpeechModel")
         }
@@ -3340,8 +3340,8 @@ final class CompanionManager: ObservableObject {
     }
 
     func setSelectedModel(_ model: String) {
-        let previousProvider = OpenClickyModelCatalog.voiceResponseModel(withID: selectedModel).provider
-        let selectedVoiceResponseModel = OpenClickyModelCatalog.voiceResponseModel(withID: model)
+        let previousProvider = KlickModelCatalog.voiceResponseModel(withID: selectedModel).provider
+        let selectedVoiceResponseModel = KlickModelCatalog.voiceResponseModel(withID: model)
         let resolvedModel = selectedVoiceResponseModel.id
         selectedModel = resolvedModel
         UserDefaults.standard.set(resolvedModel, forKey: "selectedVoiceResponseModel")
@@ -3351,11 +3351,11 @@ final class CompanionManager: ObservableObject {
             }
         }
 
-        if OpenClickyModelCatalog.isSpeechModelID(resolvedModel) {
+        if KlickModelCatalog.isSpeechModelID(resolvedModel) {
             selectedSpeechModel = resolvedModel
             UserDefaults.standard.set(resolvedModel, forKey: "openClickySpeechModel")
             if shouldUseLocalMLXAudioTTS || selectedTTSProvider == .localEndpoint || selectedTTSProvider == .mainModel || selectedTTSProvider == .cloud {
-                let analysisModel = OpenClickyModelCatalog.voiceAnalysisModel(withID: resolvedModel)
+                let analysisModel = KlickModelCatalog.voiceAnalysisModel(withID: resolvedModel)
                 applyVoiceResponseModelSettings(analysisModel)
                 return
             }
@@ -3363,7 +3363,7 @@ final class CompanionManager: ObservableObject {
                 openAIRealtimeSpeechClient.model = resolvedModel
                 setTTSProvider(.openAIRealtime)
                 if shouldBypassOpenAIRealtimeForCustomEndpoint {
-                    let analysisModel = OpenClickyModelCatalog.voiceAnalysisModel(withID: resolvedModel)
+                    let analysisModel = KlickModelCatalog.voiceAnalysisModel(withID: resolvedModel)
                     let endpoint = OpenAIEndpointResolver.resolve(modelID: analysisModel.id)
                     openAIAPI.model = endpoint.modelID
                     openAIAPI.maxOutputTokens = analysisModel.maxOutputTokens
@@ -3406,9 +3406,9 @@ final class CompanionManager: ObservableObject {
     }
 
     /// Coarse family for the bubble / notch selector (Apple / Codex / Claude).
-    var selectedVoiceBackendFamily: OpenClickyVoiceBackendFamily? {
-        let model = OpenClickyModelCatalog.voiceResponseModel(withID: selectedModel)
-        if OpenClickyModelCatalog.isSpeechModelID(model.id) {
+    var selectedVoiceBackendFamily: KlickVoiceBackendFamily? {
+        let model = KlickModelCatalog.voiceResponseModel(withID: selectedModel)
+        if KlickModelCatalog.isSpeechModelID(model.id) {
             return nil
         }
         return model.provider.voiceBackendFamily
@@ -3416,31 +3416,31 @@ final class CompanionManager: ObservableObject {
 
     /// Select a terminal-first backend family, mapping to its default model.
     /// Unavailable families are ignored so selection stays discovery-gated.
-    func setSelectedVoiceBackendFamily(_ family: OpenClickyVoiceBackendFamily) {
-        guard OpenClickyProviderDiscovery.isAvailable(family) else { return }
+    func setSelectedVoiceBackendFamily(_ family: KlickVoiceBackendFamily) {
+        guard KlickProviderDiscovery.isAvailable(family) else { return }
         setSelectedModel(family.defaultModelID)
     }
 
     func setSelectedComputerUseModel(_ model: String) {
-        let resolvedModel = OpenClickyModelCatalog.computerUseModel(withID: model).id
+        let resolvedModel = KlickModelCatalog.computerUseModel(withID: model).id
         selectedComputerUseModel = resolvedModel
         UserDefaults.standard.set(resolvedModel, forKey: "selectedComputerUseModel")
     }
 
-    var selectedComputerUseBackend: OpenClickyComputerUseBackendID {
-        OpenClickyComputerUseBackendID.resolving(selectedComputerUseBackendID)
+    var selectedComputerUseBackend: KlickComputerUseBackendID {
+        KlickComputerUseBackendID.resolving(selectedComputerUseBackendID)
     }
 
     func setCustomProviderModelID(_ value: String) {
         ClickyCodexBackend.setCustomProviderModelID(value)
         customProviderModelID = ClickyCodexBackend.configuredCustomProviderModelID()
         let workerBaseURL = ClickyCodexBackend.configuredWorkerBaseURL()
-        let analysisModel = OpenClickyModelCatalog.voiceAnalysisModel(withID: selectedModel)
+        let analysisModel = KlickModelCatalog.voiceAnalysisModel(withID: selectedModel)
         let endpoint = OpenAIEndpointResolver.resolve(modelID: analysisModel.id, workerBaseURL: workerBaseURL)
         openAIAPI.model = endpoint.modelID
         openAIAPI.reasoningEffort = cachedHTTPReasoningEffort(for: endpoint)
         codexVoiceSession.model = ClickyCodexBackend.resolvedModelID(
-            for: OpenClickyModelCatalog.codexVoiceSessionModel(withID: selectedModel).id,
+            for: KlickModelCatalog.codexVoiceSessionModel(withID: selectedModel).id,
             workerBaseURL: workerBaseURL
         )
         codexHomeManager.model = ClickyCodexBackend.resolvedModelID(
@@ -3459,13 +3459,13 @@ final class CompanionManager: ObservableObject {
             workerBaseURL: workerBaseURL
         )
         codexAgentSessions.forEach { $0.setWorkerBaseURL(workerBaseURL) }
-        let analysisModel = OpenClickyModelCatalog.voiceAnalysisModel(withID: selectedModel)
+        let analysisModel = KlickModelCatalog.voiceAnalysisModel(withID: selectedModel)
         let endpoint = OpenAIEndpointResolver.resolve(modelID: analysisModel.id, workerBaseURL: workerBaseURL)
         openAIAPI.model = endpoint.modelID
         openAIAPI.reasoningEffort = cachedHTTPReasoningEffort(for: endpoint)
         openAIAPI.warmUpTLSConnection()
         codexVoiceSession.model = ClickyCodexBackend.resolvedModelID(
-            for: OpenClickyModelCatalog.codexVoiceSessionModel(withID: selectedModel).id,
+            for: KlickModelCatalog.codexVoiceSessionModel(withID: selectedModel).id,
             workerBaseURL: workerBaseURL
         )
         codexVoiceSession.refreshProviderConfiguration(workerBaseURL: workerBaseURL)
@@ -3480,14 +3480,14 @@ final class CompanionManager: ObservableObject {
     }
 
     func resolvedVoiceResponseModelID(for catalogModelID: String) -> String {
-        let modelOption = OpenClickyModelCatalog.voiceResponseModel(withID: catalogModelID)
+        let modelOption = KlickModelCatalog.voiceResponseModel(withID: catalogModelID)
         switch modelOption.provider {
         case .codex:
             return OpenAIEndpointResolver.resolve(modelID: modelOption.id).modelID
-        case .openAI where !OpenClickyModelCatalog.isSpeechModelID(modelOption.id):
+        case .openAI where !KlickModelCatalog.isSpeechModelID(modelOption.id):
             return OpenAIEndpointResolver.resolve(modelID: modelOption.id).modelID
         case .openAI where shouldBypassOpenAIRealtimeForLocalAudio:
-            let analysisModel = OpenClickyModelCatalog.voiceAnalysisModel(withID: modelOption.id)
+            let analysisModel = KlickModelCatalog.voiceAnalysisModel(withID: modelOption.id)
             return OpenAIEndpointResolver.resolve(modelID: analysisModel.id).modelID
         case .apple, .anthropic, .openAI, .deepgram:
             return modelOption.id
@@ -3502,7 +3502,7 @@ final class CompanionManager: ObservableObject {
         guard endpoint.usesCustomBaseURL else { return }
         let apiKey = AppBundleConfiguration.openAIAPIKey()
         Task {
-            _ = await OpenClickyReasoningEffortDiscovery.discoverHTTPContextWindow(
+            _ = await KlickReasoningEffortDiscovery.discoverHTTPContextWindow(
                 baseURL: endpoint.baseURL,
                 modelID: endpoint.modelID,
                 apiKey: apiKey
@@ -3510,7 +3510,7 @@ final class CompanionManager: ObservableObject {
         }
     }
 
-    func applyVoiceResponseModelSettings(_ modelOption: OpenClickyModelOption) {
+    func applyVoiceResponseModelSettings(_ modelOption: KlickModelOption) {
         switch modelOption.provider {
         case .apple:
             break
@@ -3520,17 +3520,17 @@ final class CompanionManager: ObservableObject {
             claudeAgentSDKAPI?.model = modelOption.id
             claudeAgentSDKAPI?.maxOutputTokens = modelOption.maxOutputTokens
         case .openAI:
-            let analysisModel = OpenClickyModelCatalog.voiceAnalysisModel(withID: modelOption.id)
+            let analysisModel = KlickModelCatalog.voiceAnalysisModel(withID: modelOption.id)
             let endpoint = OpenAIEndpointResolver.resolve(modelID: analysisModel.id)
             openAIAPI.model = endpoint.modelID
             openAIAPI.maxOutputTokens = analysisModel.maxOutputTokens
             openAIAPI.reasoningEffort = cachedHTTPReasoningEffort(for: endpoint)
             codexVoiceSession.model = ClickyCodexBackend.resolvedModelID(
-                for: OpenClickyModelCatalog.codexVoiceSessionModel(withID: analysisModel.id).id
+                for: KlickModelCatalog.codexVoiceSessionModel(withID: analysisModel.id).id
             )
         case .codex:
             codexVoiceSession.model = ClickyCodexBackend.resolvedModelID(
-                for: OpenClickyModelCatalog.codexVoiceSessionModel(withID: modelOption.id).id
+                for: KlickModelCatalog.codexVoiceSessionModel(withID: modelOption.id).id
             )
         case .deepgram:
             deepgramVoiceAgentClient.updateConfiguration(
@@ -3543,12 +3543,12 @@ final class CompanionManager: ObservableObject {
 
     private static func initialReasoningEffort() -> String? {
         let defaults = UserDefaults.standard
-        if let stored = defaults.string(forKey: OpenClickyReasoningEffortDiscovery.selectedReasoningEffortDefaultsKey)?
+        if let stored = defaults.string(forKey: KlickReasoningEffortDiscovery.selectedReasoningEffortDefaultsKey)?
             .trimmingCharacters(in: .whitespacesAndNewlines),
            !stored.isEmpty {
             return stored
         }
-        if let legacy = defaults.string(forKey: OpenClickyReasoningEffortDiscovery.codexLegacyReasoningEffortDefaultsKey)?
+        if let legacy = defaults.string(forKey: KlickReasoningEffortDiscovery.codexLegacyReasoningEffortDefaultsKey)?
             .trimmingCharacters(in: .whitespacesAndNewlines),
            !legacy.isEmpty {
             return legacy
@@ -3568,15 +3568,15 @@ final class CompanionManager: ObservableObject {
     /// Returns a validated reasoning effort only when `GET /v1/models` previously
     /// reported non-empty `reasoning_efforts` for this `(baseURL, modelID)`.
     func cachedHTTPReasoningEffort(for endpoint: OpenAIEndpointResolver.ResolvedEndpoint) -> String? {
-        guard case let .levels(levels, defaultLevel) = OpenClickyReasoningEffortDiscovery.cachedHTTPDiscoveryOutcome(
+        guard case let .levels(levels, defaultLevel) = KlickReasoningEffortDiscovery.cachedHTTPDiscoveryOutcome(
             baseURL: endpoint.baseURL,
             modelID: endpoint.modelID
         ), !levels.isEmpty else {
             return nil
         }
         let candidate = selectedReasoningEffort
-            ?? UserDefaults.standard.string(forKey: OpenClickyReasoningEffortDiscovery.selectedReasoningEffortDefaultsKey)
-        return OpenClickyReasoningEffortDiscovery.validatedReasoningEffort(
+            ?? UserDefaults.standard.string(forKey: KlickReasoningEffortDiscovery.selectedReasoningEffortDefaultsKey)
+        return KlickReasoningEffortDiscovery.validatedReasoningEffort(
             candidate,
             availableLevels: levels,
             defaultLevel: defaultLevel
@@ -3588,7 +3588,7 @@ final class CompanionManager: ObservableObject {
     /// Updates published Settings state and validates/persists `selectedReasoningEffort`.
     @discardableResult
     func resolveReasoningEfforts(
-        modelOption: OpenClickyModelOption? = nil,
+        modelOption: KlickModelOption? = nil,
         customBaseURL: URL? = nil,
         customModelID: String? = nil,
         forceRefresh: Bool = false
@@ -3597,14 +3597,14 @@ final class CompanionManager: ObservableObject {
         let generation = reasoningEffortResolutionGeneration
         isLoadingReasoningEfforts = true
 
-        let effectiveModelOption = modelOption ?? OpenClickyModelCatalog.voiceResponseModel(withID: selectedModel)
+        let effectiveModelOption = modelOption ?? KlickModelCatalog.voiceResponseModel(withID: selectedModel)
         let workerBaseURL = customBaseURL ?? Self.effectiveReasoningWorkerBaseURL()
         let effectiveCustomModelID = customModelID ?? ClickyCodexBackend.configuredCustomProviderModelID()
         let codexHomeDirectory = codexHomeManager.codexHomeDirectory
         let isCodexRuntimeAvailable = CodexRuntimeLocator.isRuntimeAvailable()
         let apiKey = AppBundleConfiguration.openAIAPIKey()
 
-        let resolution = await OpenClickyReasoningEffortDiscovery.resolve(
+        let resolution = await KlickReasoningEffortDiscovery.resolve(
             modelOption: effectiveModelOption,
             codexHomeDirectory: codexHomeDirectory,
             workerBaseURL: workerBaseURL,
@@ -3624,9 +3624,9 @@ final class CompanionManager: ObservableObject {
         isLoadingReasoningEfforts = false
 
         let candidate = selectedReasoningEffort
-            ?? UserDefaults.standard.string(forKey: OpenClickyReasoningEffortDiscovery.selectedReasoningEffortDefaultsKey)
-            ?? UserDefaults.standard.string(forKey: OpenClickyReasoningEffortDiscovery.codexLegacyReasoningEffortDefaultsKey)
-        let validated = OpenClickyReasoningEffortDiscovery.validatedReasoningEffort(
+            ?? UserDefaults.standard.string(forKey: KlickReasoningEffortDiscovery.selectedReasoningEffortDefaultsKey)
+            ?? UserDefaults.standard.string(forKey: KlickReasoningEffortDiscovery.codexLegacyReasoningEffortDefaultsKey)
+        let validated = KlickReasoningEffortDiscovery.validatedReasoningEffort(
             candidate,
             availableLevels: resolution.levels,
             defaultLevel: resolution.defaultLevel
@@ -3641,7 +3641,7 @@ final class CompanionManager: ObservableObject {
                 writeCodexConfig: resolution.source == "codex-catalog" || resolution.source == "codex-config-fallback"
             )
         } else if effectiveModelOption.provider == .openAI {
-            let analysisModel = OpenClickyModelCatalog.voiceAnalysisModel(withID: effectiveModelOption.id)
+            let analysisModel = KlickModelCatalog.voiceAnalysisModel(withID: effectiveModelOption.id)
             let endpoint = OpenAIEndpointResolver.resolve(modelID: analysisModel.id, workerBaseURL: workerBaseURL)
             openAIAPI.reasoningEffort = cachedHTTPReasoningEffort(for: endpoint)
         }
@@ -3650,7 +3650,7 @@ final class CompanionManager: ObservableObject {
     }
 
     func setSelectedReasoningEffort(_ effort: String) {
-        guard let validated = OpenClickyReasoningEffortDiscovery.validatedReasoningEffort(
+        guard let validated = KlickReasoningEffortDiscovery.validatedReasoningEffort(
             effort,
             availableLevels: availableReasoningEfforts
         ) else {
@@ -3674,7 +3674,7 @@ final class CompanionManager: ObservableObject {
     ) {
         UserDefaults.standard.set(
             validated,
-            forKey: OpenClickyReasoningEffortDiscovery.selectedReasoningEffortDefaultsKey
+            forKey: KlickReasoningEffortDiscovery.selectedReasoningEffortDefaultsKey
         )
 
         // Keep legacy `clickyCodexReasoningEffort` synchronized for existing Codex readers,
@@ -3697,7 +3697,7 @@ final class CompanionManager: ObservableObject {
         )
         UserDefaults.standard.set(
             codexEffort,
-            forKey: OpenClickyReasoningEffortDiscovery.codexLegacyReasoningEffortDefaultsKey
+            forKey: KlickReasoningEffortDiscovery.codexLegacyReasoningEffortDefaultsKey
         )
         codexHomeManager.reasoningEffort = codexEffort
         codexAgentSessions.forEach { $0.setReasoningEffort(codexEffort) }
@@ -3705,22 +3705,22 @@ final class CompanionManager: ObservableObject {
             _ = try? codexHomeManager.writeCodexConfigFromSettings()
         }
 
-        let currentModelOption = OpenClickyModelCatalog.voiceResponseModel(withID: selectedModel)
+        let currentModelOption = KlickModelCatalog.voiceResponseModel(withID: selectedModel)
         if currentModelOption.provider == .openAI {
-            let analysisModel = OpenClickyModelCatalog.voiceAnalysisModel(withID: currentModelOption.id)
+            let analysisModel = KlickModelCatalog.voiceAnalysisModel(withID: currentModelOption.id)
             let endpoint = OpenAIEndpointResolver.resolve(modelID: analysisModel.id)
             openAIAPI.reasoningEffort = cachedHTTPReasoningEffort(for: endpoint)
         }
     }
 
     func setSelectedComputerUseBackend(_ backendID: String) {
-        let backend = OpenClickyComputerUseBackendID.resolving(backendID)
+        let backend = KlickComputerUseBackendID.resolving(backendID)
         selectedComputerUseBackendID = backend.rawValue
         UserDefaults.standard.set(backend.rawValue, forKey: AppBundleConfiguration.userComputerUseBackendDefaultsKey)
         if backend == .backgroundComputerUse {
             backgroundComputerUseController.refreshStatus()
         }
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "computer-use",
             direction: "internal",
             event: "computer_use.backend_selected",
@@ -3745,7 +3745,7 @@ final class CompanionManager: ObservableObject {
 
     func refreshBackgroundComputerUseStatus() {
         backgroundComputerUseController.refreshStatus()
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "computer-use",
             direction: "internal",
             event: "background_computer_use.status_refreshed",
@@ -3758,7 +3758,7 @@ final class CompanionManager: ObservableObject {
 
     func startBackgroundComputerUseRuntime() {
         backgroundComputerUseController.startRuntime()
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "computer-use",
             direction: "outgoing",
             event: "background_computer_use.start_requested",
@@ -3770,15 +3770,15 @@ final class CompanionManager: ObservableObject {
     }
 
     func openFullDiskAccessSettings() {
-        NSWorkspace.shared.open(OpenClickyMacPrivacyPermissionProbe.fullDiskAccessSettingsURL)
+        NSWorkspace.shared.open(KlickMacPrivacyPermissionProbe.fullDiskAccessSettingsURL)
     }
 
     func openAutomationSettings() {
-        NSWorkspace.shared.open(OpenClickyMacPrivacyPermissionProbe.automationSettingsURL)
+        NSWorkspace.shared.open(KlickMacPrivacyPermissionProbe.automationSettingsURL)
     }
 
     func requestRemindersAutomationPermission() {
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "computer-use",
             direction: "outgoing",
             event: "native_cua.automation_probe.started",
@@ -3788,7 +3788,7 @@ final class CompanionManager: ObservableObject {
         )
 
         Task.detached(priority: .userInitiated) {
-            let result = OpenClickyLocalAutomationRunner.runAppleScript("""
+            let result = KlickLocalAutomationRunner.runAppleScript("""
             tell application "Reminders"
                 count reminders
             end tell
@@ -3796,7 +3796,7 @@ final class CompanionManager: ObservableObject {
 
             await MainActor.run {
                 if result.terminationStatus == 0 {
-                    OpenClickyMessageLogStore.shared.append(
+                    KlickMessageLogStore.shared.append(
                         lane: "computer-use",
                         direction: "outgoing",
                         event: "native_cua.automation_probe.ready",
@@ -3806,7 +3806,7 @@ final class CompanionManager: ObservableObject {
                     )
                     self.speakShortSystemResponse("Reminders automation is ready.")
                 } else {
-                    OpenClickyMessageLogStore.shared.append(
+                    KlickMessageLogStore.shared.append(
                         lane: "computer-use",
                         direction: "error",
                         event: "native_cua.automation_probe.blocked",
@@ -3823,7 +3823,7 @@ final class CompanionManager: ObservableObject {
     }
 
     func requestSystemEventsAutomationPermission() {
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "computer-use",
             direction: "outgoing",
             event: "native_cua.automation_probe.started",
@@ -3832,11 +3832,11 @@ final class CompanionManager: ObservableObject {
             ]
         )
 
-        let isGranted = OpenClickyMacPrivacyPermissionProbe.hasSystemEventsAutomationPermission(prompt: true)
+        let isGranted = KlickMacPrivacyPermissionProbe.hasSystemEventsAutomationPermission(prompt: true)
         hasSystemEventsAutomationPermission = isGranted
 
         if isGranted {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "computer-use",
                 direction: "outgoing",
                 event: "native_cua.automation_probe.ready",
@@ -3846,7 +3846,7 @@ final class CompanionManager: ObservableObject {
             )
             speakShortSystemResponse("System Events automation is ready.")
         } else {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "computer-use",
                 direction: "error",
                 event: "native_cua.automation_probe.blocked",
@@ -3869,16 +3869,16 @@ final class CompanionManager: ObservableObject {
     }
 
     /// Shows Settings inside the main panel window (same window as the chat).
-    func presentSettingsInMainPanel(section: OpenClickySettingsSection, groupID: String?) {
+    func presentSettingsInMainPanel(section: KlickSettingsSection, groupID: String?) {
         if notchCaptureWindowManager.isMainPanelVisible {
             notchCaptureWindowManager.bringMainPanelToFront()
         } else {
             notchCaptureWindowManager.showMainInterfacePanel(companionManager: self)
         }
-        settingsPresentation = OpenClickySettingsPresentation(id: UUID(), section: section, groupID: groupID)
+        settingsPresentation = KlickSettingsPresentation(id: UUID(), section: section, groupID: groupID)
         notchCaptureWindowManager.applySettingsPresentationWindowSizing(true)
         refreshStatusSurfaceVisibilityForMainPanel(source: "settings_presented")
-        OpenClickySelfActivation.activateFromInside("present_settings_in_main_panel")
+        KlickSelfActivation.activateFromInside("present_settings_in_main_panel")
     }
 
     /// Switches the main panel window back to the chat and clears the Settings state.
@@ -3984,7 +3984,7 @@ final class CompanionManager: ObservableObject {
         klickTourSkipStepRequested = false
         klickTourSettingsTarget = nil
         klickTourLastSkipStepRequestAt = nil
-        OpenClickyInputFocusReturn.resetForKlickTour()
+        KlickInputFocusReturn.resetForKlickTour()
         isKlickTourActive = true
         cursorOverlayState.isKlickTourActive = true
         if hasVisibleSettingsWindow {
@@ -4007,7 +4007,7 @@ final class CompanionManager: ObservableObject {
         }
         NotificationCenter.default.post(name: .openClickyKlickTourActiveDidChange, object: nil)
         startKlickTourFrontmostTimer()
-        OpenClickySelfActivation.activateFromInside("start_klick_tour")
+        KlickSelfActivation.activateFromInside("start_klick_tour")
     }
 
     func finishKlickTour(reason: String) {
@@ -4034,7 +4034,7 @@ final class CompanionManager: ObservableObject {
             print("[OpenClicky][Cursor] overlay shown after tour")
         }
         UserDefaults.standard.set(true, forKey: "openClickyTutorialCompleted")
-        OpenClickyInputFocusReturn.resetForKlickTour()
+        KlickInputFocusReturn.resetForKlickTour()
         print("[OpenClicky][Tour] finish (reason: \(reason))")
         NotificationCenter.default.post(name: .openClickyKlickTourActiveDidChange, object: nil)
     }
@@ -4221,9 +4221,9 @@ final class CompanionManager: ObservableObject {
 
     private var klickTourAnswerIsConfigured: Bool {
         let id = selectedModel
-        let model = OpenClickyModelCatalog.isSpeechModelID(id)
-            ? OpenClickyModelCatalog.voiceAnalysisModel(withID: id)
-            : OpenClickyModelCatalog.voiceResponseModel(withID: id)
+        let model = KlickModelCatalog.isSpeechModelID(id)
+            ? KlickModelCatalog.voiceAnalysisModel(withID: id)
+            : KlickModelCatalog.voiceResponseModel(withID: id)
         let isConfigured: Bool
         switch model.provider {
         case .apple:
@@ -4728,7 +4728,7 @@ final class CompanionManager: ObservableObject {
     @Published var isSelfSettingsChangeEnabled: Bool = UserDefaults.standard.bool(forKey: "clickySelfSettingsChangeEnabled")
 
     @Published var isActivationShortcutEnabled: Bool = true
-    @Published var voiceActivationMode: OpenClickyVoiceActivationMode = OpenClickyVoiceActivationMode.resolved(
+    @Published var voiceActivationMode: KlickVoiceActivationMode = KlickVoiceActivationMode.resolved(
         rawValue: UserDefaults.standard.string(forKey: AppBundleConfiguration.userVoiceActivationModeDefaultsKey)
     )
 
@@ -4763,7 +4763,7 @@ final class CompanionManager: ObservableObject {
         }
     }
 
-    func setVoiceActivationMode(_ mode: OpenClickyVoiceActivationMode) {
+    func setVoiceActivationMode(_ mode: KlickVoiceActivationMode) {
         guard voiceActivationMode != mode else { return }
         voiceActivationMode = mode
         UserDefaults.standard.set(mode.rawValue, forKey: AppBundleConfiguration.userVoiceActivationModeDefaultsKey)
@@ -4825,7 +4825,7 @@ final class CompanionManager: ObservableObject {
             showAgentDockWindowNearCurrentScreen()
         }
         startExternalControlBridgeIfNeeded()
-        let selectedVoiceResponseModel = OpenClickyModelCatalog.voiceResponseModel(withID: selectedModel)
+        let selectedVoiceResponseModel = KlickModelCatalog.voiceResponseModel(withID: selectedModel)
         switch selectedVoiceResponseModel.provider {
         case .apple:
             break
@@ -4841,7 +4841,7 @@ final class CompanionManager: ObservableObject {
             if AppBundleConfiguration.anthropicAPIKey() != nil {
                 _ = claudeAPI
             }
-        case .openAI where OpenClickyModelCatalog.isSpeechModelID(selectedVoiceResponseModel.id):
+        case .openAI where KlickModelCatalog.isSpeechModelID(selectedVoiceResponseModel.id):
             selectedSpeechModel = selectedVoiceResponseModel.id
             UserDefaults.standard.set(selectedVoiceResponseModel.id, forKey: "openClickySpeechModel")
             if shouldUseLocalMLXAudioTTS || selectedTTSProvider == .localEndpoint || selectedTTSProvider == .mainModel || selectedTTSProvider == .cloud {
@@ -4850,9 +4850,9 @@ final class CompanionManager: ObservableObject {
             }
             openAIRealtimeSpeechClient.model = selectedVoiceResponseModel.id
             selectedTTSProvider = .openAIRealtime
-            UserDefaults.standard.set(OpenClickyTTSProvider.openAIRealtime.rawValue, forKey: AppBundleConfiguration.userTTSProviderDefaultsKey)
+            UserDefaults.standard.set(KlickTTSProvider.openAIRealtime.rawValue, forKey: AppBundleConfiguration.userTTSProviderDefaultsKey)
             if shouldBypassOpenAIRealtimeForCustomEndpoint {
-                let analysisModel = OpenClickyModelCatalog.voiceAnalysisModel(withID: selectedVoiceResponseModel.id)
+                let analysisModel = KlickModelCatalog.voiceAnalysisModel(withID: selectedVoiceResponseModel.id)
                 let endpoint = OpenAIEndpointResolver.resolve(modelID: analysisModel.id)
                 openAIAPI.model = endpoint.modelID
                 openAIAPI.maxOutputTokens = analysisModel.maxOutputTokens
@@ -4876,7 +4876,7 @@ final class CompanionManager: ObservableObject {
             deepgramVoiceAgentClient.warmUpConnection()
         case .openAI, .codex:
             codexVoiceSession.model = ClickyCodexBackend.resolvedModelID(
-                for: OpenClickyModelCatalog.codexVoiceSessionModel(withID: selectedVoiceResponseModel.id).id
+                for: KlickModelCatalog.codexVoiceSessionModel(withID: selectedVoiceResponseModel.id).id
             )
             if selectedVoiceResponseModel.provider == .codex || AppBundleConfiguration.openAIAPIKey() == nil {
                 codexVoiceSession.warmUp(systemPrompt: currentVoiceResponseSystemPrompt())
@@ -5006,7 +5006,7 @@ final class CompanionManager: ObservableObject {
 
     private func startExternalControlBridgeIfNeeded() {
         guard externalControlBridgeServer == nil else { return }
-        let server = OpenClickyExternalControlBridgeServer { [weak self] command in
+        let server = KlickExternalControlBridgeServer { [weak self] command in
             guard let self else {
                 return .error(503, "Klick is not ready")
             }
@@ -5016,7 +5016,7 @@ final class CompanionManager: ObservableObject {
         server.start()
     }
 
-    private func handleExternalControlCommand(_ command: OpenClickyExternalControlCommand) async -> OpenClickyExternalControlResponse {
+    private func handleExternalControlCommand(_ command: KlickExternalControlCommand) async -> KlickExternalControlResponse {
         switch command {
         case .showCursor(let point, let caption, let duration, let accentHex, let mode, let travelDuration):
             switch mode {
@@ -5049,7 +5049,7 @@ final class CompanionManager: ObservableObject {
         case .speak(let text, let interrupt):
             return speakExternalProxyText(text, interrupt: interrupt)
         case .notify(let title, let body, let threadID, let sound):
-            let identifier = OpenClickyDesktopNotificationCenter.shared.post(
+            let identifier = KlickDesktopNotificationCenter.shared.post(
                 title: title,
                 body: body,
                 threadID: threadID ?? "openclicky.external",
@@ -5058,7 +5058,7 @@ final class CompanionManager: ObservableObject {
             )
             return .accepted(["notified": true, "identifier": identifier])
         case .unavailable(let statusCode, let body):
-            return OpenClickyExternalControlResponse(statusCode: statusCode, body: body)
+            return KlickExternalControlResponse(statusCode: statusCode, body: body)
         }
     }
 
@@ -5082,7 +5082,7 @@ final class CompanionManager: ObservableObject {
     private func showExternalSecondaryCursor(at point: CGPoint, caption: String?, duration: TimeInterval, accentHex: String?) {
         let targetPoint = Self.clampedExternalCursorPoint(point)
         let id = UUID()
-        let cursor = OpenClickyExternalProxyCursor(
+        let cursor = KlickExternalProxyCursor(
             id: id,
             screenLocation: targetPoint,
             caption: caption?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -5191,7 +5191,7 @@ final class CompanionManager: ObservableObject {
     }
 
     func showVisualGuidanceOverlay(
-        _ overlay: OpenClickyVisualGuidanceOverlay,
+        _ overlay: KlickVisualGuidanceOverlay,
         sourceCapture: CompanionScreenCapture? = nil
     ) {
         let desktopBounds = NSScreen.screens.reduce(CGRect.null) { partial, screen in
@@ -5231,9 +5231,9 @@ final class CompanionManager: ObservableObject {
     }
 
     private static func pendingCalibrationAnchor(
-        from overlay: OpenClickyVisualGuidanceOverlay,
+        from overlay: KlickVisualGuidanceOverlay,
         sourceCapture: CompanionScreenCapture? = nil
-    ) -> OpenClickyPendingVisualGuidanceCalibrationAnchor? {
+    ) -> KlickPendingVisualGuidanceCalibrationAnchor? {
         guard overlay.kind == .rectangle,
               isVisualGuidanceCalibrationCaption(overlay.style.caption),
               let rect = overlay.rect?.normalized.cgRect,
@@ -5244,7 +5244,7 @@ final class CompanionManager: ObservableObject {
         }
         let center = CGPoint(x: rect.midX, y: rect.midY)
         let screenFrame = NSScreen.screen(containingOrNearestTo: center)?.frame ?? rect
-        return OpenClickyPendingVisualGuidanceCalibrationAnchor(
+        return KlickPendingVisualGuidanceCalibrationAnchor(
             overlayID: overlay.id,
             caption: overlay.style.caption ?? "calibration anchor",
             predictedRect: rect,
@@ -5257,7 +5257,7 @@ final class CompanionManager: ObservableObject {
         )
     }
 
-    private func sampleAutomaticVisualGuidanceCalibrationAnchor(_ anchor: OpenClickyPendingVisualGuidanceCalibrationAnchor) {
+    private func sampleAutomaticVisualGuidanceCalibrationAnchor(_ anchor: KlickPendingVisualGuidanceCalibrationAnchor) {
         guard let expectedCenter = Self.expectedVisualGuidanceCalibrationCenter(
             for: anchor.caption,
             predictedRect: anchor.predictedRect,
@@ -5276,7 +5276,7 @@ final class CompanionManager: ObservableObject {
         )
         guard Self.isPlausibleVisualGuidanceCalibrationDelta(delta, for: anchor.screenFrame) else {
             let maxDelta = Self.maximumVisualGuidanceCalibrationDelta(for: anchor.screenFrame)
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "visual_guidance",
                 direction: "incoming",
                 event: "openclicky.visual_guidance.auto_calibration_rejected",
@@ -5302,7 +5302,7 @@ final class CompanionManager: ObservableObject {
             for: anchor.screenFrame
         )
 
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "visual_guidance",
             direction: "incoming",
             event: "openclicky.visual_guidance.auto_calibration_sampled",
@@ -5401,7 +5401,7 @@ final class CompanionManager: ObservableObject {
 
         let cursorPoint = NSEvent.mouseLocation
         guard pendingVisualGuidanceCalibrationAnchor.screenFrame.contains(cursorPoint) else {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "visual_guidance",
                 direction: "incoming",
                 event: "openclicky.visual_guidance.cursor_calibration_rejected",
@@ -5427,7 +5427,7 @@ final class CompanionManager: ObservableObject {
         )
         guard Self.isPlausibleVisualGuidanceCalibrationDelta(delta, for: pendingVisualGuidanceCalibrationAnchor.screenFrame) else {
             let maxDelta = Self.maximumVisualGuidanceCalibrationDelta(for: pendingVisualGuidanceCalibrationAnchor.screenFrame)
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "visual_guidance",
                 direction: "incoming",
                 event: "openclicky.visual_guidance.cursor_calibration_rejected",
@@ -5456,7 +5456,7 @@ final class CompanionManager: ObservableObject {
         let caption = pendingVisualGuidanceCalibrationAnchor.caption
         self.pendingVisualGuidanceCalibrationAnchor = nil
 
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "visual_guidance",
             direction: "incoming",
             event: "openclicky.visual_guidance.cursor_calibration_sampled",
@@ -5490,7 +5490,7 @@ final class CompanionManager: ObservableObject {
         cursorOverlayState.visualGuidanceOverlays.removeAll()
     }
 
-    private func captureExternalControlScreenshots(focused: Bool) async -> OpenClickyExternalControlResponse {
+    private func captureExternalControlScreenshots(focused: Bool) async -> KlickExternalControlResponse {
         do {
             let captures = try await (focused
                 ? CompanionScreenCaptureUtility.captureFocusedWindowAsJPEG()
@@ -5549,7 +5549,7 @@ final class CompanionManager: ObservableObject {
         }
     }
 
-    private func clickExternalControlPoint(_ point: CGPoint, caption: String?) -> OpenClickyExternalControlResponse {
+    private func clickExternalControlPoint(_ point: CGPoint, caption: String?) -> KlickExternalControlResponse {
         let targetPoint = Self.clampedExternalCursorPoint(point)
         // H3/M10: previously this force-enabled native CUA (`setEnabled(true)`)
         // and always called `nativeComputerUseController.click` regardless of
@@ -5559,7 +5559,7 @@ final class CompanionManager: ObservableObject {
         // treat "disabled" as authoritative (return an error, let the caller
         // decide) instead of flipping it back on.
         if !nativeComputerUseController.isEnabled && selectedComputerUseBackend == .nativeSwift {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "computer-use",
                 direction: "error",
                 event: "external_control.click_disabled",
@@ -5578,14 +5578,14 @@ final class CompanionManager: ObservableObject {
         }
     }
 
-    private func clickExternalControlPointViaNativeComputerUse(_ targetPoint: CGPoint, caption: String?) -> OpenClickyExternalControlResponse {
+    private func clickExternalControlPointViaNativeComputerUse(_ targetPoint: CGPoint, caption: String?) -> KlickExternalControlResponse {
         do {
             try nativeComputerUseController.click(at: targetPoint)
             detectedElementScreenLocation = targetPoint
             detectedElementDisplayFrame = NSScreen.screen(containingOrNearestTo: targetPoint)?.frame
             detectedElementBubbleText = Self.pointingBubbleText(for: caption)
             rememberPointedElement(at: targetPoint, displayFrame: detectedElementDisplayFrame, label: caption)
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "computer-use",
                 direction: "outgoing",
                 event: "external_control.click",
@@ -5605,7 +5605,7 @@ final class CompanionManager: ObservableObject {
                 "caption": caption ?? ""
             ])
         } catch {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "computer-use",
                 direction: "error",
                 event: "external_control.click_error",
@@ -5623,7 +5623,7 @@ final class CompanionManager: ObservableObject {
         }
     }
 
-    private func clickExternalControlPointViaBackgroundComputerUse(_ targetPoint: CGPoint, caption: String?) -> OpenClickyExternalControlResponse {
+    private func clickExternalControlPointViaBackgroundComputerUse(_ targetPoint: CGPoint, caption: String?) -> KlickExternalControlResponse {
         // The bridge caller gave us a GLOBAL display point. BCU clicks in
         // window-screenshot pixel space, so we capture the frontmost window
         // (which also yields the stateToken BCU requires — H4), convert the
@@ -5636,8 +5636,8 @@ final class CompanionManager: ObservableObject {
             guard let self else { return }
             do {
                 let capture = try await self.backgroundComputerUseController.captureFrontmostWindowAsJPEG()
-                guard let window = OpenClickyComputerUseWindowEnumerator.frontmostTargetWindow() else {
-                    throw OpenClickyComputerUseError.noTargetWindow
+                guard let window = KlickComputerUseWindowEnumerator.frontmostTargetWindow() else {
+                    throw KlickComputerUseError.noTargetWindow
                 }
                 // AX bounds use AppKit bottom-left origin; BCU screenshot is
                 // top-left. Convert: flip Y, subtract window origin, scale by
@@ -5661,7 +5661,7 @@ final class CompanionManager: ObservableObject {
                 self.detectedElementDisplayFrame = NSScreen.screen(containingOrNearestTo: targetPoint)?.frame
                 self.detectedElementBubbleText = Self.pointingBubbleText(for: caption)
                 self.rememberPointedElement(at: targetPoint, displayFrame: self.detectedElementDisplayFrame, label: caption)
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "computer-use",
                     direction: "outgoing",
                     event: "external_control.click",
@@ -5675,7 +5675,7 @@ final class CompanionManager: ObservableObject {
                     ]
                 )
             } catch {
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "computer-use",
                     direction: "error",
                     event: "external_control.click_error",
@@ -5700,7 +5700,7 @@ final class CompanionManager: ObservableObject {
         ])
     }
 
-    private func speakExternalProxyText(_ text: String, interrupt: Bool) -> OpenClickyExternalControlResponse {
+    private func speakExternalProxyText(_ text: String, interrupt: Bool) -> KlickExternalControlResponse {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return .error(400, "Missing text") }
         if isAnyTTSPlaying {
@@ -5712,7 +5712,7 @@ final class CompanionManager: ObservableObject {
         }
 
         Task { @MainActor [weak self] in
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "voice",
                 direction: "outgoing",
                 event: "external_control.speak.started",
@@ -5721,7 +5721,7 @@ final class CompanionManager: ObservableObject {
             do {
                 try await self?.speakTextWithActiveTTS(trimmed)
             } catch {
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "voice",
                     direction: "error",
                     event: "external_control.speak.failed",
@@ -5834,8 +5834,8 @@ final class CompanionManager: ObservableObject {
         if hasScreenRecordingPermission && !persistedScreenContentPermission {
             probeScreenContentPermissionIfNeeded()
         }
-        hasFullDiskAccessPermission = OpenClickyMacPrivacyPermissionProbe.hasLikelyFullDiskAccess()
-        hasSystemEventsAutomationPermission = OpenClickyMacPrivacyPermissionProbe.hasSystemEventsAutomationPermission(prompt: false)
+        hasFullDiskAccessPermission = KlickMacPrivacyPermissionProbe.hasLikelyFullDiskAccess()
+        hasSystemEventsAutomationPermission = KlickMacPrivacyPermissionProbe.hasSystemEventsAutomationPermission(prompt: false)
 
         // Debug: log permission state on changes
         if previouslyHadAccessibility != hasAccessibilityPermission
@@ -6112,7 +6112,7 @@ final class CompanionManager: ObservableObject {
                 )
                 self.updateVoiceResponseCaption(message, force: true, alwaysShow: true)
                 self.notchCaptureWindowManager.showInputStatusMessage(self.notchVoiceErrorText(for: message))
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "voice",
                     direction: "error",
                     event: "voice.dictation.error_surfaced",
@@ -6349,7 +6349,7 @@ final class CompanionManager: ObservableObject {
         codexAgentSessions.append(session)
         observeCodexAgentSession(session)
         activeCodexAgentSessionID = session.id
-        OpenClickyMessageLogStore.shared.append(lane: "agent", direction: "incoming", event: "openclicky.agent_session.created", fields: ["sessionID": session.id.uuidString])
+        KlickMessageLogStore.shared.append(lane: "agent", direction: "incoming", event: "openclicky.agent_session.created", fields: ["sessionID": session.id.uuidString])
         lastAgentContextSessionID = session.id
         scheduleWidgetSnapshotPublish()
         scheduleRelaunchableAgentSessionsPersist()
@@ -6393,7 +6393,7 @@ final class CompanionManager: ObservableObject {
         let trimmedPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedPrompt.isEmpty else { return session }
         guard CodexRuntimeLocator.isRuntimeAvailable() else {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "computer-use",
                 direction: "internal",
                 event: "codex_runtime_missing.skipped",
@@ -6449,7 +6449,7 @@ final class CompanionManager: ObservableObject {
             }
         }()
         guard !isActivelyRunning, !session.isTurnActiveForChatQueue else {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "agent",
                 direction: "incoming",
                 event: "openclicky.agent_task.archive_blocked_running",
@@ -6461,7 +6461,7 @@ final class CompanionManager: ObservableObject {
             return
         }
         guard allowIncomplete || session.isFinishedForArchive else {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "agent",
                 direction: "incoming",
                 event: "openclicky.agent_task.archive_blocked_incomplete",
@@ -6552,7 +6552,7 @@ final class CompanionManager: ObservableObject {
     /// agent. The agent's soul/instructions/memory are layered into the
     /// session's system prompt via `prependedSystemContext`.
     @discardableResult
-    func createAndSelectNewCodexAgentSession(asAgent agent: OpenClickyAgentDefinition) -> CodexAgentSession {
+    func createAndSelectNewCodexAgentSession(asAgent agent: KlickAgentDefinition) -> CodexAgentSession {
         let session = createAndSelectNewCodexAgentSession(title: agent.metadata.displayName)
         session.prependedSystemContext = agent.renderedSystemContext()
         session.specialistAgentSlug = agent.slug
@@ -6609,7 +6609,7 @@ final class CompanionManager: ObservableObject {
             agentDockWindowManager.hide()
         }
 
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "agent",
             direction: "incoming",
             event: "openclicky.agent_session.closed",
@@ -6623,14 +6623,14 @@ final class CompanionManager: ObservableObject {
         persistRelaunchableAgentSessions()
     }
 
-    func beginRequestTiming(source: String, text: String) -> OpenClickyRequestTiming {
-        let timing = OpenClickyRequestTiming(
+    func beginRequestTiming(source: String, text: String) -> KlickRequestTiming {
+        let timing = KlickRequestTiming(
             requestID: UUID().uuidString,
             source: source,
             text: text,
             requestedAt: Date()
         )
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "request",
             direction: "incoming",
             event: "openclicky.request.received",
@@ -6645,7 +6645,7 @@ final class CompanionManager: ObservableObject {
         return timing
     }
 
-    private func withActiveRequestTiming<T>(_ timing: OpenClickyRequestTiming, perform work: () -> T) -> T {
+    private func withActiveRequestTiming<T>(_ timing: KlickRequestTiming, perform work: () -> T) -> T {
         let previousTiming = activeRequestTiming
         activeRequestTiming = timing
         defer { activeRequestTiming = previousTiming }
@@ -6654,13 +6654,13 @@ final class CompanionManager: ObservableObject {
 
     func markRequestExecutionStarted(
         route: String,
-        timing: OpenClickyRequestTiming? = nil,
+        timing: KlickRequestTiming? = nil,
         extra: [String: Any] = [:]
     ) -> Date {
         let startedAt = Date()
         var fields = extra
         fields["executionStartedAt"] = startedAt
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "request",
             direction: "outgoing",
             event: "openclicky.request.execution_started",
@@ -6678,7 +6678,7 @@ final class CompanionManager: ObservableObject {
         route: String,
         stage: String,
         stageStartedAt: Date,
-        timing: OpenClickyRequestTiming? = nil,
+        timing: KlickRequestTiming? = nil,
         status: String = "success",
         extra: [String: Any] = [:]
     ) {
@@ -6689,7 +6689,7 @@ final class CompanionManager: ObservableObject {
         fields["stageStartedAt"] = stageStartedAt
         fields["stageCompletedAt"] = completedAt
         fields["stageDurationMs"] = Self.elapsedMilliseconds(from: stageStartedAt, to: completedAt)
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "request",
             direction: "outgoing",
             event: "openclicky.request.stage_completed",
@@ -6706,7 +6706,7 @@ final class CompanionManager: ObservableObject {
     func markRequestCompleted(
         route: String,
         executionStartedAt: Date? = nil,
-        timing: OpenClickyRequestTiming? = nil,
+        timing: KlickRequestTiming? = nil,
         status: String = "success",
         extra: [String: Any] = [:]
     ) {
@@ -6718,7 +6718,7 @@ final class CompanionManager: ObservableObject {
             fields["executionStartedAt"] = executionStartedAt
             fields["executionDurationMs"] = Self.elapsedMilliseconds(from: executionStartedAt, to: completedAt)
         }
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "request",
             direction: status == "success" ? "outgoing" : "error",
             event: "openclicky.request.completed",
@@ -6733,7 +6733,7 @@ final class CompanionManager: ObservableObject {
     }
 
     private func requestTimingFields(
-        _ timing: OpenClickyRequestTiming?,
+        _ timing: KlickRequestTiming?,
         route: String? = nil,
         status: String? = nil,
         at: Date = Date(),
@@ -6795,8 +6795,8 @@ final class CompanionManager: ObservableObject {
     }
 
     func voiceResponseExecutionFields(effectiveModelID: String? = nil) -> [String: Any] {
-        let selectedVoiceResponseModel = OpenClickyModelCatalog.voiceResponseModel(withID: selectedModel)
-        let executionModel = effectiveModelID.map { OpenClickyModelCatalog.voiceResponseModel(withID: $0) }
+        let selectedVoiceResponseModel = KlickModelCatalog.voiceResponseModel(withID: selectedModel)
+        let executionModel = effectiveModelID.map { KlickModelCatalog.voiceResponseModel(withID: $0) }
             ?? selectedVoiceResponseModel
         let resolvedExecutionModelID = resolvedVoiceResponseModelID(for: executionModel.id)
         var fields: [String: Any] = [
@@ -6813,7 +6813,7 @@ final class CompanionManager: ObservableObject {
         if executionModel.id != selectedVoiceResponseModel.id {
             fields["selectedVoiceResponseModel"] = selectedVoiceResponseModel.id
             fields["visualAnalysisModel"] = resolvedExecutionModelID
-            fields["realtimeVisualPathOverride"] = OpenClickyModelCatalog.isSpeechModelID(selectedVoiceResponseModel.id)
+            fields["realtimeVisualPathOverride"] = KlickModelCatalog.isSpeechModelID(selectedVoiceResponseModel.id)
         }
 
         switch executionModel.provider {
@@ -6844,18 +6844,18 @@ final class CompanionManager: ObservableObject {
             }
         case .openAI:
             let openAIEndpoint = OpenAIEndpointResolver.resolve(
-                modelID: OpenClickyModelCatalog.isSpeechModelID(executionModel.id)
-                    ? OpenClickyModelCatalog.voiceAnalysisModel(withID: executionModel.id).id
+                modelID: KlickModelCatalog.isSpeechModelID(executionModel.id)
+                    ? KlickModelCatalog.voiceAnalysisModel(withID: executionModel.id).id
                     : executionModel.id
             )
-            if OpenClickyModelCatalog.isSpeechModelID(executionModel.id) && !shouldBypassOpenAIRealtimeForLocalAudio {
+            if KlickModelCatalog.isSpeechModelID(executionModel.id) && !shouldBypassOpenAIRealtimeForLocalAudio {
                 fields["executionMethod"] = "OpenAIRealtimeSpeechClient.beginBidirectionalVoiceTurn"
                 fields["authMode"] = "openai_api_key_primary"
                 fields["transport"] = "realtime_websocket"
                 fields["streamingMethod"] = "input_audio_buffer.append + response.output_audio.delta"
                 fields["inputPath"] = "realtime_input_audio_buffer"
                 fields["bypassesWhisper"] = true
-                fields["playbackEngine"] = OpenClickyTTSProvider.openAIRealtime.rawValue
+                fields["playbackEngine"] = KlickTTSProvider.openAIRealtime.rawValue
                 fields["speechModel"] = executionModel.id
             } else if AppBundleConfiguration.openAIAPIKey() != nil {
                 fields["executionMethod"] = "OpenAIAPI.analyzeImageStreaming"
@@ -6907,7 +6907,7 @@ final class CompanionManager: ObservableObject {
 
         guard isVoiceActive else { return }
 
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "voice",
             direction: "incoming",
             event: "voice.escape_stop_requested",
@@ -6947,7 +6947,7 @@ final class CompanionManager: ObservableObject {
         pendingAgentVoiceFollowUpCreatedAt = nil
         pendingAgentVoiceFollowUpSource = nil
 
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "agent",
             direction: "incoming",
             event: "openclicky.agent_tasks.cancelled_for_barge_in",
@@ -6982,7 +6982,7 @@ final class CompanionManager: ObservableObject {
             return false
         }
         let cancelledAgentTasks = cancelRunningAgentTasksSilentlyForBargeIn(source: source)
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "voice",
             direction: "incoming",
             event: "voice.barge_in_stop_requested",
@@ -7028,7 +7028,7 @@ final class CompanionManager: ObservableObject {
             // A dictation session needs a live app; restore it after ⌘Q hid it.
             // Not activating otherwise keeps the user's frontmost app as context.
             if NSApp.isHidden {
-                OpenClickyInputActivation.restore()
+                KlickInputActivation.restore()
             }
 
             // Cancel any pending transient hide so the overlay stays visible
@@ -7156,7 +7156,7 @@ final class CompanionManager: ObservableObject {
                 self?.cursorOverlayState.circleSelectSnapLabel = snap?.label
             }
         )
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "voice",
             direction: "internal",
             event: "voice.circle_select.started",
@@ -7198,7 +7198,7 @@ final class CompanionManager: ObservableObject {
                     let crop = try await CompanionScreenCaptureUtility.captureRegionAsJPEG(sealed.captureRect)
                     let selection = sealed.handoffSelection(instruction: "")
                     let queued = HandoffQueuedRegionScreenshot(selection: selection, imageData: crop.imageData)
-                    OpenClickyMessageLogStore.shared.append(
+                    KlickMessageLogStore.shared.append(
                         lane: "voice",
                         direction: "internal",
                         event: "voice.circle_select.sealed",
@@ -7212,7 +7212,7 @@ final class CompanionManager: ObservableObject {
                     )
                     return queued
                 } catch {
-                    OpenClickyMessageLogStore.shared.append(
+                    KlickMessageLogStore.shared.append(
                         lane: "voice",
                         direction: "error",
                         event: "voice.circle_select.capture_failed",
@@ -7233,7 +7233,7 @@ final class CompanionManager: ObservableObject {
                     return
                 }
                 self.cancelCircleSelectSession()
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "voice",
                     direction: "internal",
                     event: "voice.circle_select.expired",
@@ -7245,7 +7245,7 @@ final class CompanionManager: ObservableObject {
             pendingCircleSelectCaptureTask = nil
             pendingCircleSelectExpiryTask?.cancel()
             pendingCircleSelectExpiryTask = nil
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "voice",
                 direction: "internal",
                 event: "voice.circle_select.discarded",
@@ -7318,8 +7318,8 @@ final class CompanionManager: ObservableObject {
         if shouldUseLocalMLXAudioTTS || shouldUseSystemVoiceTTS {
             return false
         }
-        let model = OpenClickyModelCatalog.voiceResponseModel(withID: selectedModel)
-        guard OpenClickyModelCatalog.isSpeechModelID(model.id) else { return false }
+        let model = KlickModelCatalog.voiceResponseModel(withID: selectedModel)
+        guard KlickModelCatalog.isSpeechModelID(model.id) else { return false }
         if model.provider == .openAI && shouldBypassOpenAIRealtimeForCustomEndpoint {
             return false
         }
@@ -7330,7 +7330,7 @@ final class CompanionManager: ObservableObject {
         if shouldUseLocalMLXAudioTTS {
             return AppBundleConfiguration.localAudioTTSVoice() ?? ""
         }
-        let model = OpenClickyModelCatalog.voiceResponseModel(withID: selectedModel)
+        let model = KlickModelCatalog.voiceResponseModel(withID: selectedModel)
         return model.provider == .deepgram
             ? (_deepgramVoiceAgentClient?.voiceID ?? AppBundleConfiguration.deepgramTTSVoice())
             : (_openAIRealtimeSpeechClient?.voiceID ?? AppBundleConfiguration.openAIRealtimeVoiceID())
@@ -7340,12 +7340,12 @@ final class CompanionManager: ObservableObject {
         if shouldUseLocalMLXAudioTTS {
             return "local_mlx_audio_stt"
         }
-        let model = OpenClickyModelCatalog.voiceResponseModel(withID: selectedModel)
+        let model = KlickModelCatalog.voiceResponseModel(withID: selectedModel)
         return model.provider == .deepgram ? "deepgram_voice_agent_pcm_stream" : "realtime_input_audio_buffer"
     }
 
     private var activeRealtimeThinkModel: String {
-        let model = OpenClickyModelCatalog.voiceResponseModel(withID: selectedModel)
+        let model = KlickModelCatalog.voiceResponseModel(withID: selectedModel)
         return model.provider == .deepgram
             ? (_deepgramVoiceAgentClient?.thinkModel ?? AppBundleConfiguration.deepgramVoiceAgentThinkModel())
             : (_openAIRealtimeSpeechClient?.model ?? selectedSpeechModel)
@@ -7381,7 +7381,7 @@ final class CompanionManager: ObservableObject {
 
         pendingWakeWordRestartTask?.cancel()
         pendingWakeWordRestartTask = nil
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "voice",
             direction: "internal",
             event: "voice.wake_listener.start_requested",
@@ -7436,7 +7436,7 @@ final class CompanionManager: ObservableObject {
         showCursorOverlayIfAvailable()
         NotificationCenter.default.post(name: .clickyDismissPanel, object: nil)
 
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "voice",
             direction: "internal",
             event: "voice.wake_word.turn_started",
@@ -7505,7 +7505,7 @@ final class CompanionManager: ObservableObject {
         }
         let audioPlaybackActive = isAnyTTSPlaying || isOpenAIRealtimeSpeechPlaying || isDeepgramVoiceAgentPlaying
         if voiceState == .responding, !audioPlaybackActive {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "voice",
                 direction: "internal",
                 event: "voice.state.stale_responding_recovered",
@@ -7524,7 +7524,7 @@ final class CompanionManager: ObservableObject {
         let startedAsInterrupt = isPlayingResponse || voiceState == .processing
         if startedAsInterrupt {
             let priorVoiceState = voiceState
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "voice",
                 direction: "internal",
                 event: "voice.realtime_bidirectional.previous_turn_interrupted",
@@ -7563,11 +7563,11 @@ final class CompanionManager: ObservableObject {
         let realtimeHistoryCharacters = historyForAPI.reduce(0) {
             $0 + $1.userPlaceholder.count + $1.assistantResponse.count
         }
-        OpenClickyContextUsageStore.shared.ask = OpenClickyContextUsage.estimated(
+        KlickContextUsageStore.shared.ask = KlickContextUsage.estimated(
             textCharacters: realtimeSystemPrompt.count + realtimeHistoryCharacters,
-            maxTokens: OpenClickyModelCatalog.resolvedContextWindowTokens(forModelID: selectedModel)
+            maxTokens: KlickModelCatalog.resolvedContextWindowTokens(forModelID: selectedModel)
         )
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "voice",
             direction: "internal",
             event: "voice.realtime_bidirectional.start_requested",
@@ -7592,9 +7592,9 @@ final class CompanionManager: ObservableObject {
                     self?.circleSelectLivePartialTranscript = transcript
                     self?.circleSelectSession.refreshSnapUsingLatestTranscript()
                     if let self {
-                        OpenClickyContextUsageStore.shared.ask = OpenClickyContextUsage.estimated(
+                        KlickContextUsageStore.shared.ask = KlickContextUsage.estimated(
                             textCharacters: realtimeSystemPrompt.count + realtimeHistoryCharacters + transcript.count,
-                            maxTokens: OpenClickyModelCatalog.resolvedContextWindowTokens(forModelID: self.selectedModel)
+                            maxTokens: KlickModelCatalog.resolvedContextWindowTokens(forModelID: self.selectedModel)
                         )
                     }
                 }
@@ -7612,7 +7612,7 @@ final class CompanionManager: ObservableObject {
                 let onPlaybackStarted: @MainActor @Sendable () -> Void = { [weak self] in
                     guard self?.realtimeBidirectionalVoiceTurnGeneration == turnGeneration else { return }
                     self?.voiceState = .responding
-                    OpenClickyMessageLogStore.shared.append(
+                    KlickMessageLogStore.shared.append(
                         lane: "voice",
                         direction: "internal",
                         event: "voice.realtime_bidirectional.audio_started",
@@ -7624,7 +7624,7 @@ final class CompanionManager: ObservableObject {
                         ]
                     )
                 }
-                let selectedVoiceResponseModel = OpenClickyModelCatalog.voiceResponseModel(withID: self.selectedModel)
+                let selectedVoiceResponseModel = KlickModelCatalog.voiceResponseModel(withID: self.selectedModel)
                 if selectedVoiceResponseModel.provider == .deepgram {
                     try await self.deepgramVoiceAgentClient.beginBidirectionalVoiceTurn(
                         systemPrompt: realtimeSystemPrompt,
@@ -7655,7 +7655,7 @@ final class CompanionManager: ObservableObject {
                     self.voiceState = .listening
                     let pendingFinishSource = self.pendingRealtimeBidirectionalFinishSource
                     self.pendingRealtimeBidirectionalFinishSource = nil
-                    OpenClickyMessageLogStore.shared.append(
+                    KlickMessageLogStore.shared.append(
                         lane: "voice",
                         direction: "internal",
                         event: "voice.realtime_bidirectional.input_ready",
@@ -7666,7 +7666,7 @@ final class CompanionManager: ObservableObject {
                         ]
                     )
                     if let pendingFinishSource {
-                        OpenClickyMessageLogStore.shared.append(
+                        KlickMessageLogStore.shared.append(
                             lane: "voice",
                             direction: "internal",
                             event: "voice.realtime_bidirectional.pending_finish_committed",
@@ -7692,7 +7692,7 @@ final class CompanionManager: ObservableObject {
         guard isRealtimeBidirectionalVoiceCaptureActive else { return false }
         if !isRealtimeBidirectionalVoiceInputReady {
             pendingRealtimeBidirectionalFinishSource = source
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "voice",
                 direction: "internal",
                 event: "voice.realtime_bidirectional.finish_deferred_until_ready",
@@ -7725,7 +7725,7 @@ final class CompanionManager: ObservableObject {
                 }
                 let routeRealtimeToolCall: @MainActor @Sendable (String, String) -> Bool = { [weak self] toolName, transcript in
                     guard let self else { return false }
-                    OpenClickyMessageLogStore.shared.append(
+                    KlickMessageLogStore.shared.append(
                         lane: "voice",
                         direction: "internal",
                         event: "voice.realtime_bidirectional.tool_route_requested",
@@ -7762,7 +7762,7 @@ final class CompanionManager: ObservableObject {
                     if toolName == "openclicky_use_computer" {
                         let instruction = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard !instruction.isEmpty else { return false }
-                        OpenClickyMessageLogStore.shared.append(
+                        KlickMessageLogStore.shared.append(
                             lane: "computer-use",
                             direction: "internal",
                             event: "voice.realtime_bidirectional.computer_tool_route_unresolved",
@@ -7781,7 +7781,7 @@ final class CompanionManager: ObservableObject {
                     if toolName == "openclicky_use_screen_context" {
                         let instruction = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard !instruction.isEmpty else { return false }
-                        OpenClickyMessageLogStore.shared.append(
+                        KlickMessageLogStore.shared.append(
                             lane: "voice",
                             direction: "internal",
                             event: "voice.realtime_bidirectional.visual_tool_route_recovered",
@@ -7802,7 +7802,7 @@ final class CompanionManager: ObservableObject {
                     }
                     let instruction = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !instruction.isEmpty else { return false }
-                    OpenClickyMessageLogStore.shared.append(
+                    KlickMessageLogStore.shared.append(
                         lane: "agent",
                         direction: "incoming",
                         event: "openclicky.agent_task.realtime_tool_route",
@@ -7824,7 +7824,7 @@ final class CompanionManager: ObservableObject {
                     self.recordRealtimeVoiceRouteFingerprint(Self.realtimeVoiceRouteFingerprint(instruction))
                     return true
                 }
-                let selectedVoiceResponseModel = OpenClickyModelCatalog.voiceResponseModel(withID: self.selectedModel)
+                let selectedVoiceResponseModel = KlickModelCatalog.voiceResponseModel(withID: self.selectedModel)
                 let result: BidirectionalRealtimeVoiceResult
                 if selectedVoiceResponseModel.provider == .deepgram {
                     let deepgramResult = try await self.deepgramVoiceAgentClient.finishBidirectionalVoiceTurn(
@@ -7868,7 +7868,7 @@ final class CompanionManager: ObservableObject {
                             self.currentAudioPowerLevel = 0
                             self.clearVoiceResponseCaption()
                         }
-                        OpenClickyMessageLogStore.shared.append(
+                        KlickMessageLogStore.shared.append(
                             lane: "voice",
                             direction: "internal",
                             event: "voice.realtime_bidirectional.stale_finish_ignored",
@@ -7910,9 +7910,9 @@ final class CompanionManager: ObservableObject {
                         let refreshedHistoryCharacters = refreshedHistory.reduce(0) {
                             $0 + $1.userPlaceholder.count + $1.assistantResponse.count
                         }
-                        OpenClickyContextUsageStore.shared.ask = OpenClickyContextUsage.estimated(
+                        KlickContextUsageStore.shared.ask = KlickContextUsage.estimated(
                             textCharacters: self.currentRealtimeVoiceSystemPrompt().count + refreshedHistoryCharacters,
-                            maxTokens: OpenClickyModelCatalog.resolvedContextWindowTokens(forModelID: self.selectedModel)
+                            maxTokens: KlickModelCatalog.resolvedContextWindowTokens(forModelID: self.selectedModel)
                         )
                         if Self.responseOffersAgentSpawn(assistantText) {
                             self.pendingAgentOfferInstruction = userTranscript
@@ -7939,7 +7939,7 @@ final class CompanionManager: ObservableObject {
                     }
                     self.lastVoiceInteractionCompletedAt = Date()
                     self.scheduleWidgetSnapshotPublish()
-                    OpenClickyMessageLogStore.shared.append(
+                    KlickMessageLogStore.shared.append(
                         lane: "voice",
                         direction: "internal",
                         event: "voice.realtime_bidirectional.finished",
@@ -7991,7 +7991,7 @@ final class CompanionManager: ObservableObject {
         currentAudioPowerLevel = 0
         wakeWordAudioDucker.restore(reason: "realtime_released_\(reason)")
         voiceState = .idle
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "voice",
             direction: "internal",
             event: "voice.realtime_bidirectional.released",
@@ -8039,7 +8039,7 @@ final class CompanionManager: ObservableObject {
            let lastAt = lastRealtimeVoiceRouteAt,
            Date().timeIntervalSince(lastAt) <= Self.realtimeVoiceRouteDuplicateTTL,
            Self.isDuplicateRealtimeVoiceRouteFingerprint(routeFingerprint, last) {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "voice",
                 direction: "internal",
                 event: "voice.response.duplicate_suppressed",
@@ -8061,7 +8061,7 @@ final class CompanionManager: ObservableObject {
             clearDeferredLiveAgentRoutePartial()
         }
 
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "voice",
             direction: "incoming",
             event: "voice.transcript",
@@ -8094,7 +8094,7 @@ final class CompanionManager: ObservableObject {
         }
 
         if Self.shouldAttachScreenContext(to: trimmedTranscript) {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "voice",
                 direction: "internal",
                 event: "voice.realtime_bidirectional.visual_route_recovered",
@@ -8137,7 +8137,7 @@ final class CompanionManager: ObservableObject {
         releaseRealtimeVoiceConversationMode(reason: shouldFailSilently ? "quick_interrupt_\(stage)" : "failure_\(stage)")
         let errorMessage = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !shouldFailSilently else {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "voice",
                 direction: "internal",
                 event: "voice.realtime_bidirectional.quick_interrupt_silenced",
@@ -8163,7 +8163,7 @@ final class CompanionManager: ObservableObject {
             contextTitle: "Voice input fault"
         )
         updateVoiceResponseCaption(userFacingMessage, force: true, alwaysShow: true)
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "voice",
             direction: "internal",
             event: "voice.realtime_bidirectional.failed",
@@ -8207,7 +8207,7 @@ final class CompanionManager: ObservableObject {
         }
         print("Companion received transcript: \(finalTranscript)")
         lastVoiceInteractionCompletedAt = Date()
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "voice",
             direction: "incoming",
             event: "voice.transcript",
@@ -8345,7 +8345,7 @@ final class CompanionManager: ObservableObject {
         if Self.shouldDeferLiveComputerUseForAgentRoute(trimmedTranscript) {
             recordDeferredLiveAgentRoutePartial(trimmedTranscript)
             if shouldTraceMiss {
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "computer-use",
                     direction: "incoming",
                     event: "native_cua.live_partial.deferred_agent_route",
@@ -8362,7 +8362,7 @@ final class CompanionManager: ObservableObject {
             guard !liveHandledComputerUseFingerprints.contains(fingerprint) else { return }
             liveHandledComputerUseFingerprints.insert(fingerprint)
             let requestTiming = beginRequestTiming(source: "voice_live_partial", text: trimmedTranscript)
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "computer-use",
                 direction: "incoming",
                 event: "native_cua.live_partial.folder_detected",
@@ -8396,7 +8396,7 @@ final class CompanionManager: ObservableObject {
             let fingerprint = Self.directComputerUseFingerprint(kind: "app", value: appOpenRequest.appName)
             guard !liveHandledComputerUseFingerprints.contains(fingerprint) else { return }
             guard Self.canResolveApplicationWithoutShellOpen(named: appOpenRequest.appName) else {
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "computer-use",
                     direction: "incoming",
                     event: "native_cua.live_partial.app_candidate_unresolved",
@@ -8411,7 +8411,7 @@ final class CompanionManager: ObservableObject {
                 return
             }
             let requestTiming = beginRequestTiming(source: "voice_live_partial", text: trimmedTranscript)
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "computer-use",
                 direction: "incoming",
                 event: "native_cua.live_partial.app_detected",
@@ -8441,7 +8441,7 @@ final class CompanionManager: ObservableObject {
             guard !liveHandledComputerUseFingerprints.contains(fingerprint) else { return }
             liveHandledComputerUseFingerprints.insert(fingerprint)
             let requestTiming = beginRequestTiming(source: "voice_live_partial", text: trimmedTranscript)
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "computer-use",
                 direction: "incoming",
                 event: "\(backend.executorID).live_partial.key_detected",
@@ -8464,7 +8464,7 @@ final class CompanionManager: ObservableObject {
         }
 
         if shouldTraceMiss {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "computer-use",
                 direction: "incoming",
                 event: "native_cua.live_partial.no_direct_match",
@@ -8502,7 +8502,7 @@ final class CompanionManager: ObservableObject {
             return false
         }
         guard CodexRuntimeLocator.isRuntimeAvailable() else {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "computer-use",
                 direction: "internal",
                 event: "codex_runtime_missing.skipped",
@@ -8511,7 +8511,7 @@ final class CompanionManager: ObservableObject {
             return false
         }
 
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "computer-use",
             direction: "incoming",
             event: "native_cua.final_transcript.deferred_agent_route_recovered",
@@ -8533,7 +8533,7 @@ final class CompanionManager: ObservableObject {
             return false
         }
         guard CodexRuntimeLocator.isRuntimeAvailable() else {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "computer-use",
                 direction: "internal",
                 event: "codex_runtime_missing.skipped",
@@ -8542,7 +8542,7 @@ final class CompanionManager: ObservableObject {
             return false
         }
 
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "agent",
             direction: "incoming",
             event: "openclicky.agent_task.implicit_route",
@@ -8567,7 +8567,7 @@ final class CompanionManager: ObservableObject {
             return false
         }
         guard CodexRuntimeLocator.isRuntimeAvailable() else {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "computer-use",
                 direction: "internal",
                 event: "codex_runtime_missing.skipped",
@@ -8576,7 +8576,7 @@ final class CompanionManager: ObservableObject {
             return false
         }
 
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "agent",
             direction: "incoming",
             event: "openclicky.agent_task.smart_route",
@@ -8603,7 +8603,7 @@ final class CompanionManager: ObservableObject {
             return false
         }
         guard CodexRuntimeLocator.isRuntimeAvailable() else {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "computer-use",
                 direction: "internal",
                 event: "codex_runtime_missing.skipped",
@@ -8612,7 +8612,7 @@ final class CompanionManager: ObservableObject {
             return false
         }
 
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "agent",
             direction: "incoming",
             event: "openclicky.agent_task.hybrid_route",
@@ -8667,7 +8667,7 @@ final class CompanionManager: ObservableObject {
             return false
         }
         guard CodexRuntimeLocator.isRuntimeAvailable() else {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "computer-use",
                 direction: "internal",
                 event: "codex_runtime_missing.skipped",
@@ -8676,7 +8676,7 @@ final class CompanionManager: ObservableObject {
             return false
         }
 
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "agent",
             direction: "incoming",
             event: "openclicky.agent_task.voice_auto_escalated",
@@ -8707,7 +8707,7 @@ final class CompanionManager: ObservableObject {
 
     private func handleDirectComputerUseRequest(from transcript: String, source: String) -> Bool {
         guard Self.logEvidenceAnalysisInstruction(from: transcript) == nil else {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "computer-use",
                 direction: "internal",
                 event: "native_cua.direct_request.skipped_log_evidence",
@@ -8724,7 +8724,7 @@ final class CompanionManager: ObservableObject {
 
         if let folderRequest = folderOpenRequest(from: transcript) {
             let fingerprint = Self.directComputerUseFingerprint(kind: "folder", value: folderRequest.url.path)
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "computer-use",
                 direction: "incoming",
                 event: "native_cua.direct_request.folder_detected",
@@ -8766,7 +8766,7 @@ final class CompanionManager: ObservableObject {
 
         if let browserNewTabRequest = Self.browserNewTabRequest(from: transcript) {
             let action = browserNewTabRequest.url != nil ? "open_url_in_new_tab" : "open_new_tab"
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "computer-use",
                 direction: "incoming",
                 event: "native_cua.direct_request.browser_new_tab_detected",
@@ -8786,7 +8786,7 @@ final class CompanionManager: ObservableObject {
         }
 
         if let webOpenRequest = Self.webOpenRequest(from: transcript) {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "computer-use",
                 direction: "incoming",
                 event: "native_cua.direct_request.web_detected",
@@ -8807,7 +8807,7 @@ final class CompanionManager: ObservableObject {
 
         if let compositeRequest = Self.compositeAppActionRequest(from: transcript) {
             let backend = selectedComputerUseBackend
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "computer-use",
                 direction: "incoming",
                 event: "\(backend.executorID).direct_request.composite_app_action_detected",
@@ -8862,7 +8862,7 @@ final class CompanionManager: ObservableObject {
         }
 
         if let chain = Self.actionChainRequest(from: transcript) {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "computer-use",
                 direction: "incoming",
                 event: "native_cua.direct_request.action_chain_detected",
@@ -8880,7 +8880,7 @@ final class CompanionManager: ObservableObject {
 
         if let spotifyPlaybackRequest = Self.standaloneSpotifyPlaybackRequest(from: transcript) {
             let backend = selectedComputerUseBackend
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "computer-use",
                 direction: "incoming",
                 event: "\(backend.executorID).direct_request.spotify_playback_detected",
@@ -8902,7 +8902,7 @@ final class CompanionManager: ObservableObject {
 
         if let appOpenRequest = Self.localAppOpenRequest(from: transcript) {
             let fingerprint = Self.directComputerUseFingerprint(kind: "app", value: appOpenRequest.appName)
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "computer-use",
                 direction: "incoming",
                 event: "native_cua.direct_request.app_detected",
@@ -8943,7 +8943,7 @@ final class CompanionManager: ObservableObject {
         }
 
         if let reminderAddRequest = Self.reminderAddRequest(from: transcript) {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "computer-use",
                 direction: "incoming",
                 event: "native_cua.direct_request.reminder_add_detected",
@@ -8962,7 +8962,7 @@ final class CompanionManager: ObservableObject {
         }
 
         if let reminderCountRequest = Self.reminderCountRequest(from: transcript) {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "computer-use",
                 direction: "incoming",
                 event: "native_cua.direct_request.reminder_count_detected",
@@ -8981,7 +8981,7 @@ final class CompanionManager: ObservableObject {
 
         if let messagesSearchRequest = Self.messagesSearchRequest(from: transcript) {
             let backend = selectedComputerUseBackend
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "computer-use",
                 direction: "incoming",
                 event: "\(backend.executorID).direct_request.messages_search_detected",
@@ -9002,7 +9002,7 @@ final class CompanionManager: ObservableObject {
         }
 
         if let scrollRequest = Self.nativeScrollRequest(from: transcript) {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "computer-use",
                 direction: "incoming",
                 event: "native_cua.direct_request.scroll_detected",
@@ -9021,7 +9021,7 @@ final class CompanionManager: ObservableObject {
         }
 
         if let clickRequest = Self.nativeClickRequest(from: transcript) {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "computer-use",
                 direction: "incoming",
                 event: "native_cua.direct_request.click_detected",
@@ -9042,7 +9042,7 @@ final class CompanionManager: ObservableObject {
 
         if let typeRequest = Self.nativeTypeRequest(from: transcript) {
             let backend = selectedComputerUseBackend
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "computer-use",
                 direction: "incoming",
                 event: "\(backend.executorID).direct_request.type_detected",
@@ -9068,7 +9068,7 @@ final class CompanionManager: ObservableObject {
                 kind: "key",
                 value: "\(keyPressRequest.modifiers.joined(separator: "+"))+\(keyPressRequest.key)"
             )
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "computer-use",
                 direction: "incoming",
                 event: "\(backend.executorID).direct_request.key_detected",
@@ -9116,7 +9116,7 @@ final class CompanionManager: ObservableObject {
 
         if let shortcut = Self.browserShortcutRequest(from: transcript) {
             let backend = selectedComputerUseBackend
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "computer-use",
                 direction: "incoming",
                 event: "native_cua.direct_request.shortcut_detected",
@@ -9136,7 +9136,7 @@ final class CompanionManager: ObservableObject {
         return false
     }
 
-    private func runActionChain(_ steps: [OpenClickyActionStep], transcript: String, source: String) {
+    private func runActionChain(_ steps: [KlickActionStep], transcript: String, source: String) {
         let timing = activeRequestTiming
         activeActionChainTask?.cancel()
         activeActionChainTask = Task { @MainActor in
@@ -9165,7 +9165,7 @@ final class CompanionManager: ObservableObject {
 
             for (index, step) in steps.enumerated() {
                 if Task.isCancelled {
-                    OpenClickyMessageLogStore.shared.append(
+                    KlickMessageLogStore.shared.append(
                         lane: "computer-use",
                         direction: "incoming",
                         event: "native_cua.action_chain.cancelled",
@@ -9189,7 +9189,7 @@ final class CompanionManager: ObservableObject {
                     return
                 }
 
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "computer-use",
                     direction: "outgoing",
                     event: "native_cua.action_chain.step",
@@ -9203,7 +9203,7 @@ final class CompanionManager: ObservableObject {
 
                 // Nested functions do not inherit the enclosing closure's @MainActor isolation.
                 @MainActor func failStep(_ errorMessage: String, alreadySpoken: Bool = false) {
-                    OpenClickyMessageLogStore.shared.append(
+                    KlickMessageLogStore.shared.append(
                         lane: "computer-use",
                         direction: "error",
                         event: "native_cua.action_chain.failed",
@@ -9241,15 +9241,15 @@ final class CompanionManager: ObservableObject {
                     activeAppName = name
 
                 case .openURL(let url, let browser):
-                    OpenClickyExternalBrowser.executeNewTab(
-                        in: OpenClickyExternalBrowser.resolveTarget(explicitBrowserName: browser),
+                    KlickExternalBrowser.executeNewTab(
+                        in: KlickExternalBrowser.resolveTarget(explicitBrowserName: browser),
                         url: url
                     )
                     try? await Task.sleep(nanoseconds: 1000 * 1_000_000)
 
                 case .newTab(let url):
-                    OpenClickyExternalBrowser.executeNewTab(
-                        in: OpenClickyExternalBrowser.resolveTarget(explicitBrowserName: nil),
+                    KlickExternalBrowser.executeNewTab(
+                        in: KlickExternalBrowser.resolveTarget(explicitBrowserName: nil),
                         url: url
                     )
                     try? await Task.sleep(nanoseconds: 1000 * 1_000_000)
@@ -9260,9 +9260,9 @@ final class CompanionManager: ObservableObject {
                         return
                     }
                     // Chat apps (Telegram, WhatsApp, Signal, Messages, Slack, Discord) all focus search with Cmd+F.
-                    let contextAppName = OpenClickyInputFocusReturn.contextApp.bundleIdentifier == Bundle.main.bundleIdentifier
+                    let contextAppName = KlickInputFocusReturn.contextApp.bundleIdentifier == Bundle.main.bundleIdentifier
                         ? nil
-                        : OpenClickyInputFocusReturn.contextApp.name
+                        : KlickInputFocusReturn.contextApp.name
                     let app = activeAppName ?? contextAppName
                     let resolvedPid: pid_t?
                     if let app, !app.isEmpty {
@@ -9270,7 +9270,7 @@ final class CompanionManager: ObservableObject {
                         resolvedPid = await waitForNativeComputerUseWindow(for: app, timeout: 3.0)?.pid
                             ?? nativeComputerUseController.refreshFocusedTarget()?.pid
                     } else {
-                        OpenClickyInputFocusReturn.restorePreviousAppIfNeeded()
+                        KlickInputFocusReturn.restorePreviousAppIfNeeded()
                         resolvedPid = nativeComputerUseController.refreshFocusedTarget()?.pid
                     }
                     guard let pid = resolvedPid else {
@@ -9290,7 +9290,7 @@ final class CompanionManager: ObservableObject {
                         try? await Task.sleep(nanoseconds: 200 * 1_000_000)
                         try nativeComputerUseController.pressKey("enter", modifiers: [], toPid: pid)
                         try? await Task.sleep(nanoseconds: 300 * 1_000_000)
-                        OpenClickyMessageLogStore.shared.append(
+                        KlickMessageLogStore.shared.append(
                             lane: "computer-use",
                             direction: "outgoing",
                             event: "native_cua.action_chain.message",
@@ -9317,25 +9317,25 @@ final class CompanionManager: ObservableObject {
                         resolvedPid = await waitForNativeComputerUseWindow(for: app, timeout: 3.0)?.pid
                             ?? nativeComputerUseController.refreshFocusedTarget()?.pid
                     } else {
-                        OpenClickyInputFocusReturn.restorePreviousAppIfNeeded()
+                        KlickInputFocusReturn.restorePreviousAppIfNeeded()
                         resolvedPid = nativeComputerUseController.refreshFocusedTarget()?.pid
                     }
                     guard let pid = resolvedPid else {
                         failStep("No focused target window")
                         return
                     }
-                    let focusWindow = OpenClickyComputerUseWindowEnumerator.frontmostTargetWindow()
+                    let focusWindow = KlickComputerUseWindowEnumerator.frontmostTargetWindow()
                     let focusFrame = focusWindow.flatMap { window in
-                        window.pid == pid ? OpenClickyAccessibilitySnapshot.appKitFrame(from: window.bounds) : nil
+                        window.pid == pid ? KlickAccessibilitySnapshot.appKitFrame(from: window.bounds) : nil
                     }
-                    OpenClickyAccessibilitySnapshot.activateApp(pid: pid)
-                    let insertResult = OpenClickyAccessibilitySnapshot.insertText(
+                    KlickAccessibilitySnapshot.activateApp(pid: pid)
+                    let insertResult = KlickAccessibilitySnapshot.insertText(
                         text,
                         forPid: pid,
                         targetWindowFrame: focusFrame,
                         hintedText: step.fragment
                     )
-                    OpenClickyMessageLogStore.shared.append(
+                    KlickMessageLogStore.shared.append(
                         lane: "computer-use",
                         direction: "internal",
                         event: "native_cua.type_text_focus",
@@ -9373,7 +9373,7 @@ final class CompanionManager: ObservableObject {
                         resolvedPid = await waitForNativeComputerUseWindow(for: app, timeout: 3.0)?.pid
                             ?? nativeComputerUseController.refreshFocusedTarget()?.pid
                     } else {
-                        OpenClickyInputFocusReturn.restorePreviousAppIfNeeded()
+                        KlickInputFocusReturn.restorePreviousAppIfNeeded()
                         resolvedPid = nativeComputerUseController.refreshFocusedTarget()?.pid
                     }
                     guard let pid = resolvedPid else {
@@ -9398,7 +9398,7 @@ final class CompanionManager: ObservableObject {
                 }
 
                 if Task.isCancelled {
-                    OpenClickyMessageLogStore.shared.append(
+                    KlickMessageLogStore.shared.append(
                         lane: "computer-use",
                         direction: "incoming",
                         event: "native_cua.action_chain.cancelled",
@@ -9450,10 +9450,10 @@ final class CompanionManager: ObservableObject {
         }
     }
 
-    private func openRequestedBrowserNewTab(_ request: OpenClickyBrowserNewTabRequest, shouldSpeak: Bool = true) {
-        let target = OpenClickyExternalBrowser.resolveTarget(explicitBrowserName: request.browserAppName)
+    private func openRequestedBrowserNewTab(_ request: KlickBrowserNewTabRequest, shouldSpeak: Bool = true) {
+        let target = KlickExternalBrowser.resolveTarget(explicitBrowserName: request.browserAppName)
         let action = request.url != nil ? "open_url_in_new_tab" : "open_new_tab"
-        let execution = OpenClickyExternalBrowser.plannedExecution(for: target, url: request.url)
+        let execution = KlickExternalBrowser.plannedExecution(for: target, url: request.url)
         let targetAppName = target?.appName ?? request.browserAppName ?? ""
         let targetBundleID = target?.bundleIdentifier ?? ""
         let targetSource = target?.source ?? "none"
@@ -9473,8 +9473,8 @@ final class CompanionManager: ObservableObject {
             ]
         )
 
-        OpenClickyInputFocusReturn.restorePreviousAppIfNeeded()
-        OpenClickyExternalBrowser.executeNewTab(in: target, url: request.url) { [weak self] success, detail in
+        KlickInputFocusReturn.restorePreviousAppIfNeeded()
+        KlickExternalBrowser.executeNewTab(in: target, url: request.url) { [weak self] success, detail in
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 let successText: String
@@ -9497,7 +9497,7 @@ final class CompanionManager: ObservableObject {
                     rawText: confirmationText,
                     contextTitle: request.instruction
                 )
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "computer-use",
                     direction: "outgoing",
                     event: "native_cua.browser_new_tab",
@@ -9539,7 +9539,7 @@ final class CompanionManager: ObservableObject {
         }
     }
 
-    private func openRequestedWebsite(_ request: OpenClickyWebOpenRequest, shouldSpeak: Bool = true) {
+    private func openRequestedWebsite(_ request: KlickWebOpenRequest, shouldSpeak: Bool = true) {
         let executionMethod = request.browserAppName == nil
             ? "NSWorkspace.open"
             : "NSWorkspace.open_withApplication"
@@ -9565,7 +9565,7 @@ final class CompanionManager: ObservableObject {
                 configuration: configuration
             ) { _, error in
                 if let error {
-                    OpenClickyMessageLogStore.shared.append(
+                    KlickMessageLogStore.shared.append(
                         lane: "computer-use",
                         direction: "error",
                         event: "native_cua.open_url.browser_activation_failed",
@@ -9588,7 +9588,7 @@ final class CompanionManager: ObservableObject {
             rawText: "opening \(request.displayName).",
             contextTitle: request.instruction
         )
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "computer-use",
             direction: "outgoing",
             event: "native_cua.open_url",
@@ -9618,8 +9618,8 @@ final class CompanionManager: ObservableObject {
     }
 
     private func handleSupportedCompositeAppActionRequest(
-        _ request: OpenClickyCompositeAppActionRequest,
-        backend: OpenClickyComputerUseBackendID
+        _ request: KlickCompositeAppActionRequest,
+        backend: KlickComputerUseBackendID
     ) -> Bool {
         if request.appName == "Spotify",
            handleSpotifyCompositeAppActionRequest(request, backend: backend) {
@@ -9628,7 +9628,7 @@ final class CompanionManager: ObservableObject {
 
         if let searchQuery = Self.compositeAppSearchQuery(from: request.actionText) {
             searchInApplicationUsingSelectedComputerUse(
-                OpenClickyCompositeAppSearchActionRequest(
+                KlickCompositeAppSearchActionRequest(
                     appName: request.appName,
                     query: searchQuery,
                     instruction: request.instruction
@@ -9652,8 +9652,8 @@ final class CompanionManager: ObservableObject {
     }
 
     private func handleSpotifyCompositeAppActionRequest(
-        _ request: OpenClickyCompositeAppActionRequest,
-        backend: OpenClickyComputerUseBackendID
+        _ request: KlickCompositeAppActionRequest,
+        backend: KlickComputerUseBackendID
     ) -> Bool {
         if let controlAction = Self.spotifyPlaybackControlAction(from: request.actionText) {
             runSpotifyPlaybackControl(controlAction, request: request, backend: backend)
@@ -9670,8 +9670,8 @@ final class CompanionManager: ObservableObject {
 
     private func openSpotifySearchAndPlayTopResult(
         query: String,
-        request: OpenClickyCompositeAppActionRequest,
-        backend: OpenClickyComputerUseBackendID
+        request: KlickCompositeAppActionRequest,
+        backend: KlickComputerUseBackendID
     ) {
         interruptCurrentVoiceResponse()
         let timing = activeRequestTiming
@@ -9728,7 +9728,7 @@ final class CompanionManager: ObservableObject {
                 )
                 try? await Task.sleep(nanoseconds: 1_000_000_000)
                 let verification = await Task.detached(priority: .userInitiated) {
-                    OpenClickyLocalAutomationRunner.runAppleScript("""
+                    KlickLocalAutomationRunner.runAppleScript("""
                     tell application "Spotify"
                         return player state as string
                     end tell
@@ -9742,7 +9742,7 @@ final class CompanionManager: ObservableObject {
                 guard verification.terminationStatus == 0, playerState == "playing" else {
                     if verification.terminationStatus == 0, playerState != "playing" {
                         let retry = await Task.detached(priority: .userInitiated) {
-                            OpenClickyLocalAutomationRunner.runAppleScript("""
+                            KlickLocalAutomationRunner.runAppleScript("""
                             tell application "Spotify"
                                 activate
                                 play
@@ -9761,7 +9761,7 @@ final class CompanionManager: ObservableObject {
                                 contextTitle: request.instruction
                             )
                             speakShortSystemResponse("playing \(query) on Spotify.")
-                            OpenClickyMessageLogStore.shared.append(
+                            KlickMessageLogStore.shared.append(
                                 lane: "computer-use",
                                 direction: "outgoing",
                                 event: "\(backend.executorID).spotify_search_play_voice_retry",
@@ -9796,7 +9796,7 @@ final class CompanionManager: ObservableObject {
                         ? "Spotify stayed \(playerState.isEmpty ? "unknown" : playerState) after search selection."
                         : (verificationError.isEmpty ? "Spotify playback verification failed." : verificationError)
                     speakShortSystemResponse("i opened Spotify search, but it didn't start playing.")
-                    OpenClickyMessageLogStore.shared.append(
+                    KlickMessageLogStore.shared.append(
                         lane: "computer-use",
                         direction: "error",
                         event: "\(backend.executorID).spotify_search_play_not_playing",
@@ -9825,7 +9825,7 @@ final class CompanionManager: ObservableObject {
                     )
                     return
                 }
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "computer-use",
                     direction: "outgoing",
                     event: "\(backend.executorID).spotify_search_play",
@@ -9851,7 +9851,7 @@ final class CompanionManager: ObservableObject {
                     ]
                 )
             } catch {
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "computer-use",
                     direction: "error",
                     event: "\(backend.executorID).spotify_search_play_error",
@@ -9881,9 +9881,9 @@ final class CompanionManager: ObservableObject {
     }
 
     private func runSpotifyPlaybackControl(
-        _ action: OpenClickySpotifyPlaybackControlAction,
-        request: OpenClickyCompositeAppActionRequest,
-        backend: OpenClickyComputerUseBackendID
+        _ action: KlickSpotifyPlaybackControlAction,
+        request: KlickCompositeAppActionRequest,
+        backend: KlickComputerUseBackendID
     ) {
         interruptCurrentVoiceResponse()
         let timing = activeRequestTiming
@@ -9969,7 +9969,7 @@ final class CompanionManager: ObservableObject {
 
         Task { @MainActor in
             let result = await Task.detached(priority: .userInitiated) {
-                OpenClickyLocalAutomationRunner.runAppleScript(script)
+                KlickLocalAutomationRunner.runAppleScript(script)
             }.value
             let output = result.output.trimmingCharacters(in: .whitespacesAndNewlines)
             let errorOutput = result.errorOutput.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -9980,7 +9980,7 @@ final class CompanionManager: ObservableObject {
                     contextTitle: request.instruction
                 )
                 speakShortSystemResponse(acknowledgement)
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "computer-use",
                     direction: "outgoing",
                     event: "\(backend.executorID).spotify_playback_control",
@@ -10010,7 +10010,7 @@ final class CompanionManager: ObservableObject {
             } else {
                 let errorText = errorOutput.isEmpty ? "Spotify automation failed." : errorOutput
                 speakShortSystemResponse("Spotify hit a blocker: \(errorText)")
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "computer-use",
                     direction: "error",
                     event: "\(backend.executorID).spotify_playback_control_error",
@@ -10044,8 +10044,8 @@ final class CompanionManager: ObservableObject {
     }
 
     private func searchInApplicationUsingSelectedComputerUse(
-        _ request: OpenClickyCompositeAppSearchActionRequest,
-        backend: OpenClickyComputerUseBackendID
+        _ request: KlickCompositeAppSearchActionRequest,
+        backend: KlickComputerUseBackendID
     ) {
         interruptCurrentVoiceResponse()
         let timing = activeRequestTiming
@@ -10066,7 +10066,7 @@ final class CompanionManager: ObservableObject {
             ]
         )
 
-        let appRequest = OpenClickyAppOpenRequest(
+        let appRequest = KlickAppOpenRequest(
             appName: request.appName,
             instruction: "Open \(request.appName)."
         )
@@ -10102,7 +10102,7 @@ final class CompanionManager: ObservableObject {
                 try? await Task.sleep(nanoseconds: 150_000_000)
                 try await pressKeyInApplication("a", modifiers: ["command"], appName: request.appName, backend: backend)
                 try await typeTextInApplication(request.query, appName: request.appName, backend: backend)
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "computer-use",
                     direction: "outgoing",
                     event: "\(backend.executorID).composite_app_search",
@@ -10130,7 +10130,7 @@ final class CompanionManager: ObservableObject {
                     ]
                 )
             } catch {
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "computer-use",
                     direction: "error",
                     event: "\(backend.executorID).composite_app_search_error",
@@ -10164,10 +10164,10 @@ final class CompanionManager: ObservableObject {
     }
 
     private func pressKeyInApplicationUsingSelectedComputerUse(
-        _ request: OpenClickyNativeKeyPressRequest,
+        _ request: KlickNativeKeyPressRequest,
         appName: String,
         instruction: String,
-        backend: OpenClickyComputerUseBackendID
+        backend: KlickComputerUseBackendID
     ) {
         interruptCurrentVoiceResponse()
         let timing = activeRequestTiming
@@ -10189,7 +10189,7 @@ final class CompanionManager: ObservableObject {
             ]
         )
 
-        let appRequest = OpenClickyAppOpenRequest(
+        let appRequest = KlickAppOpenRequest(
             appName: appName,
             instruction: "Open \(appName)."
         )
@@ -10228,7 +10228,7 @@ final class CompanionManager: ObservableObject {
                     contextTitle: instruction
                 )
                 speakShortSystemResponse(acknowledgement)
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "computer-use",
                     direction: "outgoing",
                     event: "\(backend.executorID).composite_app_key",
@@ -10281,7 +10281,7 @@ final class CompanionManager: ObservableObject {
         _ key: String,
         modifiers: [String],
         appName: String,
-        backend: OpenClickyComputerUseBackendID
+        backend: KlickComputerUseBackendID
     ) async throws {
         switch backend {
         case .backgroundComputerUse:
@@ -10313,7 +10313,7 @@ final class CompanionManager: ObservableObject {
     private func typeTextInApplication(
         _ text: String,
         appName: String,
-        backend: OpenClickyComputerUseBackendID
+        backend: KlickComputerUseBackendID
     ) async throws {
         switch backend {
         case .backgroundComputerUse:
@@ -10338,7 +10338,7 @@ final class CompanionManager: ObservableObject {
         }
     }
 
-    private func nativeComputerUseWindow(for appName: String) -> OpenClickyComputerUseWindowInfo? {
+    private func nativeComputerUseWindow(for appName: String) -> KlickComputerUseWindowInfo? {
         let windows = nativeComputerUseController.visibleWindows()
         if let matchingWindow = windows.first(where: { Self.applicationOwner($0.owner, matches: appName) }) {
             return matchingWindow
@@ -10354,7 +10354,7 @@ final class CompanionManager: ObservableObject {
         for appName: String,
         timeout: TimeInterval = 3.0,
         pollIntervalNanoseconds: UInt64 = 150_000_000
-    ) async -> OpenClickyComputerUseWindowInfo? {
+    ) async -> KlickComputerUseWindowInfo? {
         let deadline = Date().addingTimeInterval(timeout)
         repeat {
             if let targetWindow = nativeComputerUseWindow(for: appName) {
@@ -10368,7 +10368,7 @@ final class CompanionManager: ObservableObject {
 
     @discardableResult
     private func openRequestedApplication(
-        _ request: OpenClickyAppOpenRequest,
+        _ request: KlickAppOpenRequest,
         shouldSpeak: Bool = true,
         logTiming: Bool = true
     ) -> Bool {
@@ -10385,7 +10385,7 @@ final class CompanionManager: ObservableObject {
             )
             : Date()
         if launchApplication(named: request.appName) {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "computer-use",
                 direction: "outgoing",
                 event: "native_cua.open_app",
@@ -10415,7 +10415,7 @@ final class CompanionManager: ObservableObject {
             return true
         }
 
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "computer-use",
             direction: "outgoing",
             event: "native_cua.open_app.failed",
@@ -10447,7 +10447,7 @@ final class CompanionManager: ObservableObject {
         return false
     }
 
-    private func openRequestedFolder(_ request: OpenClickyFolderOpenRequest, shouldSpeak: Bool = true) {
+    private func openRequestedFolder(_ request: KlickFolderOpenRequest, shouldSpeak: Bool = true) {
         let executionStartedAt = markRequestExecutionStarted(
             route: "native_cua.open_folder",
             extra: [
@@ -10460,7 +10460,7 @@ final class CompanionManager: ObservableObject {
         )
         NSWorkspace.shared.open(request.url)
         currentFolderContextURL = request.url.standardizedFileURL
-        OpenClickyDirectActionMemoryStore.shared.recordFolderShortcut(
+        KlickDirectActionMemoryStore.shared.recordFolderShortcut(
             instruction: request.instruction,
             url: request.url,
             displayName: request.displayName
@@ -10470,7 +10470,7 @@ final class CompanionManager: ObservableObject {
             rawText: "opening \(request.displayName).",
             contextTitle: request.instruction
         )
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "computer-use",
             direction: "outgoing",
             event: "native_cua.open_folder",
@@ -10497,7 +10497,7 @@ final class CompanionManager: ObservableObject {
         )
     }
 
-    private func folderOpenRequest(from transcript: String) -> OpenClickyFolderOpenRequest? {
+    private func folderOpenRequest(from transcript: String) -> KlickFolderOpenRequest? {
         if let request = Self.localFolderOpenRequest(from: transcript) {
             return request
         }
@@ -10513,7 +10513,7 @@ final class CompanionManager: ObservableObject {
         return relativeRequest
     }
 
-    private func addReminderUsingNativeAutomation(_ request: OpenClickyReminderAddRequest) {
+    private func addReminderUsingNativeAutomation(_ request: KlickReminderAddRequest) {
         interruptCurrentVoiceResponse()
         let timing = activeRequestTiming
         let executionStartedAt = markRequestExecutionStarted(
@@ -10536,18 +10536,18 @@ final class CompanionManager: ObservableObject {
         let title = request.title
         let instruction = request.instruction
         Task.detached(priority: .userInitiated) {
-            let titleLiteral = OpenClickyLocalAutomationRunner.appleScriptStringLiteral(title)
+            let titleLiteral = KlickLocalAutomationRunner.appleScriptStringLiteral(title)
             let script = """
             tell application "Reminders"
                 set targetList to default list
                 make new reminder at end of reminders of targetList with properties {name:\(titleLiteral)}
             end tell
             """
-            let result = OpenClickyLocalAutomationRunner.runAppleScript(script)
+            let result = KlickLocalAutomationRunner.runAppleScript(script)
 
             await MainActor.run {
                 if result.terminationStatus == 0 {
-                    OpenClickyMessageLogStore.shared.append(
+                    KlickMessageLogStore.shared.append(
                         lane: "computer-use",
                         direction: "outgoing",
                         event: "native_cua.reminder_added",
@@ -10578,7 +10578,7 @@ final class CompanionManager: ObservableObject {
                         appName: "Reminders",
                         result: result
                     )
-                    OpenClickyMessageLogStore.shared.append(
+                    KlickMessageLogStore.shared.append(
                         lane: "computer-use",
                         direction: "error",
                         event: "native_cua.reminder_add_error",
@@ -10612,7 +10612,7 @@ final class CompanionManager: ObservableObject {
         }
     }
 
-    private func countRemindersUsingNativeAutomation(_ request: OpenClickyReminderCountRequest) {
+    private func countRemindersUsingNativeAutomation(_ request: KlickReminderCountRequest) {
         interruptCurrentVoiceResponse()
         let timing = activeRequestTiming
         let executionStartedAt = markRequestExecutionStarted(
@@ -10639,7 +10639,7 @@ final class CompanionManager: ObservableObject {
             end tell
             return openReminderCount as text
             """
-            let result = OpenClickyLocalAutomationRunner.runAppleScript(script)
+            let result = KlickLocalAutomationRunner.runAppleScript(script)
 
             await MainActor.run {
                 if result.terminationStatus == 0 {
@@ -10652,7 +10652,7 @@ final class CompanionManager: ObservableObject {
                         rawText: response,
                         contextTitle: "Reminders"
                     )
-                    OpenClickyMessageLogStore.shared.append(
+                    KlickMessageLogStore.shared.append(
                         lane: "computer-use",
                         direction: "outgoing",
                         event: "native_cua.reminder_count",
@@ -10683,7 +10683,7 @@ final class CompanionManager: ObservableObject {
                         appName: "Reminders",
                         result: result
                     )
-                    OpenClickyMessageLogStore.shared.append(
+                    KlickMessageLogStore.shared.append(
                         lane: "computer-use",
                         direction: "error",
                         event: "native_cua.reminder_count_error",
@@ -10715,7 +10715,7 @@ final class CompanionManager: ObservableObject {
         }
     }
 
-    private func searchMessagesUsingSelectedComputerUse(_ request: OpenClickyMessagesSearchRequest) {
+    private func searchMessagesUsingSelectedComputerUse(_ request: KlickMessagesSearchRequest) {
         switch selectedComputerUseBackend {
         case .backgroundComputerUse:
             searchMessagesUsingBackgroundComputerUse(request)
@@ -10724,7 +10724,7 @@ final class CompanionManager: ObservableObject {
         }
     }
 
-    private func typeTextUsingSelectedComputerUse(_ request: OpenClickyNativeTypeRequest) {
+    private func typeTextUsingSelectedComputerUse(_ request: KlickNativeTypeRequest) {
         switch selectedComputerUseBackend {
         case .backgroundComputerUse:
             typeTextUsingBackgroundComputerUse(request)
@@ -10733,7 +10733,7 @@ final class CompanionManager: ObservableObject {
         }
     }
 
-    private func pressKeyUsingSelectedComputerUse(_ request: OpenClickyNativeKeyPressRequest, shouldSpeak: Bool = true) {
+    private func pressKeyUsingSelectedComputerUse(_ request: KlickNativeKeyPressRequest, shouldSpeak: Bool = true) {
         switch selectedComputerUseBackend {
         case .backgroundComputerUse:
             pressKeyUsingBackgroundComputerUse(request, shouldSpeak: shouldSpeak)
@@ -10742,7 +10742,7 @@ final class CompanionManager: ObservableObject {
         }
     }
 
-    private func clickUsingSelectedComputerUse(_ request: OpenClickyNativeClickRequest) {
+    private func clickUsingSelectedComputerUse(_ request: KlickNativeClickRequest) {
         switch selectedComputerUseBackend {
         case .backgroundComputerUse:
             clickUsingBackgroundComputerUse(request)
@@ -10763,8 +10763,8 @@ final class CompanionManager: ObservableObject {
 
     /// Sentence for a blocked action: names the exact switch and says Klick opens Settings.
     func requiredSettingOffMessage(
-        setting: OpenClickyRequiredSetting,
-        action: OpenClickyBlockedAction,
+        setting: KlickRequiredSetting,
+        action: KlickBlockedAction,
         prefersGerman: Bool
     ) -> String {
         if prefersGerman {
@@ -10777,8 +10777,8 @@ final class CompanionManager: ObservableObject {
     /// Settings at that switch. Always returns false so callers can bail.
     @discardableResult
     func refuseActionForDisabledSetting(
-        setting: OpenClickyRequiredSetting,
-        action: OpenClickyBlockedAction,
+        setting: KlickRequiredSetting,
+        action: KlickBlockedAction,
         prefersGerman: Bool? = nil
     ) -> Bool {
         let german = prefersGerman ?? currentUtterancePrefersGerman
@@ -10790,7 +10790,7 @@ final class CompanionManager: ObservableObject {
             contextTitle: lastTranscript
         )
         speakShortSystemResponse(message)
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "voice",
             direction: "internal",
             event: "settings.required_switch_off",
@@ -10808,9 +10808,9 @@ final class CompanionManager: ObservableObject {
     /// switch is off, say so and open Settings at the switch instead of acting.
     /// Returns true when enabled (action may proceed).
     @discardableResult
-    private func ensureNativeComputerUseEnabledOrRefuse(action: OpenClickyBlockedAction) -> Bool {
+    private func ensureNativeComputerUseEnabledOrRefuse(action: KlickBlockedAction) -> Bool {
         if nativeComputerUseController.isEnabled { return true }
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "computer-use",
             direction: "error",
             event: "native_cua.refused_disabled",
@@ -10823,7 +10823,7 @@ final class CompanionManager: ObservableObject {
         return refuseActionForDisabledSetting(setting: .clickAndType, action: action)
     }
 
-    private func clickUsingBackgroundComputerUse(_ request: OpenClickyNativeClickRequest) {
+    private func clickUsingBackgroundComputerUse(_ request: KlickNativeClickRequest) {
         interruptCurrentVoiceResponse()
         let timing = activeRequestTiming
         let executionStartedAt = markRequestExecutionStarted(
@@ -10923,7 +10923,7 @@ final class CompanionManager: ObservableObject {
         }
     }
 
-    private func scrollUsingNativeComputerUse(_ request: OpenClickyNativeScrollRequest) {
+    private func scrollUsingNativeComputerUse(_ request: KlickNativeScrollRequest) {
         interruptCurrentVoiceResponse()
         let timing = activeRequestTiming
         let executionStartedAt = markRequestExecutionStarted(
@@ -10939,9 +10939,9 @@ final class CompanionManager: ObservableObject {
 
         guard ensureNativeComputerUseEnabledOrRefuse(action: .click) else { return }
 
-        OpenClickyInputFocusReturn.restorePreviousAppIfNeeded()
+        KlickInputFocusReturn.restorePreviousAppIfNeeded()
 
-        guard let window = OpenClickyComputerUseWindowEnumerator.frontmostTargetWindow() else {
+        guard let window = KlickComputerUseWindowEnumerator.frontmostTargetWindow() else {
             speakShortSystemResponse("i don't have a target window to scroll.")
             markRequestCompleted(
                 route: "native_cua.scroll",
@@ -10953,14 +10953,14 @@ final class CompanionManager: ObservableObject {
             return
         }
 
-        let bounds = OpenClickyAccessibilitySnapshot.appKitFrame(from: window.bounds)
+        let bounds = KlickAccessibilitySnapshot.appKitFrame(from: window.bounds)
         let center = CGPoint(x: bounds.midX, y: bounds.midY)
-        _ = OpenClickyAccessibilitySnapshot.activateApp(pid: window.pid)
+        _ = KlickAccessibilitySnapshot.activateApp(pid: window.pid)
 
         let deltaY: Int32 = (request.direction == .up || request.direction == .top) ? request.amountPixels : -request.amountPixels
         do {
             try nativeComputerUseController.scroll(at: center, deltaY: deltaY)
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "computer-use",
                 direction: "outgoing",
                 event: "native_cua.scroll",
@@ -10987,7 +10987,7 @@ final class CompanionManager: ObservableObject {
                 ]
             )
         } catch {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "computer-use",
                 direction: "error",
                 event: "native_cua.scroll_error",
@@ -11007,7 +11007,7 @@ final class CompanionManager: ObservableObject {
         }
     }
 
-    private func clickUsingNativeComputerUse(_ request: OpenClickyNativeClickRequest) {
+    private func clickUsingNativeComputerUse(_ request: KlickNativeClickRequest) {
         interruptCurrentVoiceResponse()
         let timing = activeRequestTiming
         lastDirectComputerUseHandledRequestID = timing?.requestID
@@ -11074,11 +11074,11 @@ final class CompanionManager: ObservableObject {
                     )
                 }
 
-                let targetWindow = OpenClickyComputerUseWindowEnumerator.frontmostTargetWindow()
+                let targetWindow = KlickComputerUseWindowEnumerator.frontmostTargetWindow()
                 let axSnapshot = targetWindow.flatMap {
-                    OpenClickyAccessibilitySnapshot.build(
+                    KlickAccessibilitySnapshot.build(
                         forPid: $0.pid,
-                        targetWindowFrame: OpenClickyAccessibilitySnapshot.appKitFrame(from: $0.bounds)
+                        targetWindowFrame: KlickAccessibilitySnapshot.appKitFrame(from: $0.bounds)
                     )
                 }
                 let userPrompt: String
@@ -11106,9 +11106,9 @@ final class CompanionManager: ObservableObject {
                    let axSnapshot,
                    let method = ({ () -> String? in
                        switch request.clickKind {
-                       case .single: return OpenClickyAccessibilitySnapshot.click(ref: elementRef, in: axSnapshot)
-                       case .double: return OpenClickyAccessibilitySnapshot.doubleClick(ref: elementRef, in: axSnapshot)
-                       case .right: return OpenClickyAccessibilitySnapshot.rightClick(ref: elementRef, in: axSnapshot)
+                       case .single: return KlickAccessibilitySnapshot.click(ref: elementRef, in: axSnapshot)
+                       case .double: return KlickAccessibilitySnapshot.doubleClick(ref: elementRef, in: axSnapshot)
+                       case .right: return KlickAccessibilitySnapshot.rightClick(ref: elementRef, in: axSnapshot)
                        }
                    })(),
                    let matchedElement = axSnapshot.elements.first(where: { $0.ref == elementRef }) {
@@ -11116,7 +11116,7 @@ final class CompanionManager: ObservableObject {
                     let clickPoint = CGPoint(x: matchedElement.frame.midX, y: matchedElement.frame.midY)
                     let targetDisplayFrame = NSScreen.screens.first(where: { $0.frame.contains(clickPoint) })?.frame
                         ?? targetScreenCapture.displayFrame
-                    OpenClickyMessageLogStore.shared.append(
+                    KlickMessageLogStore.shared.append(
                         lane: "computer-use",
                         direction: "outgoing",
                         event: "ax_ref_click",
@@ -11184,7 +11184,7 @@ final class CompanionManager: ObservableObject {
                     timing: timing
                 )
             } catch {
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "computer-use",
                     direction: "error",
                     event: "native_cua.click_error",
@@ -11218,9 +11218,9 @@ final class CompanionManager: ObservableObject {
         at point: CGPoint,
         displayFrame: CGRect?,
         label: String?,
-        request: OpenClickyNativeClickRequest,
+        request: KlickNativeClickRequest,
         executionStartedAt: Date,
-        timing: OpenClickyRequestTiming?
+        timing: KlickRequestTiming?
     ) {
         do {
             switch request.clickKind {
@@ -11240,7 +11240,7 @@ final class CompanionManager: ObservableObject {
                 timing: timing
             )
         } catch {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "computer-use",
                 direction: "error",
                 event: "native_cua.click_error",
@@ -11273,9 +11273,9 @@ final class CompanionManager: ObservableObject {
         at point: CGPoint,
         displayFrame: CGRect?,
         label: String?,
-        request: OpenClickyNativeClickRequest,
+        request: KlickNativeClickRequest,
         executionStartedAt: Date,
-        timing: OpenClickyRequestTiming?,
+        timing: KlickRequestTiming?,
         executionMethod: String = "OpenClickyNativeComputerUseController.click"
     ) {
         detectedElementScreenLocation = point
@@ -11287,7 +11287,7 @@ final class CompanionManager: ObservableObject {
             rawText: "clicked \(label ?? request.targetPhrase ?? "that").",
             contextTitle: request.targetDescription
         )
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "computer-use",
             direction: "outgoing",
             event: "native_cua.click",
@@ -11318,7 +11318,7 @@ final class CompanionManager: ObservableObject {
         )
     }
 
-    private func searchMessagesUsingBackgroundComputerUse(_ request: OpenClickyMessagesSearchRequest) {
+    private func searchMessagesUsingBackgroundComputerUse(_ request: KlickMessagesSearchRequest) {
         interruptCurrentVoiceResponse()
         let timing = activeRequestTiming
         let executionStartedAt = markRequestExecutionStarted(
@@ -11333,7 +11333,7 @@ final class CompanionManager: ObservableObject {
                 "runtimeStatus": backgroundComputerUseController.status.summary
             ]
         )
-        let appRequest = OpenClickyAppOpenRequest(appName: "Messages", instruction: "Open Messages.")
+        let appRequest = KlickAppOpenRequest(appName: "Messages", instruction: "Open Messages.")
         _ = openRequestedApplication(appRequest, shouldSpeak: false, logTiming: false)
         latestVoiceResponseCard = ClickyResponseCard(
             source: .voice,
@@ -11343,7 +11343,7 @@ final class CompanionManager: ObservableObject {
 
         let personName = request.personName
         let instruction = request.instruction
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "computer-use",
             direction: "outgoing",
             event: "background_computer_use.messages_search_started",
@@ -11378,7 +11378,7 @@ final class CompanionManager: ObservableObject {
                     personName,
                     targetAppName: "Messages"
                 )
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "computer-use",
                     direction: "outgoing",
                     event: "background_computer_use.messages_search",
@@ -11410,7 +11410,7 @@ final class CompanionManager: ObservableObject {
                     ]
                 )
             } catch {
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "computer-use",
                     direction: "error",
                     event: "background_computer_use.messages_search_error",
@@ -11444,7 +11444,7 @@ final class CompanionManager: ObservableObject {
         }
     }
 
-    private func typeTextUsingBackgroundComputerUse(_ request: OpenClickyNativeTypeRequest) {
+    private func typeTextUsingBackgroundComputerUse(_ request: KlickNativeTypeRequest) {
         interruptCurrentVoiceResponse()
         let executionStartedAt = markRequestExecutionStarted(
             route: "background_computer_use.type_text",
@@ -11466,7 +11466,7 @@ final class CompanionManager: ObservableObject {
                     rawText: acknowledgement,
                     contextTitle: request.targetDescription
                 )
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "computer-use",
                     direction: "outgoing",
                     event: "background_computer_use.type_text",
@@ -11492,7 +11492,7 @@ final class CompanionManager: ObservableObject {
                     ]
                 )
             } catch {
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "computer-use",
                     direction: "error",
                     event: "background_computer_use.type_text_error",
@@ -11520,7 +11520,7 @@ final class CompanionManager: ObservableObject {
         }
     }
 
-    private func pressKeyUsingBackgroundComputerUse(_ request: OpenClickyNativeKeyPressRequest, shouldSpeak: Bool = true) {
+    private func pressKeyUsingBackgroundComputerUse(_ request: KlickNativeKeyPressRequest, shouldSpeak: Bool = true) {
         if shouldSpeak {
             interruptCurrentVoiceResponse()
         }
@@ -11550,7 +11550,7 @@ final class CompanionManager: ObservableObject {
                     rawText: acknowledgement,
                     contextTitle: request.targetDescription
                 )
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "computer-use",
                     direction: "outgoing",
                     event: "background_computer_use.press_key",
@@ -11580,7 +11580,7 @@ final class CompanionManager: ObservableObject {
                     ]
                 )
             } catch {
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "computer-use",
                     direction: "error",
                     event: "background_computer_use.press_key_error",
@@ -11612,7 +11612,7 @@ final class CompanionManager: ObservableObject {
         }
     }
 
-    private func searchMessagesUsingNativeComputerUse(_ request: OpenClickyMessagesSearchRequest) {
+    private func searchMessagesUsingNativeComputerUse(_ request: KlickMessagesSearchRequest) {
         interruptCurrentVoiceResponse()
         let timing = activeRequestTiming
         let executionStartedAt = markRequestExecutionStarted(
@@ -11626,7 +11626,7 @@ final class CompanionManager: ObservableObject {
                 "personName": request.personName
             ]
         )
-        let appRequest = OpenClickyAppOpenRequest(appName: "Messages", instruction: "Open Messages.")
+        let appRequest = KlickAppOpenRequest(appName: "Messages", instruction: "Open Messages.")
         _ = openRequestedApplication(appRequest, shouldSpeak: false, logTiming: false)
         latestVoiceResponseCard = ClickyResponseCard(
             source: .voice,
@@ -11636,7 +11636,7 @@ final class CompanionManager: ObservableObject {
 
         let personName = request.personName
         let instruction = request.instruction
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "computer-use",
             direction: "outgoing",
             event: "native_cua.messages_search_started",
@@ -11660,7 +11660,7 @@ final class CompanionManager: ObservableObject {
 
             try? await Task.sleep(nanoseconds: 200_000_000)
             guard let targetWindow = nativeComputerUseController.refreshFocusedTarget() else {
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "computer-use",
                     direction: "error",
                     event: "native_cua.messages_search_error",
@@ -11697,7 +11697,7 @@ final class CompanionManager: ObservableObject {
                 try? await Task.sleep(nanoseconds: 150_000_000)
                 try nativeComputerUseController.pressKey("a", modifiers: ["command"], toPid: targetWindow.pid)
                 try nativeComputerUseController.typeText(personName, delayMilliseconds: 8, toPid: targetWindow.pid)
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "computer-use",
                     direction: "outgoing",
                     event: "native_cua.messages_search",
@@ -11726,7 +11726,7 @@ final class CompanionManager: ObservableObject {
                     ]
                 )
             } catch {
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "computer-use",
                     direction: "error",
                     event: "native_cua.messages_search_error",
@@ -11761,7 +11761,7 @@ final class CompanionManager: ObservableObject {
         }
     }
 
-    private func typeTextUsingNativeComputerUse(_ request: OpenClickyNativeTypeRequest) {
+    private func typeTextUsingNativeComputerUse(_ request: KlickNativeTypeRequest) {
         interruptCurrentVoiceResponse()
         let executionStartedAt = markRequestExecutionStarted(
             route: "native_cua.type_text",
@@ -11777,8 +11777,8 @@ final class CompanionManager: ObservableObject {
             return
         }
 
-        OpenClickyInputFocusReturn.restorePreviousAppIfNeeded()
-        guard let targetWindow = OpenClickyComputerUseWindowEnumerator.frontmostTargetWindow() else {
+        KlickInputFocusReturn.restorePreviousAppIfNeeded()
+        guard let targetWindow = KlickComputerUseWindowEnumerator.frontmostTargetWindow() else {
             speakShortSystemResponse("i don't have a target window to type into.")
             markRequestCompleted(
                 route: "native_cua.type_text",
@@ -11794,16 +11794,16 @@ final class CompanionManager: ObservableObject {
             return
         }
 
-        let bounds = OpenClickyAccessibilitySnapshot.appKitFrame(from: targetWindow.bounds)
-        OpenClickyAccessibilitySnapshot.activateApp(pid: targetWindow.pid)
-        OpenClickyApplicationUsageLogStore.shared.recordFrontmostApplication(source: "native_cua_text_input")
-        let insertResult = OpenClickyAccessibilitySnapshot.insertText(
+        let bounds = KlickAccessibilitySnapshot.appKitFrame(from: targetWindow.bounds)
+        KlickAccessibilitySnapshot.activateApp(pid: targetWindow.pid)
+        KlickApplicationUsageLogStore.shared.recordFrontmostApplication(source: "native_cua_text_input")
+        let insertResult = KlickAccessibilitySnapshot.insertText(
             request.text,
             forPid: targetWindow.pid,
             targetWindowFrame: bounds,
             hintedText: request.targetDescription + " " + (lastTranscript ?? "")
         )
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "computer-use",
             direction: "internal",
             event: "native_cua.type_text_focus",
@@ -11825,7 +11825,7 @@ final class CompanionManager: ObservableObject {
                 rawText: acknowledgement,
                 contextTitle: request.targetDescription
             )
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "computer-use",
                 direction: "outgoing",
                 event: "native_cua.type_text",
@@ -11851,7 +11851,7 @@ final class CompanionManager: ObservableObject {
             )
         } else {
             let failureText = target.isEmpty ? "typing didn't arrive." : "typing didn't arrive in \(target)."
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "computer-use",
                 direction: "error",
                 event: "native_cua.type_text_unverified",
@@ -11882,7 +11882,7 @@ final class CompanionManager: ObservableObject {
         }
     }
 
-    private func pressKeyUsingNativeComputerUse(_ request: OpenClickyNativeKeyPressRequest, shouldSpeak: Bool = true) {
+    private func pressKeyUsingNativeComputerUse(_ request: KlickNativeKeyPressRequest, shouldSpeak: Bool = true) {
         if shouldSpeak {
             interruptCurrentVoiceResponse()
         }
@@ -11933,7 +11933,7 @@ final class CompanionManager: ObservableObject {
                 rawText: acknowledgement,
                 contextTitle: request.targetDescription
             )
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "computer-use",
                 direction: "outgoing",
                 event: "native_cua.press_key",
@@ -11962,7 +11962,7 @@ final class CompanionManager: ObservableObject {
                 ]
             )
         } catch {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "computer-use",
                 direction: "error",
                 event: "native_cua.press_key_error",
@@ -12055,7 +12055,7 @@ final class CompanionManager: ObservableObject {
             guard !compactCandidate.isEmpty else { continue }
 
             if compactCandidate == compactQuery {
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "computer-use",
                     direction: "internal",
                     event: "native_cua.open_app.fuzzy_app_name",
@@ -12084,7 +12084,7 @@ final class CompanionManager: ObservableObject {
             return nil
         }
 
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "computer-use",
             direction: "internal",
             event: "native_cua.open_app.fuzzy_app_name",
@@ -12131,7 +12131,7 @@ final class CompanionManager: ObservableObject {
         configuration.activates = true
         NSWorkspace.shared.openApplication(at: appURL, configuration: configuration) { _, error in
             if let error {
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "computer-use",
                     direction: "error",
                     event: "native_cua.open_app.activation_failed",
@@ -12230,7 +12230,7 @@ final class CompanionManager: ObservableObject {
         switch reason {
         case .missingPermissions(let names):
             print("[OpenClicky][Input] blocked: missing permissions \(names.joined(separator: ", "))")
-            OpenClickyInputActivation.restore()
+            KlickInputActivation.restore()
             showSettingsWindow()
         case .dictationBusy:
             print("[OpenClicky][Input] blocked: dictation busy")
@@ -12281,7 +12281,7 @@ final class CompanionManager: ObservableObject {
             pendingAgentVoiceFollowUpSessionID = nil
             pendingAgentVoiceFollowUpCreatedAt = nil
             pendingAgentVoiceFollowUpSource = nil
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "agent",
                 direction: "internal",
                 event: "openclicky.agent_followup.voice_target_expired",
@@ -12297,7 +12297,7 @@ final class CompanionManager: ObservableObject {
             pendingAgentVoiceFollowUpSessionID = nil
             pendingAgentVoiceFollowUpCreatedAt = nil
             pendingAgentVoiceFollowUpSource = nil
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "agent",
                 direction: "internal",
                 event: "openclicky.agent_followup.bypassed_for_new_agent_request",
@@ -12312,7 +12312,7 @@ final class CompanionManager: ObservableObject {
         }
         if Self.isProbablyIncompleteAgentVoiceFollowUp(trimmedTranscript) {
             let timing = activeRequestTiming
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "agent",
                 direction: "outgoing",
                 event: "openclicky.agent_followup.deferred_incomplete_voice",
@@ -12504,7 +12504,7 @@ final class CompanionManager: ObservableObject {
         selectCodexAgentSession(session.id)
         submitAgentPrompt(trimmedTranscript, to: session)
         lastAgentContextSessionID = session.id
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "agent",
             direction: "incoming",
             event: "openclicky.agent_followup.steered",
@@ -12551,7 +12551,7 @@ final class CompanionManager: ObservableObject {
         )
 
         guard let session = agentSession(matchingSpokenName: request.agentName) else {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "agent",
                 direction: "error",
                 event: "openclicky.agent_select.not_found",
@@ -12592,7 +12592,7 @@ final class CompanionManager: ObservableObject {
             "sessionID": session.id.uuidString,
             "title": session.title
         ]
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "agent",
             direction: "incoming",
             event: "openclicky.agent_select.selected",
@@ -12718,7 +12718,7 @@ final class CompanionManager: ObservableObject {
 
         guard Self.isAffirmativeConfirmation(transcript) else { return false }
         guard CodexRuntimeLocator.isRuntimeAvailable() else {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "computer-use",
                 direction: "internal",
                 event: "codex_runtime_missing.skipped",
@@ -12880,7 +12880,7 @@ final class CompanionManager: ObservableObject {
         speculativeFireCountThisUtterance += 1
         let firedAt = Date()
 
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "voice",
             direction: "outgoing",
             event: "speculative.fire",
@@ -12984,7 +12984,7 @@ final class CompanionManager: ObservableObject {
     private func discardActiveSpeculativeFire(reason: String) {
         guard let active = activeSpeculativeFire else { return }
         active.task.cancel()
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "voice",
             direction: "internal",
             event: "speculative.discard",
@@ -13016,7 +13016,7 @@ final class CompanionManager: ObservableObject {
             return nil
         }
 
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "voice",
             direction: "internal",
             event: "speculative.commit",
@@ -13475,7 +13475,7 @@ final class CompanionManager: ObservableObject {
         pendingAgentVoiceFollowUpSource = nil
         lastAgentContextSessionID = nil
 
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "agent",
             direction: "incoming",
             event: "openclicky.agent_tasks.cancelled_all",
@@ -13571,7 +13571,7 @@ final class CompanionManager: ObservableObject {
                 "cancelReason": normalizedReason.isEmpty ? "unknown" : normalizedReason
             ]
         )
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "agent",
             direction: "incoming",
             event: "openclicky.agent_task.cancelled",
@@ -13612,7 +13612,7 @@ final class CompanionManager: ObservableObject {
                 return true
             }
             guard CodexRuntimeLocator.isRuntimeAvailable() else {
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "computer-use",
                     direction: "internal",
                     event: "codex_runtime_missing.skipped",
@@ -13658,7 +13658,7 @@ final class CompanionManager: ObservableObject {
             }
 
             guard CodexRuntimeLocator.isRuntimeAvailable() else {
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "computer-use",
                     direction: "internal",
                     event: "codex_runtime_missing.skipped",
@@ -13694,7 +13694,7 @@ final class CompanionManager: ObservableObject {
         var instruction = SpokenText.normalizedAgentTaskInstruction(from: explicitInstruction)
         if Self.isReferentialAgentInstruction(instruction) {
             guard let resolvedInstruction = referentialAgentInstructionContext(excluding: transcript) else {
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "agent",
                     direction: "incoming",
                     event: "openclicky.agent_task.referential_instruction_unresolved",
@@ -13709,7 +13709,7 @@ final class CompanionManager: ObservableObject {
             }
 
             instruction = resolvedInstruction
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "agent",
                 direction: "incoming",
                 event: "openclicky.agent_task.referential_instruction_resolved",
@@ -13744,7 +13744,7 @@ final class CompanionManager: ObservableObject {
 
         if let compositeRequest = Self.compositeAppActionRequest(from: instruction) {
             guard CodexRuntimeLocator.isRuntimeAvailable() else {
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "computer-use",
                     direction: "internal",
                     event: "codex_runtime_missing.skipped",
@@ -13771,7 +13771,7 @@ final class CompanionManager: ObservableObject {
         }
 
         guard CodexRuntimeLocator.isRuntimeAvailable() else {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "computer-use",
                 direction: "internal",
                 event: "codex_runtime_missing.skipped",
@@ -14843,7 +14843,7 @@ final class CompanionManager: ObservableObject {
         return ["agent", "task", "job", "session", "agent task", "agent job", "codex task"].contains(normalized)
     }
 
-    private static func agentSelectionRequest(from transcript: String) -> OpenClickyAgentSelectionRequest? {
+    private static func agentSelectionRequest(from transcript: String) -> KlickAgentSelectionRequest? {
         let candidate = SpokenText.normalizedCommandCandidate(from: transcript)
         guard !candidate.isEmpty else { return nil }
 
@@ -14864,7 +14864,7 @@ final class CompanionManager: ObservableObject {
             let agentName = cleanedAgentSelectionName(String(candidate[nameRange]))
             let followUpText = cleanedAgentSelectionFollowUp(String(candidate[textRange]))
             guard !agentName.isEmpty, !followUpText.isEmpty else { continue }
-            return OpenClickyAgentSelectionRequest(
+            return KlickAgentSelectionRequest(
                 agentName: agentName,
                 followUpText: followUpText,
                 instruction: candidate
@@ -14886,7 +14886,7 @@ final class CompanionManager: ObservableObject {
 
             let agentName = cleanedAgentSelectionName(String(candidate[nameRange]))
             guard !agentName.isEmpty else { continue }
-            return OpenClickyAgentSelectionRequest(
+            return KlickAgentSelectionRequest(
                 agentName: agentName,
                 followUpText: nil,
                 instruction: candidate
@@ -14927,7 +14927,7 @@ final class CompanionManager: ObservableObject {
             .joined(separator: " ")
     }
 
-    private static func browserNewTabRequest(from transcript: String) -> OpenClickyBrowserNewTabRequest? {
+    private static func browserNewTabRequest(from transcript: String) -> KlickBrowserNewTabRequest? {
         let trimmedTranscript = SpokenText.normalizedCommandCandidate(from: transcript)
         guard !trimmedTranscript.isEmpty else { return nil }
 
@@ -14977,7 +14977,7 @@ final class CompanionManager: ObservableObject {
             let explicitBrowser: String?
             if match.numberOfRanges > 2,
                let browserRange = Range(match.range(at: 2), in: trimmedTranscript) {
-                explicitBrowser = OpenClickyExternalBrowser.normalizedBrowserName(from: String(trimmedTranscript[browserRange]))
+                explicitBrowser = KlickExternalBrowser.normalizedBrowserName(from: String(trimmedTranscript[browserRange]))
             } else {
                 explicitBrowser = nil
             }
@@ -14997,7 +14997,7 @@ final class CompanionManager: ObservableObject {
             rawTarget = rawTarget.trimmingCharacters(in: CharacterSet(charactersIn: " \n\t.,!?"))
 
             guard let url = normalizedWebOpenURL(from: rawTarget) else { continue }
-            return OpenClickyBrowserNewTabRequest(
+            return KlickBrowserNewTabRequest(
                 url: url,
                 displayName: displayNameForWebOpenTarget(rawTarget, url: url),
                 instruction: trimmedTranscript,
@@ -15042,11 +15042,11 @@ final class CompanionManager: ObservableObject {
             let explicitBrowser: String?
             if match.numberOfRanges > 1,
                let browserRange = Range(match.range(at: 1), in: trimmedTranscript) {
-                explicitBrowser = OpenClickyExternalBrowser.normalizedBrowserName(from: String(trimmedTranscript[browserRange]))
+                explicitBrowser = KlickExternalBrowser.normalizedBrowserName(from: String(trimmedTranscript[browserRange]))
             } else {
                 explicitBrowser = nil
             }
-            return OpenClickyBrowserNewTabRequest(
+            return KlickBrowserNewTabRequest(
                 url: nil,
                 displayName: nil,
                 instruction: trimmedTranscript,
@@ -15058,7 +15058,7 @@ final class CompanionManager: ObservableObject {
         return nil
     }
 
-    private static func webOpenRequest(from transcript: String) -> OpenClickyWebOpenRequest? {
+    private static func webOpenRequest(from transcript: String) -> KlickWebOpenRequest? {
         let trimmedTranscript = SpokenText.normalizedCommandCandidate(from: transcript)
         guard !trimmedTranscript.isEmpty else { return nil }
 
@@ -15091,7 +15091,7 @@ final class CompanionManager: ObservableObject {
             let rawTarget = String(trimmedTranscript[targetRange])
                 .trimmingCharacters(in: CharacterSet(charactersIn: " \n\t.,!?"))
             guard let url = normalizedWebOpenURL(from: rawTarget) else { continue }
-            return OpenClickyWebOpenRequest(
+            return KlickWebOpenRequest(
                 url: url,
                 displayName: displayNameForWebOpenTarget(rawTarget, url: url),
                 instruction: trimmedTranscript,
@@ -15115,7 +15115,7 @@ final class CompanionManager: ObservableObject {
             let rawTarget = String(trimmedTranscript[targetRange])
                 .trimmingCharacters(in: CharacterSet(charactersIn: " \n\t.,!?"))
             guard let url = normalizedWebOpenURL(from: rawTarget) else { continue }
-            return OpenClickyWebOpenRequest(
+            return KlickWebOpenRequest(
                 url: url,
                 displayName: displayNameForWebOpenTarget(rawTarget, url: url),
                 instruction: trimmedTranscript,
@@ -15146,12 +15146,12 @@ final class CompanionManager: ObservableObject {
             if match.numberOfRanges > 2,
                match.range(at: 2).location != NSNotFound,
                let browserRange = Range(match.range(at: 2), in: germanTranscript) {
-                browserName = OpenClickyExternalBrowser.normalizedBrowserName(from: String(germanTranscript[browserRange]))
+                browserName = KlickExternalBrowser.normalizedBrowserName(from: String(germanTranscript[browserRange]))
             } else {
                 browserName = nil
             }
 
-            return OpenClickyWebOpenRequest(
+            return KlickWebOpenRequest(
                 url: url,
                 displayName: displayNameForWebOpenTarget(rawTarget, url: url),
                 instruction: trimmedTranscript,
@@ -15189,7 +15189,7 @@ final class CompanionManager: ObservableObject {
         return url.host ?? url.absoluteString
     }
 
-    private static func compositeAppActionRequest(from transcript: String) -> OpenClickyCompositeAppActionRequest? {
+    private static func compositeAppActionRequest(from transcript: String) -> KlickCompositeAppActionRequest? {
         let candidate = SpokenText.normalizedCommandCandidate(from: transcript)
         guard !candidate.isEmpty else { return nil }
         guard !isExplicitAgentRoutingCandidate(candidate) else { return nil }
@@ -15238,7 +15238,7 @@ final class CompanionManager: ObservableObject {
                 continue
             }
 
-            return OpenClickyCompositeAppActionRequest(
+            return KlickCompositeAppActionRequest(
                 appName: appName,
                 actionText: actionText,
                 instruction: candidate
@@ -15322,7 +15322,7 @@ final class CompanionManager: ObservableObject {
         return nil
     }
 
-    private static func standaloneSpotifyPlaybackRequest(from transcript: String) -> OpenClickyCompositeAppActionRequest? {
+    private static func standaloneSpotifyPlaybackRequest(from transcript: String) -> KlickCompositeAppActionRequest? {
         let candidate = SpokenText.normalizedCommandCandidate(from: transcript)
         guard !candidate.isEmpty,
               !isExplicitAgentRoutingCandidate(candidate),
@@ -15333,7 +15333,7 @@ final class CompanionManager: ObservableObject {
         let actionText = cleanedCompositeAppActionText(candidate)
         if let controlAction = spotifyPlaybackControlAction(from: actionText),
            !spotifyPlaybackControlRequiresExplicitSpotifyContext(controlAction) || hasSpotifyContext(candidate) {
-            return OpenClickyCompositeAppActionRequest(
+            return KlickCompositeAppActionRequest(
                 appName: "Spotify",
                 actionText: actionText,
                 instruction: candidate
@@ -15342,7 +15342,7 @@ final class CompanionManager: ObservableObject {
 
         if let query = spotifyPlaybackQuery(from: actionText),
            !isAmbiguousStandaloneSpotifyPlaybackQuery(query) {
-            return OpenClickyCompositeAppActionRequest(
+            return KlickCompositeAppActionRequest(
                 appName: "Spotify",
                 actionText: actionText,
                 instruction: candidate
@@ -15372,7 +15372,7 @@ final class CompanionManager: ObservableObject {
         return ambiguousTargets.contains(normalized)
     }
 
-    private static func spotifyPlaybackControlRequiresExplicitSpotifyContext(_ action: OpenClickySpotifyPlaybackControlAction) -> Bool {
+    private static func spotifyPlaybackControlRequiresExplicitSpotifyContext(_ action: KlickSpotifyPlaybackControlAction) -> Bool {
         switch action.kind {
         case .volumeUp, .volumeDown, .volumeMute, .volumeSet:
             return true
@@ -15388,7 +15388,7 @@ final class CompanionManager: ObservableObject {
         ) != nil
     }
 
-    private static func spotifyPlaybackControlAction(from actionText: String) -> OpenClickySpotifyPlaybackControlAction? {
+    private static func spotifyPlaybackControlAction(from actionText: String) -> KlickSpotifyPlaybackControlAction? {
         var normalized = SpokenText.normalizedSpokenCommandText(cleanedCompositeAppActionText(actionText))
         normalized = normalized.replacingOccurrences(
             of: #"\s+(?:(?:in|on)\s+)?spotify$"#,
@@ -15396,35 +15396,35 @@ final class CompanionManager: ObservableObject {
             options: .regularExpression
         )
         if let volumePercent = spotifyVolumePercent(fromNormalizedControlText: normalized) {
-            return OpenClickySpotifyPlaybackControlAction(.volumeSet, volumePercent: volumePercent)
+            return KlickSpotifyPlaybackControlAction(.volumeSet, volumePercent: volumePercent)
         }
         switch normalized {
         case "play", "resume", "start playing", "keep playing",
              "play music", "play some music", "play something", "play anything",
              "put on music", "put some music on", "put anything on":
-            return OpenClickySpotifyPlaybackControlAction(.play)
+            return KlickSpotifyPlaybackControlAction(.play)
         case "pause", "stop", "stop playing":
-            return OpenClickySpotifyPlaybackControlAction(.pause)
+            return KlickSpotifyPlaybackControlAction(.pause)
         case "play pause", "playpause", "toggle playback":
-            return OpenClickySpotifyPlaybackControlAction(.playPause)
+            return KlickSpotifyPlaybackControlAction(.playPause)
         case "skip", "next", "next song", "next track":
-            return OpenClickySpotifyPlaybackControlAction(.next)
+            return KlickSpotifyPlaybackControlAction(.next)
         case "back", "go back", "previous", "previous song", "previous track", "last song", "last track":
-            return OpenClickySpotifyPlaybackControlAction(.previous)
+            return KlickSpotifyPlaybackControlAction(.previous)
         case "shuffle", "shuffle on", "turn shuffle on", "enable shuffle", "shuffle music":
-            return OpenClickySpotifyPlaybackControlAction(.shuffleOn)
+            return KlickSpotifyPlaybackControlAction(.shuffleOn)
         case "shuffle off", "turn shuffle off", "disable shuffle":
-            return OpenClickySpotifyPlaybackControlAction(.shuffleOff)
+            return KlickSpotifyPlaybackControlAction(.shuffleOff)
         case "repeat", "repeat on", "repeat track", "repeat song", "repeat one", "turn repeat on", "enable repeat", "loop", "loop on":
-            return OpenClickySpotifyPlaybackControlAction(.repeatOn)
+            return KlickSpotifyPlaybackControlAction(.repeatOn)
         case "repeat off", "turn repeat off", "disable repeat", "loop off":
-            return OpenClickySpotifyPlaybackControlAction(.repeatOff)
+            return KlickSpotifyPlaybackControlAction(.repeatOff)
         case "volume up", "spotify volume up", "turn volume up", "turn spotify volume up", "increase volume", "increase spotify volume", "raise volume", "raise spotify volume", "turn it up", "louder", "make it louder":
-            return OpenClickySpotifyPlaybackControlAction(.volumeUp)
+            return KlickSpotifyPlaybackControlAction(.volumeUp)
         case "volume down", "spotify volume down", "turn volume down", "turn spotify volume down", "decrease volume", "decrease spotify volume", "lower volume", "lower spotify volume", "turn it down", "quieter", "make it quieter":
-            return OpenClickySpotifyPlaybackControlAction(.volumeDown)
+            return KlickSpotifyPlaybackControlAction(.volumeDown)
         case "mute", "mute volume", "mute spotify":
-            return OpenClickySpotifyPlaybackControlAction(.volumeMute)
+            return KlickSpotifyPlaybackControlAction(.volumeMute)
         default:
             return nil
         }
@@ -15456,7 +15456,7 @@ final class CompanionManager: ObservableObject {
         return URL(string: "spotify:search:\(encoded)")
     }
 
-    private static func spotifySearchPlayExecutionMethod(for backend: OpenClickyComputerUseBackendID) -> String {
+    private static func spotifySearchPlayExecutionMethod(for backend: KlickComputerUseBackendID) -> String {
         switch backend {
         case .backgroundComputerUse:
             return "NSWorkspace.open_spotify_uri + BackgroundComputerUse /v1/press_key + AppleScript play retry + playback verification"
@@ -15476,17 +15476,17 @@ final class CompanionManager: ObservableObject {
         return payload.trimmingCharacters(in: CharacterSet(charactersIn: " \n\t.,:;!?"))
     }
 
-    private static func compositeAppActionAgentInstruction(from request: OpenClickyCompositeAppActionRequest) -> String {
+    private static func compositeAppActionAgentInstruction(from request: KlickCompositeAppActionRequest) -> String {
         "Use Klick's available app automation, installed skills/connectors, or selected computer-use path to complete this full app action. Open \(request.appName) if needed, then perform this action in \(request.appName): \(request.actionText). Do not report success after only opening the app. Original request: \(request.instruction)"
     }
 
-    private static func localAppOpenRequest(from transcript: String) -> OpenClickyAppOpenRequest? {
+    private static func localAppOpenRequest(from transcript: String) -> KlickAppOpenRequest? {
         let trimmedTranscript = SpokenText.normalizedCommandCandidate(from: transcript)
         guard !trimmedTranscript.isEmpty else { return nil }
         guard !isExplicitAgentRoutingCandidate(trimmedTranscript) else { return nil }
         guard compositeAppActionRequest(from: trimmedTranscript) == nil else { return nil }
 
-        func buildAppOpenRequest(fromRawTarget rawTarget: String) -> OpenClickyAppOpenRequest? {
+        func buildAppOpenRequest(fromRawTarget rawTarget: String) -> KlickAppOpenRequest? {
             let cleanedTarget = cleanedApplicationOpenTarget(rawTarget)
             let normalizedTarget = normalizedApplicationName(from: cleanedTarget)
             guard !normalizedTarget.isEmpty,
@@ -15505,7 +15505,7 @@ final class CompanionManager: ObservableObject {
                 effectiveTarget = normalizedTarget
             }
 
-            return OpenClickyAppOpenRequest(
+            return KlickAppOpenRequest(
                 appName: effectiveTarget,
                 instruction: "Open \(effectiveTarget)."
             )
@@ -15540,12 +15540,12 @@ final class CompanionManager: ObservableObject {
         return bareLocalAppOpenRequest(fromNormalizedCandidate: trimmedTranscript)
     }
 
-    private static func bareLocalAppOpenRequest(from transcript: String) -> OpenClickyAppOpenRequest? {
+    private static func bareLocalAppOpenRequest(from transcript: String) -> KlickAppOpenRequest? {
         let candidate = SpokenText.normalizedCommandCandidate(from: transcript)
         return bareLocalAppOpenRequest(fromNormalizedCandidate: candidate)
     }
 
-    private static func bareLocalAppOpenRequest(fromNormalizedCandidate candidate: String) -> OpenClickyAppOpenRequest? {
+    private static func bareLocalAppOpenRequest(fromNormalizedCandidate candidate: String) -> KlickAppOpenRequest? {
         let rawTarget = candidate.trimmingCharacters(in: CharacterSet(charactersIn: " \n\t.,:;!?-"))
         guard !rawTarget.isEmpty,
               !isExplicitAgentRoutingCandidate(rawTarget),
@@ -15561,7 +15561,7 @@ final class CompanionManager: ObservableObject {
             return nil
         }
 
-        return OpenClickyAppOpenRequest(
+        return KlickAppOpenRequest(
             appName: normalizedTarget,
             instruction: "Open \(normalizedTarget)."
         )
@@ -15592,7 +15592,7 @@ final class CompanionManager: ObservableObject {
         }
     }
 
-    private static func reminderAddRequest(from transcript: String) -> OpenClickyReminderAddRequest? {
+    private static func reminderAddRequest(from transcript: String) -> KlickReminderAddRequest? {
         guard logEvidenceAnalysisInstruction(from: transcript) == nil else { return nil }
 
         let candidate = SpokenText.normalizedCommandCandidate(from: transcript)
@@ -15630,13 +15630,13 @@ final class CompanionManager: ObservableObject {
 
             let title = cleanedReminderTitle(String(candidate[titleRange]))
             guard !title.isEmpty, !isReminderTitlePlaceholder(title) else { continue }
-            return OpenClickyReminderAddRequest(title: title, instruction: candidate)
+            return KlickReminderAddRequest(title: title, instruction: candidate)
         }
 
         return nil
     }
 
-    private static func reminderCountRequest(from transcript: String) -> OpenClickyReminderCountRequest? {
+    private static func reminderCountRequest(from transcript: String) -> KlickReminderCountRequest? {
         guard logEvidenceAnalysisInstruction(from: transcript) == nil else { return nil }
 
         let candidate = SpokenText.normalizedCommandCandidate(from: transcript)
@@ -15662,10 +15662,10 @@ final class CompanionManager: ObservableObject {
         ]
         guard countSignals.contains(where: { normalizedCandidate.contains($0) }) else { return nil }
 
-        return OpenClickyReminderCountRequest(instruction: candidate)
+        return KlickReminderCountRequest(instruction: candidate)
     }
 
-    private static func messagesSearchRequest(from transcript: String) -> OpenClickyMessagesSearchRequest? {
+    private static func messagesSearchRequest(from transcript: String) -> KlickMessagesSearchRequest? {
         let candidate = SpokenText.normalizedCommandCandidate(from: transcript)
         guard !candidate.isEmpty else { return nil }
 
@@ -15694,13 +15694,13 @@ final class CompanionManager: ObservableObject {
 
             let personName = cleanedMessagesSearchName(String(candidate[personRange]))
             guard !personName.isEmpty, !isMessagesSearchPlaceholder(personName) else { continue }
-            return OpenClickyMessagesSearchRequest(personName: personName, instruction: candidate)
+            return KlickMessagesSearchRequest(personName: personName, instruction: candidate)
         }
 
         return nil
     }
 
-    private static func localFolderOpenRequest(from transcript: String) -> OpenClickyFolderOpenRequest? {
+    private static func localFolderOpenRequest(from transcript: String) -> KlickFolderOpenRequest? {
         let trimmedTranscript = SpokenText.normalizedCommandCandidate(from: transcript)
         guard !trimmedTranscript.isEmpty else { return nil }
 
@@ -15733,15 +15733,15 @@ final class CompanionManager: ObservableObject {
 
         if sourceFolderTerms.contains(where: { normalizedTranscript.contains($0) }),
            let sourceURL = existingOpenClickySourceDirectoryURL() {
-            return OpenClickyFolderOpenRequest(
+            return KlickFolderOpenRequest(
                 url: sourceURL,
                 displayName: "the source code folder",
                 instruction: trimmedTranscript
             )
         }
 
-        if let rememberedShortcut = OpenClickyDirectActionMemoryStore.shared.folderShortcut(matching: normalizedTranscript) {
-            return OpenClickyFolderOpenRequest(
+        if let rememberedShortcut = KlickDirectActionMemoryStore.shared.folderShortcut(matching: normalizedTranscript) {
+            return KlickFolderOpenRequest(
                 url: rememberedShortcut.url,
                 displayName: rememberedShortcut.displayName,
                 instruction: trimmedTranscript
@@ -15768,7 +15768,7 @@ final class CompanionManager: ObservableObject {
         from transcript: String,
         baseURL: URL,
         fileManager: FileManager = .default
-    ) -> OpenClickyFolderOpenRequest? {
+    ) -> KlickFolderOpenRequest? {
         let trimmedTranscript = SpokenText.normalizedCommandCandidate(from: transcript)
         guard !trimmedTranscript.isEmpty else { return nil }
 
@@ -15781,7 +15781,7 @@ final class CompanionManager: ObservableObject {
 
         let directCandidate = baseURL.appendingPathComponent(targetName, isDirectory: true)
         if existingDirectoryURL(directCandidate, fileManager: fileManager) != nil {
-            return OpenClickyFolderOpenRequest(
+            return KlickFolderOpenRequest(
                 url: directCandidate,
                 displayName: "\(targetName) folder",
                 instruction: trimmedTranscript
@@ -15801,7 +15801,7 @@ final class CompanionManager: ObservableObject {
             guard existingDirectoryURL(child, fileManager: fileManager) != nil else { continue }
             let childName = child.lastPathComponent
             if normalizedFolderName(childName) == normalizedTargetName {
-                return OpenClickyFolderOpenRequest(
+                return KlickFolderOpenRequest(
                     url: child,
                     displayName: "\(childName) folder",
                     instruction: trimmedTranscript
@@ -16705,7 +16705,7 @@ final class CompanionManager: ObservableObject {
 
     private static func nativeAutomationErrorMessage(
         appName: String,
-        result: OpenClickyLocalAutomationResult
+        result: KlickLocalAutomationResult
     ) -> String {
         let detail = result.errorOutput.isEmpty ? result.output : result.errorOutput
         let normalizedDetail = detail
@@ -16846,7 +16846,7 @@ final class CompanionManager: ObservableObject {
         return nil
     }
 
-    private static func actionChainRequest(from transcript: String) -> [OpenClickyActionStep]? {
+    private static func actionChainRequest(from transcript: String) -> [KlickActionStep]? {
         let rawTrimmed = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !rawTrimmed.isEmpty, !rawTrimmed.hasSuffix(":") else { return nil }
 
@@ -16943,7 +16943,7 @@ final class CompanionManager: ObservableObject {
 
         guard !rawFragments.isEmpty else { return nil }
 
-        var steps: [OpenClickyActionStep] = []
+        var steps: [KlickActionStep] = []
         for (idx, item) in rawFragments.enumerated() {
             let preservePayload = item.isPayload && item.text.contains(":")
             let frag = cleanFragment(item.text, preserveTrailingPayload: preservePayload)
@@ -16954,37 +16954,37 @@ final class CompanionManager: ObservableObject {
             }
 
             if let msg = messageSendCommand(from: frag) {
-                steps.append(OpenClickyActionStep(kind: .sendMessage(chat: msg.chat, text: msg.text), fragment: frag))
+                steps.append(KlickActionStep(kind: .sendMessage(chat: msg.chat, text: msg.text), fragment: frag))
             } else if let typeReq = nativeTypeRequest(from: frag) {
-                steps.append(OpenClickyActionStep(kind: .typeText(typeReq.text), fragment: frag))
+                steps.append(KlickActionStep(kind: .typeText(typeReq.text), fragment: frag))
             } else if let scrollReq = nativeScrollRequest(from: frag) {
-                steps.append(OpenClickyActionStep(kind: .scroll(scrollReq), fragment: frag))
+                steps.append(KlickActionStep(kind: .scroll(scrollReq), fragment: frag))
             } else if let clickReq = nativeClickRequest(from: frag) {
-                steps.append(OpenClickyActionStep(kind: .click(clickReq), fragment: frag))
+                steps.append(KlickActionStep(kind: .click(clickReq), fragment: frag))
             } else if let keyReq = nativeKeyPressRequest(from: frag) {
-                steps.append(OpenClickyActionStep(kind: .pressKey(keyReq), fragment: frag))
+                steps.append(KlickActionStep(kind: .pressKey(keyReq), fragment: frag))
             } else if let shortcut = browserShortcutRequest(from: frag) {
-                steps.append(OpenClickyActionStep(kind: .pressKey(shortcut), fragment: frag))
+                steps.append(KlickActionStep(kind: .pressKey(shortcut), fragment: frag))
             } else if let tabReq = browserNewTabRequest(from: frag) {
                 if let url = tabReq.url {
-                    steps.append(OpenClickyActionStep(kind: .openURL(url, browser: tabReq.browserAppName), fragment: frag))
+                    steps.append(KlickActionStep(kind: .openURL(url, browser: tabReq.browserAppName), fragment: frag))
                 } else {
-                    steps.append(OpenClickyActionStep(kind: .newTab(nil), fragment: frag))
+                    steps.append(KlickActionStep(kind: .newTab(nil), fragment: frag))
                 }
             } else if let webReq = webOpenRequest(from: frag) {
-                steps.append(OpenClickyActionStep(kind: .openURL(webReq.url, browser: webReq.browserAppName), fragment: frag))
+                steps.append(KlickActionStep(kind: .openURL(webReq.url, browser: webReq.browserAppName), fragment: frag))
             } else if let appReq = localAppOpenRequest(from: frag) {
-                steps.append(OpenClickyActionStep(kind: .openApp(appReq.appName), fragment: frag))
+                steps.append(KlickActionStep(kind: .openApp(appReq.appName), fragment: frag))
             } else if case .click = steps.last?.kind,
                       frag.range(of: #"(?i)^auf\s+\S+"#, options: .regularExpression) != nil,
                       let clickReq = nativeClickRequest(from: "klicke \(frag)") {
-                steps.append(OpenClickyActionStep(kind: .click(clickReq), fragment: frag))
+                steps.append(KlickActionStep(kind: .click(clickReq), fragment: frag))
             } else if case .click = steps.last?.kind,
                       frag.range(of: #"(?i)^on\s+\S+"#, options: .regularExpression) != nil,
                       let clickReq = nativeClickRequest(from: "click \(frag)") {
-                steps.append(OpenClickyActionStep(kind: .click(clickReq), fragment: frag))
+                steps.append(KlickActionStep(kind: .click(clickReq), fragment: frag))
             } else if let waitMs = actionChainWaitMilliseconds(from: frag) {
-                steps.append(OpenClickyActionStep(kind: .wait(milliseconds: waitMs), fragment: frag))
+                steps.append(KlickActionStep(kind: .wait(milliseconds: waitMs), fragment: frag))
             } else {
                 return nil
             }
@@ -17012,7 +17012,7 @@ final class CompanionManager: ObservableObject {
         return min(max(value * 1000, 0), 5000)
     }
 
-    private static func nativeTypeRequest(from transcript: String) -> OpenClickyNativeTypeRequest? {
+    private static func nativeTypeRequest(from transcript: String) -> KlickNativeTypeRequest? {
         let rawTrimmed = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
         if messageSendCommand(from: transcript) != nil || rawTrimmed.hasSuffix(":") {
             return nil
@@ -17042,7 +17042,7 @@ final class CompanionManager: ObservableObject {
             text = stripMatchingQuotes(from: text)
             guard !text.isEmpty, !isTypePlaceholder(text) else { return nil }
 
-            return OpenClickyNativeTypeRequest(
+            return KlickNativeTypeRequest(
                 text: text,
                 targetDescription: candidate
             )
@@ -17077,7 +17077,7 @@ final class CompanionManager: ObservableObject {
             text = stripMatchingQuotes(from: text).trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty, !isTypePlaceholder(text) else { return nil }
 
-            return OpenClickyNativeTypeRequest(
+            return KlickNativeTypeRequest(
                 text: text,
                 targetDescription: candidate
             )
@@ -17086,7 +17086,7 @@ final class CompanionManager: ObservableObject {
         return nil
     }
 
-    private static func nativeClickRequest(from transcript: String) -> OpenClickyNativeClickRequest? {
+    private static func nativeClickRequest(from transcript: String) -> KlickNativeClickRequest? {
         let candidate = SpokenText.normalizedCommandCandidate(from: transcript)
         guard !candidate.isEmpty else { return nil }
 
@@ -17108,7 +17108,7 @@ final class CompanionManager: ObservableObject {
             #"(?i)^\s*(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?(?:open|play)\s+(?:the\s+)?(.+?)\s+(?:tile|button|link|item|profile|show|movie|episode)[\.\!\?]*\s*$"#
         ]
 
-        let kindPatterns: [(pattern: String, kind: OpenClickyNativeClickKind)] = [
+        let kindPatterns: [(pattern: String, kind: KlickNativeClickKind)] = [
             (#"(?i)^\s*(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?double[\s-]?click\s+(?:on\s+)?(.+?)[\.\!\?]*\s*$"#, .double),
             (#"(?i)^\s*(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?right[\s-]?click\s+(?:on\s+)?(.+?)[\.\!\?]*\s*$"#, .right)
         ]
@@ -17122,7 +17122,7 @@ final class CompanionManager: ObservableObject {
             let targetNormalized = SpokenText.normalizedSpokenCommandText(target)
             guard !target.isEmpty,
                   !["something", "somewhere", "anything"].contains(targetNormalized) else { continue }
-            return OpenClickyNativeClickRequest(
+            return KlickNativeClickRequest(
                 targetDescription: candidate,
                 targetPhrase: target,
                 prefersLastPointedElement: false,
@@ -17148,7 +17148,7 @@ final class CompanionManager: ObservableObject {
             guard !target.isEmpty,
                   !["something", "somewhere", "anything"].contains(targetNormalized) else { return nil }
 
-            return OpenClickyNativeClickRequest(
+            return KlickNativeClickRequest(
                 targetDescription: candidate,
                 targetPhrase: referentialTargets.contains(targetNormalized) ? nil : target,
                 prefersLastPointedElement: referentialTargets.contains(targetNormalized)
@@ -17156,7 +17156,7 @@ final class CompanionManager: ObservableObject {
         }
 
         let germanCandidate = candidate.precomposedStringWithCanonicalMapping
-        let germanKindPatterns: [(pattern: String, kind: OpenClickyNativeClickKind)] = [
+        let germanKindPatterns: [(pattern: String, kind: KlickNativeClickKind)] = [
             (#"(?i)^\s*(?:bitte[\s,]+)?(?:mach(?:e)?\s+)?(?:einen\s+)?doppelklick\s+(?:auf|an|in|im|bei)\s+(?:(?:den|die|das|dem|der)\s+)?(.+?)(?:[\s,]+(?:bitte|mal|danke))*[\.\!\?]*\s*$"#, .double),
             (#"(?i)^\s*(?:bitte[\s,]+)?doppelklicke?\s+(?:auf|an|in|im|bei)\s+(?:(?:den|die|das|dem|der)\s+)?(.+?)(?:[\s,]+(?:bitte|mal|danke))*[\.\!\?]*\s*$"#, .double),
             (#"(?i)^\s*(?:bitte[\s,]+)?rechtsklick\s+(?:auf|an|in|im|bei)\s+(?:(?:den|die|das|dem|der)\s+)?(.+?)(?:[\s,]+(?:bitte|mal|danke))*[\.\!\?]*\s*$"#, .right),
@@ -17170,7 +17170,7 @@ final class CompanionManager: ObservableObject {
             let target = String(germanCandidate[targetRange])
                 .trimmingCharacters(in: CharacterSet(charactersIn: " \n\t.,:;!?"))
             guard !target.isEmpty else { continue }
-            return OpenClickyNativeClickRequest(
+            return KlickNativeClickRequest(
                 targetDescription: candidate,
                 targetPhrase: target,
                 prefersLastPointedElement: false,
@@ -17193,7 +17193,7 @@ final class CompanionManager: ObservableObject {
             guard !target.isEmpty,
                   !["something", "somewhere", "anything"].contains(targetNormalized) else { return nil }
 
-            return OpenClickyNativeClickRequest(
+            return KlickNativeClickRequest(
                 targetDescription: candidate,
                 targetPhrase: target,
                 prefersLastPointedElement: false
@@ -17220,7 +17220,7 @@ final class CompanionManager: ObservableObject {
             "druck drauf",
             "drucke drauf"
         ].contains(normalized) {
-            return OpenClickyNativeClickRequest(
+            return KlickNativeClickRequest(
                 targetDescription: candidate,
                 targetPhrase: nil,
                 prefersLastPointedElement: true
@@ -17279,7 +17279,7 @@ final class CompanionManager: ObservableObject {
         ].contains(normalized)
     }
 
-    private static func nativeScrollRequest(from transcript: String) -> OpenClickyNativeScrollRequest? {
+    private static func nativeScrollRequest(from transcript: String) -> KlickNativeScrollRequest? {
         let candidate = SpokenText.normalizedCommandCandidate(from: transcript)
         guard !candidate.isEmpty else { return nil }
         let folded = candidate.precomposedStringWithCanonicalMapping
@@ -17305,7 +17305,7 @@ final class CompanionManager: ObservableObject {
                   let match = regex.firstMatch(in: folded, range: foldedRange) else { continue }
             let amountWord = patternIndex == 0 ? (group(match, 1) ?? "") : "ganz"
             let directionWord = (patternIndex == 0 ? group(match, 2) : group(match, 1)) ?? ""
-            let direction: OpenClickyNativeScrollRequest.Direction
+            let direction: KlickNativeScrollRequest.Direction
             switch directionWord {
             case "zum ende", "nach unten zum ende": direction = .bottom
             case "zum anfang", "nach oben zum anfang": direction = .top
@@ -17321,29 +17321,29 @@ final class CompanionManager: ObservableObject {
             } else if amountWord.contains("stück") || amountWord.contains("bisschen") || amountWord.contains("etwas") {
                 amount = 200
             }
-            return OpenClickyNativeScrollRequest(direction: direction, amountPixels: amount, targetDescription: candidate)
+            return KlickNativeScrollRequest(direction: direction, amountPixels: amount, targetDescription: candidate)
         }
 
         let englishDirectional = #"(?i)^\s*(?:please\s+)?scroll\s+(down|up)(?:\s+(a\s+page|a\s+bit))?(?:\s+please)?[\.\!\?]*\s*$"#
         if let regex = try? NSRegularExpression(pattern: englishDirectional),
            let match = regex.firstMatch(in: folded, range: foldedRange) {
-            let direction: OpenClickyNativeScrollRequest.Direction = group(match, 1) == "up" ? .up : .down
+            let direction: KlickNativeScrollRequest.Direction = group(match, 1) == "up" ? .up : .down
             let amountWord = group(match, 2) ?? ""
             let amount: Int32 = amountWord == "a page" ? 900 : (amountWord == "a bit" ? 200 : 600)
-            return OpenClickyNativeScrollRequest(direction: direction, amountPixels: amount, targetDescription: candidate)
+            return KlickNativeScrollRequest(direction: direction, amountPixels: amount, targetDescription: candidate)
         }
 
         let englishEdge = #"(?i)^\s*(?:please\s+)?scroll\s+to\s+the\s+(top|bottom)(?:\s+please)?[\.\!\?]*\s*$"#
         if let regex = try? NSRegularExpression(pattern: englishEdge),
            let match = regex.firstMatch(in: folded, range: foldedRange) {
-            let direction: OpenClickyNativeScrollRequest.Direction = group(match, 1) == "top" ? .top : .bottom
-            return OpenClickyNativeScrollRequest(direction: direction, amountPixels: 4000, targetDescription: candidate)
+            let direction: KlickNativeScrollRequest.Direction = group(match, 1) == "top" ? .top : .bottom
+            return KlickNativeScrollRequest(direction: direction, amountPixels: 4000, targetDescription: candidate)
         }
 
         return nil
     }
 
-    private static func browserShortcutRequest(from transcript: String) -> OpenClickyNativeKeyPressRequest? {
+    private static func browserShortcutRequest(from transcript: String) -> KlickNativeKeyPressRequest? {
         let candidate = SpokenText.normalizedCommandCandidate(from: transcript)
         guard !candidate.isEmpty else { return nil }
         let folded = candidate.precomposedStringWithCanonicalMapping
@@ -17374,12 +17374,12 @@ final class CompanionManager: ObservableObject {
             (["adressleiste", "oeffne die adressleiste", "fokussiere die adressleiste", "address bar", "focus address bar", "open address bar"], "l", ["command"])
         ]
         for entry in table where entry.phrases.contains(phrase) {
-            return OpenClickyNativeKeyPressRequest(key: entry.key, modifiers: entry.modifiers, targetDescription: candidate)
+            return KlickNativeKeyPressRequest(key: entry.key, modifiers: entry.modifiers, targetDescription: candidate)
         }
         return nil
     }
 
-    private static func nativeKeyPressRequest(from transcript: String) -> OpenClickyNativeKeyPressRequest? {
+    private static func nativeKeyPressRequest(from transcript: String) -> KlickNativeKeyPressRequest? {
         let candidate = SpokenText.normalizedCommandCandidate(from: transcript)
         guard !candidate.isEmpty else { return nil }
 
@@ -17404,7 +17404,7 @@ final class CompanionManager: ObservableObject {
             } else {
                 key = navigation.key
             }
-            return OpenClickyNativeKeyPressRequest(
+            return KlickNativeKeyPressRequest(
                 key: key,
                 modifiers: [],
                 targetDescription: candidate
@@ -17427,7 +17427,7 @@ final class CompanionManager: ObservableObject {
                 .trimmingCharacters(in: CharacterSet(charactersIn: " \n\t.,:;!?"))
             guard let parsed = parsedNativeKeySpec(from: rawKeySpec) else { return nil }
 
-            return OpenClickyNativeKeyPressRequest(
+            return KlickNativeKeyPressRequest(
                 key: parsed.key,
                 modifiers: parsed.modifiers,
                 targetDescription: candidate
@@ -17657,7 +17657,7 @@ final class CompanionManager: ObservableObject {
         }
 
         let splitAcknowledgement = acknowledgement ?? "i’ll split that into \(plannedInstructions.count) background agents."
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "agent",
             direction: "incoming",
             event: "openclicky.agent_task.split_route",
@@ -17691,7 +17691,7 @@ final class CompanionManager: ObservableObject {
         voiceContextUserTranscript: String? = nil
     ) {
         guard CodexRuntimeLocator.isRuntimeAvailable() else {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "computer-use",
                 direction: "internal",
                 event: "codex_runtime_missing.skipped",
@@ -17713,7 +17713,7 @@ final class CompanionManager: ObservableObject {
             // real task ("find out why these logs..."), not transport echo
             // — refuse only when no analysis instruction can be derived.
             guard let logInstruction = Self.logEvidenceAnalysisInstruction(from: instruction) else {
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "agent",
                     direction: "incoming",
                     event: "openclicky.agent_task.raw_transport_event_ignored",
@@ -17726,7 +17726,7 @@ final class CompanionManager: ObservableObject {
                 speakShortSystemResponse("that looks like an internal Klick runtime event, not a task.")
                 return
             }
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "agent",
                 direction: "incoming",
                 event: "openclicky.agent_task.log_evidence_rescued",
@@ -17747,7 +17747,7 @@ final class CompanionManager: ObservableObject {
         if lastVoiceAgentStartFingerprint == startFingerprint,
            let previousStart = lastVoiceAgentStartAt,
            now.timeIntervalSince(previousStart) <= Self.voiceAgentStartDuplicateTTL {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "agent",
                 direction: "incoming",
                 event: "openclicky.agent_task.duplicate_start_suppressed",
@@ -17848,7 +17848,7 @@ final class CompanionManager: ObservableObject {
             }
             refreshAgentDockFollowBehavior()
             scheduleWidgetSnapshotPublish()
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "agent",
                 direction: "outgoing",
                 event: "openclicky.agent_task.created",
@@ -18487,7 +18487,7 @@ final class CompanionManager: ObservableObject {
         case "failed": notificationTitle = "Klick task stopped"
         default: notificationTitle = "Klick task done"
         }
-        OpenClickyDesktopNotificationCenter.shared.post(
+        KlickDesktopNotificationCenter.shared.post(
             title: notificationTitle,
             body: line,
             threadID: "openclicky.agent.\(sessionID.uuidString)",
@@ -18594,7 +18594,7 @@ final class CompanionManager: ObservableObject {
             didSilenceSpeech = true
         }
         guard didSilenceSpeech else { return }
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "agent",
             direction: "incoming",
             event: "openclicky.agent_task.speech_silenced",
@@ -18625,7 +18625,7 @@ final class CompanionManager: ObservableObject {
             if Task.isCancelled { return false }
             if let sessionID, silencedAgentSpeechSessionIDs.contains(sessionID) { return false }
             if Date().timeIntervalSince(start) >= maxWaitSeconds {
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "agent",
                     direction: "internal",
                     event: "openclicky.agent_completion.speech_deferred_timeout",
@@ -18755,7 +18755,7 @@ final class CompanionManager: ObservableObject {
             if !text.isEmpty {
                 let maxSpokenLength = 180
                 let cleaned = cleanedNaturalSpeech(text, maxLength: maxSpokenLength)
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "agent",
                     direction: "outgoing",
                     event: "openclicky.agent_completion.speech_budget",
@@ -18772,7 +18772,7 @@ final class CompanionManager: ObservableObject {
         if let fallback {
             let maxSpokenLength = 180
             let cleaned = cleanedNaturalSpeech(fallback, maxLength: maxSpokenLength)
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "agent",
                 direction: "outgoing",
                 event: "openclicky.agent_completion.speech_budget",
@@ -18884,7 +18884,7 @@ final class CompanionManager: ObservableObject {
         }
         if let sessionID = agentDockItems.first(where: { $0.id == itemID })?.sessionID {
             selectCodexAgentSession(sessionID)
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "agent",
                 direction: "internal",
                 event: "openclicky.agent_overlay.opened_selection_only",
@@ -18951,7 +18951,7 @@ final class CompanionManager: ObservableObject {
         pendingAgentVoiceFollowUpCreatedAt = Date()
         pendingAgentVoiceFollowUpSource = source
         selectCodexAgentSession(sessionID)
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "agent",
             direction: "internal",
             event: "openclicky.agent_followup.voice_target_armed",
@@ -18991,7 +18991,7 @@ final class CompanionManager: ObservableObject {
         let trimmedText = submittedText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedText.isEmpty else { return }
         guard let session = codexAgentSessions.first(where: { $0.id == sessionID }) else {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "agent",
                 direction: "error",
                 event: "openclicky.agent_followup.missing_session",
@@ -19045,7 +19045,7 @@ final class CompanionManager: ObservableObject {
         guard !standardizedURLs.isEmpty else { return }
         guard let sessionID = agentDockItems.first(where: { $0.id == itemID })?.sessionID,
               let session = codexAgentSessions.first(where: { $0.id == sessionID }) else {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "agent",
                 direction: "error",
                 event: "openclicky.agent_attachment_drop.missing_session",
@@ -19094,7 +19094,7 @@ final class CompanionManager: ObservableObject {
             ]
         )
 
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "agent",
             direction: "incoming",
             event: "openclicky.agent_attachment_drop.received",
@@ -19124,7 +19124,7 @@ final class CompanionManager: ObservableObject {
         return imageExtensions.contains(url.pathExtension.lowercased()) ? "Image" : "Document"
     }
 
-    static func conversationSource(forAgentPromptSource source: String) -> OpenClickyConversationSource {
+    static func conversationSource(forAgentPromptSource source: String) -> KlickConversationSource {
         let normalized = source.lowercased()
         if normalized.contains("chat_workspace") {
             return .chatWindow
@@ -19151,7 +19151,7 @@ final class CompanionManager: ObservableObject {
             // are real tasks; only refuse pure transport echo that yields
             // no analysis instruction.
             guard let logInstruction = Self.logEvidenceAnalysisInstruction(from: trimmedPrompt) else {
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "agent",
                     direction: "incoming",
                     event: "openclicky.agent_task.raw_transport_event_ignored",
@@ -19163,7 +19163,7 @@ final class CompanionManager: ObservableObject {
                 speakShortSystemResponse("that looks like an internal Klick runtime event, not a task.")
                 return nil
             }
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "agent",
                 direction: "incoming",
                 event: "openclicky.agent_task.log_evidence_rescued",
@@ -19203,7 +19203,7 @@ final class CompanionManager: ObservableObject {
         agentRequestTimingsBySessionID[session.id] = timing
         agentExecutionStartDatesBySessionID[session.id] = executionStartedAt
 
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "agent",
             direction: "outgoing",
             event: "openclicky.agent_task.created",
@@ -19252,7 +19252,7 @@ final class CompanionManager: ObservableObject {
 
         if !Self.shouldSendAgentHUDPromptStraightToAgent(trimmedPrompt),
            handleDirectComputerUseRequest(from: trimmedPrompt, source: "agent_hud_prompt") {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "agent",
                 direction: "incoming",
                 event: "openclicky.agent_prompt.intercepted_native_cua",
@@ -19266,7 +19266,7 @@ final class CompanionManager: ObservableObject {
         }
 
         guard CodexRuntimeLocator.isRuntimeAvailable() else {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "computer-use",
                 direction: "internal",
                 event: "codex_runtime_missing.skipped",
@@ -19401,7 +19401,7 @@ final class CompanionManager: ObservableObject {
         let trimmedPrompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedPrompt.isEmpty else { return }
         guard CodexRuntimeLocator.isRuntimeAvailable() else {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "computer-use",
                 direction: "internal",
                 event: "codex_runtime_missing.skipped",
@@ -19414,7 +19414,7 @@ final class CompanionManager: ObservableObject {
         activeCodexAgentSessionID = session.id
         let baselinePasteboardChangeCount = NSPasteboard.general.changeCount
         let forceClipboardSelection = Self.shouldForceAgentClipboardSelection(for: trimmedPrompt)
-        OpenClickyApplicationUsageLogStore.shared.recordFrontmostApplication(source: "agent_prompt")
+        KlickApplicationUsageLogStore.shared.recordFrontmostApplication(source: "agent_prompt")
         Task {
             // Agent allocation should not make the main OpenClicky panel feel
             // frozen. Stage the dock card synchronously, then let the run loop
@@ -19438,7 +19438,7 @@ final class CompanionManager: ObservableObject {
                 forceClipboardSelection: forceClipboardSelection
             ) : nil
             if !includeScreenContext {
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "agent",
                     direction: "internal",
                     event: "openclicky.agent_screen_context.skipped",
@@ -19525,7 +19525,7 @@ final class CompanionManager: ObservableObject {
                         forceClipboardSelection: forceClipboardSelection
                     )
                 } catch {
-                    OpenClickyMessageLogStore.shared.append(
+                    KlickMessageLogStore.shared.append(
                         lane: "computer-use",
                         direction: "error",
                         event: "background_computer_use.screen_context_error",
@@ -19619,11 +19619,11 @@ final class CompanionManager: ObservableObject {
     }
 
     private func writeNativeComputerUseScreenContext(
-        _ capture: OpenClickyComputerUseWindowCapture,
+        _ capture: KlickComputerUseWindowCapture,
         minimumPasteboardChangeCount: Int,
         forceClipboardSelection: Bool = false
     ) throws -> CodexAgentScreenContext {
-        OpenClickyApplicationUsageLogStore.shared.recordApplication(
+        KlickApplicationUsageLogStore.shared.recordApplication(
             name: capture.window.owner,
             bundleIdentifier: capture.window.bundleIdentifier,
             source: "native_cua_agent_context"
@@ -19651,11 +19651,11 @@ final class CompanionManager: ObservableObject {
     }
 
     private func writeBackgroundComputerUseScreenContext(
-        _ capture: OpenClickyBackgroundComputerUseWindowCapture,
+        _ capture: KlickBackgroundComputerUseWindowCapture,
         minimumPasteboardChangeCount: Int,
         forceClipboardSelection: Bool = false
     ) throws -> CodexAgentScreenContext {
-        OpenClickyApplicationUsageLogStore.shared.recordApplication(
+        KlickApplicationUsageLogStore.shared.recordApplication(
             name: capture.appName,
             bundleIdentifier: capture.bundleID,
             source: "background_computer_use_agent_context"
@@ -19693,7 +19693,7 @@ final class CompanionManager: ObservableObject {
             let suffix = capture.isCursorScreen ? "primary" : "secondary-\(index + 1)"
             let fileURL = directory.appendingPathComponent("\(batchID)-\(suffix).jpg", isDirectory: false)
             try capture.imageData.write(to: fileURL, options: .atomic)
-            OpenClickyApplicationUsageLogStore.shared.recordApplication(
+            KlickApplicationUsageLogStore.shared.recordApplication(
                 name: capture.appName,
                 bundleIdentifier: capture.bundleIdentifier,
                 source: "agent_screen_context"
@@ -19859,7 +19859,7 @@ final class CompanionManager: ObservableObject {
                 clearVoiceResponseCaptionAndInteractiveBubble()
             }
             if force {
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "voice",
                     direction: "internal",
                     event: "voice.response.cursor_caption_suppressed",
@@ -19874,7 +19874,7 @@ final class CompanionManager: ObservableObject {
         let captionsAllowed = voiceResponseCaptionsEnabled || alwaysShow
         guard captionsAllowed || (force && !shouldSpeakCurrentResponse) else {
             if force {
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "voice",
                     direction: "internal",
                     event: "voice.response.cursor_caption_suppressed",
@@ -19891,7 +19891,7 @@ final class CompanionManager: ObservableObject {
         externalProxyClearTask = nil
         showCursorOverlayIfAvailable()
         cursorOverlayState.externalPrimaryCaptionText = caption
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "voice",
             direction: "internal",
             event: "voice.response.cursor_caption_set",
@@ -19909,7 +19909,7 @@ final class CompanionManager: ObservableObject {
         externalProxyClearTask?.cancel()
         externalProxyClearTask = nil
         cursorOverlayState.externalPrimaryCaptionText = nil
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "voice",
             direction: "internal",
             event: "voice.response.cursor_caption_cleared",
@@ -19963,7 +19963,7 @@ final class CompanionManager: ObservableObject {
         _ text: String,
         interruptExisting: Bool = true,
         route: String? = nil,
-        timing: OpenClickyRequestTiming? = nil,
+        timing: KlickRequestTiming? = nil,
         executionStartedAt: Date? = nil,
         extra: [String: Any] = [:]
     ) {
@@ -20006,7 +20006,7 @@ final class CompanionManager: ObservableObject {
                 let finalCaption = Self.voiceResponseCaptionText(from: text)
                 if !finalCaption.isEmpty {
                     self.updateVoiceResponseCaption(finalCaption, force: true)
-                    OpenClickyMessageLogStore.shared.append(
+                    KlickMessageLogStore.shared.append(
                         lane: "voice",
                         direction: "internal",
                         event: "voice.response.cursor_caption_final",
@@ -20194,7 +20194,7 @@ final class CompanionManager: ObservableObject {
     """
 
     private func runtimeStorageContextForVoicePrompt() -> String {
-        let logs = OpenClickyMessageLogStore.shared
+        let logs = KlickMessageLogStore.shared
         return """
         Klick runtime storage:
         - runtime map: \(codexHomeManager.runtimeMapFile.path)
@@ -20210,12 +20210,12 @@ final class CompanionManager: ObservableObject {
         - current message log: \(logs.currentLogFile.path)
         - log review comments: \(logs.agentReviewCommentsFile.path)
         - log review jsonl: \(logs.reviewCommentsFile.path)
-        - widget snapshot: \(OpenClickyWidgetStateStore.snapshotURL.path)
+        - widget snapshot: \(KlickWidgetStateStore.snapshotURL.path)
         """
     }
 
     private func currentAppSkillContextPrompt() -> String {
-        let contextApp = OpenClickyInputFocusReturn.contextApp
+        let contextApp = KlickInputFocusReturn.contextApp
         guard let appName = contextApp.name?.trimmingCharacters(in: .whitespacesAndNewlines),
               !appName.isEmpty,
               contextApp.bundleIdentifier != Bundle.main.bundleIdentifier else {
@@ -20232,7 +20232,7 @@ final class CompanionManager: ObservableObject {
         current app on the user's screen right now: \(appLabel).
         treat this as the app the user is looking at. if earlier turns or memory name a different app, the current app wins.
         """
-        guard let context = OpenClickyAppSkillContext.context(bundleIdentifier: contextApp.bundleIdentifier, appName: appName) else {
+        guard let context = KlickAppSkillContext.context(bundleIdentifier: contextApp.bundleIdentifier, appName: appName) else {
             return currentAppHeader
         }
         return "\(currentAppHeader)\n\n\(context.promptFragment)"
@@ -20401,7 +20401,7 @@ final class CompanionManager: ObservableObject {
     /// that lane should be told it can search inline. Every other lane keeps
     /// the shared prompt's hand-off-to-Agent-Mode behavior for live data.
     private func inlineWebSearchCapabilityPromptIfAvailable() -> String {
-        let voiceModel = OpenClickyModelCatalog.voiceResponseModel(withID: selectedModel)
+        let voiceModel = KlickModelCatalog.voiceResponseModel(withID: selectedModel)
         guard voiceModel.provider == .anthropic,
               claudeAgentSDKAPI != nil else {
             return ""
@@ -20435,8 +20435,8 @@ final class CompanionManager: ObservableObject {
     }
 
     private func currentRealtimeRoutingContextPrompt() -> String {
-        let voiceModel = OpenClickyModelCatalog.voiceResponseModel(withID: selectedModel)
-        let computerUseModel = OpenClickyModelCatalog.computerUseModel(withID: selectedComputerUseModel)
+        let voiceModel = KlickModelCatalog.voiceResponseModel(withID: selectedModel)
+        let computerUseModel = KlickModelCatalog.computerUseModel(withID: selectedComputerUseModel)
         let backend = selectedComputerUseBackend
         return """
         Klick realtime routing:
@@ -20534,7 +20534,7 @@ extension CompanionManager {
     }
 
     static func testSpotifySearchPlayExecutionMethods(
-        for backend: OpenClickyComputerUseBackendID
+        for backend: KlickComputerUseBackendID
     ) -> (started: String, completed: String) {
         let method = spotifySearchPlayExecutionMethod(for: backend)
         return (method, method)
@@ -20805,9 +20805,9 @@ private extension CompanionManager {
         "nein", "no", "nope", "stopp", "stop", "abbrechen", "cancel", "lass es", "lass sein", "nicht machen", "doch nicht"
     ]
 
-    private func waitForBrowserTabSwitchToSettleIfNeeded(for window: OpenClickyComputerUseWindowInfo) async {
+    private func waitForBrowserTabSwitchToSettleIfNeeded(for window: KlickComputerUseWindowInfo) async {
         let pending = consumeAPIAgentTabSwitchFlag()
-        guard OpenClickyAccessibilitySnapshot.isChromiumBasedBrowser(pid: window.pid) else {
+        guard KlickAccessibilitySnapshot.isChromiumBasedBrowser(pid: window.pid) else {
             return
         }
         let titleOrOwnerChanged = !lastAPIAgentWindowName.isEmpty
@@ -20818,14 +20818,14 @@ private extension CompanionManager {
         guard !lastAPIAgentUIContentSignature.isEmpty || !lastAPIAgentUIWebContentSignature.isEmpty else {
             return
         }
-        let bounds = OpenClickyAccessibilitySnapshot.appKitFrame(from: window.bounds)
-        let result = await OpenClickyAccessibilitySnapshot.waitForWebContentToChangeAndSettle(
+        let bounds = KlickAccessibilitySnapshot.appKitFrame(from: window.bounds)
+        let result = await KlickAccessibilitySnapshot.waitForWebContentToChangeAndSettle(
             forPid: window.pid,
             targetWindowFrame: bounds,
             previousWebSignature: lastAPIAgentUIWebContentSignature,
             previousContentSignature: lastAPIAgentUIContentSignature
         )
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "computer-use",
             direction: "internal",
             event: "ax_events.tab_switch_wait",
@@ -20849,24 +20849,24 @@ private extension CompanionManager {
             || folded.contains("settings")
     }
 
-    func apiAgentSettingsTargetWindow() -> OpenClickyComputerUseWindowInfo? {
+    func apiAgentSettingsTargetWindow() -> KlickComputerUseWindowInfo? {
         guard settingsPresentation != nil,
               let windowNumber = notchCaptureWindowManager.mainPanelWindow?.windowNumber else {
             return nil
         }
         let ownPid = ProcessInfo.processInfo.processIdentifier
-        return OpenClickyComputerUseWindowEnumerator.visibleWindows().first {
+        return KlickComputerUseWindowEnumerator.visibleWindows().first {
             $0.pid == ownPid && $0.id == windowNumber
         }
     }
 
-    func apiAgentTargetWindow(transcript: String) -> OpenClickyComputerUseWindowInfo? {
+    func apiAgentTargetWindow(transcript: String) -> KlickComputerUseWindowInfo? {
         if settingsPresentation != nil,
            Self.apiAgentTranscriptMentionsSettings(transcript) || lastAPIAgentWindowOwner == "Klick",
            let settingsWindow = apiAgentSettingsTargetWindow() {
             return settingsWindow
         }
-        return OpenClickyComputerUseWindowEnumerator.frontmostTargetWindow()
+        return KlickComputerUseWindowEnumerator.frontmostTargetWindow()
     }
 
     private func activateSettingsTargetIfNeeded(transcript: String) {
@@ -20874,28 +20874,28 @@ private extension CompanionManager {
               target.pid == ProcessInfo.processInfo.processIdentifier else {
             return
         }
-        OpenClickySelfActivation.activateFromInside("api_agent_loop_settings")
+        KlickSelfActivation.activateFromInside("api_agent_loop_settings")
     }
 
     /// Captures the frontmost target window's UI readout (accessibility tree
     /// plus a Vision OCR fallback when the accessibility tree is missing or
     /// too small), stores it for click_ref and returns "{header, body}".
-    func captureAPIAgentUIReadout(for window: OpenClickyComputerUseWindowInfo) async -> (header: String, body: String) {
-        let monitor = OpenClickyAccessibilityEventMonitor.shared
+    func captureAPIAgentUIReadout(for window: KlickComputerUseWindowInfo) async -> (header: String, body: String) {
+        let monitor = KlickAccessibilityEventMonitor.shared
         if !monitor.isObserving || monitor.observedProcessIdentifier != window.pid {
             monitor.start(pid: window.pid)
         }
         await self.waitForBrowserTabSwitchToSettleIfNeeded(for: window)
-        let bounds = OpenClickyAccessibilitySnapshot.appKitFrame(from: window.bounds)
+        let bounds = KlickAccessibilitySnapshot.appKitFrame(from: window.bounds)
         let isOwnSettingsWindow = settingsPresentation != nil && window.pid == ProcessInfo.processInfo.processIdentifier
         let snapshot = isOwnSettingsWindow
-            ? OpenClickyAccessibilitySnapshot.build(
+            ? KlickAccessibilitySnapshot.build(
                 forPid: window.pid,
                 maxElements: 1200,
                 maxPromptLines: 1200,
                 targetWindowFrame: bounds
             )
-            : OpenClickyAccessibilitySnapshot.build(forPid: window.pid, targetWindowFrame: bounds)
+            : KlickAccessibilitySnapshot.build(forPid: window.pid, targetWindowFrame: bounds)
         lastAPIAgentUISnapshot = snapshot
         lastAPIAgentWindowName = window.name
         lastAPIAgentWindowOwner = window.owner
@@ -20915,11 +20915,11 @@ private extension CompanionManager {
             parts.append(accessibilityText)
         }
         let accessibilityCount = snapshot?.elements.count ?? 0
-        if accessibilityCount < OpenClickyAccessibilityVisionFallback.minimumAccessibilityElementCount {
-            if let vision = await OpenClickyAccessibilityVisionFallback.build(for: window) {
+        if accessibilityCount < KlickAccessibilityVisionFallback.minimumAccessibilityElementCount {
+            if let vision = await KlickAccessibilityVisionFallback.build(for: window) {
                 lastAPIAgentVisionElements = vision.elements
                 parts.append("[vision OCR fallback - accessibility elements are missing or too few; clickable as v refs]\n" + vision.promptText)
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "computer-use",
                     direction: "internal",
                     event: "vision_fallback.used",
@@ -20943,7 +20943,7 @@ private extension CompanionManager {
         guard let window = apiAgentTargetWindow(transcript: transcript) else {
             return ""
         }
-        let monitor = OpenClickyAccessibilityEventMonitor.shared
+        let monitor = KlickAccessibilityEventMonitor.shared
         if monitor.isObserving, monitor.observedProcessIdentifier == window.pid {
             await monitor.waitForUIChange()
         }
@@ -20959,12 +20959,12 @@ private extension CompanionManager {
         transcript: String,
         source: String
     ) -> Bool {
-        guard OpenClickyHarnessAccess.isAPIMode else { return false }
+        guard KlickHarnessAccess.isAPIMode else { return false }
         let trimmedInstruction = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmedInstruction.count >= 4 else { return false }
 
-        let modelOption = OpenClickyModelCatalog.voiceAnalysisModel(withID: selectedModel)
-        let api: OpenClickyAPIAgentLoopAPI
+        let modelOption = KlickModelCatalog.voiceAnalysisModel(withID: selectedModel)
+        let api: KlickAPIAgentLoopAPI
         switch modelOption.provider {
         case .openAI, .codex:
             let endpoint = OpenAIEndpointResolver.resolve(modelID: modelOption.id)
@@ -20997,7 +20997,7 @@ private extension CompanionManager {
         )
 
         activeAPIAgentLoop?.cancel()
-        let loop = OpenClickyAPIAgentLoop()
+        let loop = KlickAPIAgentLoop()
         activeAPIAgentLoop = loop
         voiceState = .processing
         lastAPIAgentUISnapshot = nil
@@ -21008,7 +21008,7 @@ private extension CompanionManager {
         lastAPIAgentWindowOwner = ""
         lastAPIAgentTabSwitchPending = false
         if let window = apiAgentTargetWindow(transcript: transcript) {
-            OpenClickyAccessibilityEventMonitor.shared.start(pid: window.pid)
+            KlickAccessibilityEventMonitor.shared.start(pid: window.pid)
         }
         let tools = makeAPIAgentLoopTools(transcript: transcript)
         let systemPrompt = Self.apiAgentLoopSystemPrompt
@@ -21030,7 +21030,7 @@ private extension CompanionManager {
             let wasActive = self.activeAPIAgentLoop === loop
             if wasActive {
                 self.activeAPIAgentLoop = nil
-                OpenClickyAccessibilityEventMonitor.shared.stop()
+                KlickAccessibilityEventMonitor.shared.stop()
             }
 
             let responseText: String
@@ -21046,7 +21046,7 @@ private extension CompanionManager {
                 responseText = "stopped."
                 status = "cancelled"
             case .stepLimit:
-                responseText = "i stopped after \(OpenClickyAPIAgentLoop.maxSteps) steps without finishing."
+                responseText = "i stopped after \(KlickAPIAgentLoop.maxSteps) steps without finishing."
                 status = "failed"
             }
 
@@ -21088,19 +21088,19 @@ private extension CompanionManager {
         return true
     }
 
-    func makeAPIAgentLoopTools(transcript: String) -> [OpenClickyAPIAgentTool] {
-        func clickTypingOff(_ action: String) -> OpenClickyAPIAgentToolResult {
-            OpenClickyAPIAgentToolResult.error(
+    func makeAPIAgentLoopTools(transcript: String) -> [KlickAPIAgentTool] {
+        func clickTypingOff(_ action: String) -> KlickAPIAgentToolResult {
+            KlickAPIAgentToolResult.error(
                 "\(action) is turned off: in Klick Settings, Basic, turn on \"Let Klick click and type for me\"."
             )
         }
-        func ownSettingsOff() -> OpenClickyAPIAgentToolResult {
-            OpenClickyAPIAgentToolResult.error(
+        func ownSettingsOff() -> KlickAPIAgentToolResult {
+            KlickAPIAgentToolResult.error(
                 "changing Klick's own settings is turned off: in Klick Settings, Basic, Companion, turn on \"Let Klick change its own settings\"."
             )
         }
 
-        let getUI = OpenClickyAPIAgentTool(
+        let getUI = KlickAPIAgentTool(
             name: "get_ui",
             description: "Reads the frontmost target window: app name, window title and its elements as lines like 'r7 button \"Save\" @ 100,200 80x24'. When the app exposes no or too few accessibility elements (canvas or non-native UI), lines like 'v3 ocr \"Save\" @ 100,200 80x24' come from vision OCR on the window screenshot. Call this before every click_ref after the UI changed; refs change when the UI changes.",
             parameters: [
@@ -21117,7 +21117,7 @@ private extension CompanionManager {
             return .ok(readout.header + "\n" + readout.body)
         }
 
-        let clickRef = OpenClickyAPIAgentTool(
+        let clickRef = KlickAPIAgentTool(
             name: "click_ref",
             description: "Clicks an element from the last get_ui result: rN is an accessibility element (e.g. r7), vN is a vision OCR element (e.g. v3).",
             parameters: [
@@ -21136,7 +21136,7 @@ private extension CompanionManager {
             guard let ref = arguments["ref"] as? String, !ref.isEmpty else {
                 return .error("missing ref")
             }
-            let monitor = OpenClickyAccessibilityEventMonitor.shared
+            let monitor = KlickAccessibilityEventMonitor.shared
             if monitor.isObserving, monitor.changeCount != self.lastAPIAgentSnapshotChangeCount {
                 return .error("the UI changed since the last UI snapshot: call get_ui again")
             }
@@ -21146,7 +21146,7 @@ private extension CompanionManager {
                 }
                 do {
                     try self.nativeComputerUseController.click(at: CGPoint(x: visionElement.frame.midX, y: visionElement.frame.midY))
-                    OpenClickyMessageLogStore.shared.append(
+                    KlickMessageLogStore.shared.append(
                         lane: "computer-use",
                         direction: "outgoing",
                         event: "vision_fallback.click",
@@ -21165,7 +21165,7 @@ private extension CompanionManager {
             if matchedElement?.isTabElement == true {
                 self.lastAPIAgentTabSwitchPending = true
             }
-            guard let method = OpenClickyAccessibilitySnapshot.click(ref: ref, in: snapshot) else {
+            guard let method = KlickAccessibilitySnapshot.click(ref: ref, in: snapshot) else {
                 return .error("ref \(ref) not found or click failed: call get_ui again")
             }
             if let matched = matchedElement {
@@ -21174,7 +21174,7 @@ private extension CompanionManager {
             return .ok("clicked \(ref) via \(method)" + (await self.refreshAPIAgentUISnapshotIfPossible(transcript: transcript)))
         }
 
-        let clickPoint = OpenClickyAPIAgentTool(
+        let clickPoint = KlickAPIAgentTool(
             name: "click_point",
             description: "Clicks a screen point. x and y are in screen points, same coordinate space as the frames reported by get_ui. Use only when get_ui shows no matching ref. Optional button (left or right, default left) and count (1 or 2, default 1; 2 double-clicks).",
             parameters: [
@@ -21213,7 +21213,7 @@ private extension CompanionManager {
             }
         }
 
-        let scrollTool = OpenClickyAPIAgentTool(
+        let scrollTool = KlickAPIAgentTool(
             name: "scroll",
             description: "Scrolls the frontmost target app at a screen point. Pass x and y in screen points, or omit them to scroll at the centre of the frontmost target window. deltaY negative scrolls down, positive scrolls up (for example -600 is about one screenful). Alternatively pass direction (up or down) and amount (pixels, default 600). deltaX scrolls sideways.",
             parameters: [
@@ -21250,12 +21250,12 @@ private extension CompanionManager {
                 guard let window = self.apiAgentTargetWindow(transcript: transcript) else {
                     return .error("no target window")
                 }
-                let bounds = OpenClickyAccessibilitySnapshot.appKitFrame(from: window.bounds)
+                let bounds = KlickAccessibilitySnapshot.appKitFrame(from: window.bounds)
                 point = CGPoint(x: bounds.midX, y: bounds.midY)
                 if window.pid == ProcessInfo.processInfo.processIdentifier {
-                    OpenClickySelfActivation.activateFromInside("api_agent_loop_settings")
+                    KlickSelfActivation.activateFromInside("api_agent_loop_settings")
                 } else {
-                    _ = OpenClickyAccessibilitySnapshot.activateApp(pid: window.pid)
+                    _ = KlickAccessibilitySnapshot.activateApp(pid: window.pid)
                 }
             }
             do {
@@ -21266,7 +21266,7 @@ private extension CompanionManager {
             }
         }
 
-        let dragTool = OpenClickyAPIAgentTool(
+        let dragTool = KlickAPIAgentTool(
             name: "drag",
             description: "Drags with the left mouse button from one screen point to another (selecting text, moving sliders or windows). Coordinates are screen points like get_ui.",
             parameters: [
@@ -21304,7 +21304,7 @@ private extension CompanionManager {
             }
         }
 
-        let focusRef = OpenClickyAPIAgentTool(
+        let focusRef = KlickAPIAgentTool(
             name: "focus_ref",
             description: "Gives keyboard focus to the accessibility element with the given ref from the last get_ui result, without clicking it.",
             parameters: [
@@ -21326,14 +21326,14 @@ private extension CompanionManager {
             guard let matched = snapshot.elements.first(where: { $0.ref == ref }) else {
                 return .error("ref not found: call get_ui again")
             }
-            if OpenClickyAccessibilitySnapshot.focusElement(ref: ref, in: snapshot) != nil {
+            if KlickAccessibilitySnapshot.focusElement(ref: ref, in: snapshot) != nil {
                 return .ok("focused \(ref) \"\(matched.title)\"")
             } else {
                 return .error("could not focus \(ref)")
             }
         }
 
-        let typeText = OpenClickyAPIAgentTool(
+        let typeText = KlickAPIAgentTool(
             name: "type_text",
             description: "Types text into the frontmost target app. Klick finds and focuses a text field itself; hint (optional) names the field, for example search box.",
             parameters: [
@@ -21353,13 +21353,13 @@ private extension CompanionManager {
             guard let window = self.apiAgentTargetWindow(transcript: transcript) else {
                 return .error("no target window")
             }
-            let bounds = OpenClickyAccessibilitySnapshot.appKitFrame(from: window.bounds)
+            let bounds = KlickAccessibilitySnapshot.appKitFrame(from: window.bounds)
             if window.pid == ProcessInfo.processInfo.processIdentifier {
-                OpenClickySelfActivation.activateFromInside("api_agent_loop_settings")
+                KlickSelfActivation.activateFromInside("api_agent_loop_settings")
             } else {
-                _ = OpenClickyAccessibilitySnapshot.activateApp(pid: window.pid)
+                _ = KlickAccessibilitySnapshot.activateApp(pid: window.pid)
             }
-            let result = OpenClickyAccessibilitySnapshot.insertText(
+            let result = KlickAccessibilitySnapshot.insertText(
                 text,
                 forPid: window.pid,
                 targetWindowFrame: bounds,
@@ -21372,7 +21372,7 @@ private extension CompanionManager {
             }
         }
 
-        let newTab = OpenClickyAPIAgentTool(
+        let newTab = KlickAPIAgentTool(
             name: "new_tab",
             description: "Opens a new tab in the user's own browser; when url is given, opens that URL in a new tab. Use this instead of typing a URL into the browser.",
             parameters: [
@@ -21388,9 +21388,9 @@ private extension CompanionManager {
             if let raw, !raw.isEmpty {
                 targetURL = raw.contains("://") ? URL(string: raw) : URL(string: "https://" + raw)
             }
-            let target = OpenClickyExternalBrowser.resolveTarget(explicitBrowserName: nil)
+            let target = KlickExternalBrowser.resolveTarget(explicitBrowserName: nil)
             let outcome = await withCheckedContinuation { (continuation: CheckedContinuation<String, Never>) in
-                OpenClickyExternalBrowser.executeNewTab(in: target, url: targetURL) { success, detail in
+                KlickExternalBrowser.executeNewTab(in: target, url: targetURL) { success, detail in
                     continuation.resume(returning: (success ? "ok" : "failed") + ": " + detail)
                 }
             }
@@ -21402,7 +21402,7 @@ private extension CompanionManager {
             }
         }
 
-        let pressMenu = OpenClickyAPIAgentTool(
+        let pressMenu = KlickAPIAgentTool(
             name: "press_menu",
             description: "Presses a menu item of the frontmost target app by its menu path, for example [\"File\", \"New Tab\"] or [\"Ablage\", \"Neuer Tab\"].",
             parameters: [
@@ -21428,14 +21428,14 @@ private extension CompanionManager {
             if titles.contains(where: { $0.lowercased().contains("tab") }) {
                 self.lastAPIAgentTabSwitchPending = true
             }
-            if let matched = OpenClickyAccessibilityMenu.pressMenuItem(forPid: window.pid, titles: titles) {
+            if let matched = KlickAccessibilityMenu.pressMenuItem(forPid: window.pid, titles: titles) {
                 return .ok("pressed menu \(matched)" + (await self.refreshAPIAgentUISnapshotIfPossible(transcript: transcript)))
             } else {
                 return .error("menu item not found: " + titles.joined(separator: " > "))
             }
         }
 
-        let pressKey = OpenClickyAPIAgentTool(
+        let pressKey = KlickAPIAgentTool(
             name: "press_key",
             description: "Presses a key in the target app. key is a name like enter, tab, escape, space or a single letter; modifiers is an optional array with a subset of command, shift, option, control.",
             parameters: [
@@ -21456,7 +21456,7 @@ private extension CompanionManager {
                 return .error("missing key")
             }
             let modifiers = arguments["modifiers"] as? [String] ?? []
-            if OpenClickyAccessibilitySnapshot.isTabSwitchShortcut(key: key, modifiers: modifiers) {
+            if KlickAccessibilitySnapshot.isTabSwitchShortcut(key: key, modifiers: modifiers) {
                 self.lastAPIAgentTabSwitchPending = true
             }
             self.activateSettingsTargetIfNeeded(transcript: transcript)
@@ -21469,7 +21469,7 @@ private extension CompanionManager {
             }
         }
 
-        let waitTool = OpenClickyAPIAgentTool(
+        let waitTool = KlickAPIAgentTool(
             name: "wait",
             description: "Waits the given number of milliseconds (0 to 10000) for the UI to settle.",
             parameters: [
@@ -21486,7 +21486,7 @@ private extension CompanionManager {
             return .ok("waited \(clamped) ms")
         }
 
-        let openApp = OpenClickyAPIAgentTool(
+        let openApp = KlickAPIAgentTool(
             name: "open_app",
             description: "Opens or activates a macOS app by name, for example Safari or Notes.",
             parameters: [
@@ -21515,7 +21515,7 @@ private extension CompanionManager {
             return .error("could not open \(name). Closest installed apps: \(suggestions.joined(separator: ", "))")
         }
 
-        let listApps = OpenClickyAPIAgentTool(
+        let listApps = KlickAPIAgentTool(
             name: "list_apps",
             description: "Lists app names installed on this Mac. Optional query filters by name. Use it when the user names an app and you are not sure of the exact spelling; then call open_app with a name from the list.",
             parameters: [
@@ -21534,7 +21534,7 @@ private extension CompanionManager {
             return .ok(names.prefix(80).joined(separator: ", "))
         }
 
-        let settingsTab = OpenClickyAPIAgentTool(
+        let settingsTab = KlickAPIAgentTool(
             name: "settings_tab",
             description: "Opens Klick's own settings window on a tab (section: basic, appearance, models, system, integrations) and/or jumps directly to a matching settings group (query, e.g. \"wake word\" or \"volume\").",
             parameters: [
@@ -21555,8 +21555,8 @@ private extension CompanionManager {
             guard let self else { return .error("Klick is gone") }
             if let rawQuery = (arguments["query"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
                !rawQuery.isEmpty {
-                guard let entry = OpenClickySettingsSearchIndex.bestMatch(for: rawQuery) else {
-                    let groups = OpenClickySettingsSearchIndex.allTitles
+                guard let entry = KlickSettingsSearchIndex.bestMatch(for: rawQuery) else {
+                    let groups = KlickSettingsSearchIndex.allTitles
                         .map { "\($0.section.title): \($0.title)" }
                         .joined(separator: ", ")
                     return .error("no settings group matches \(rawQuery); groups: \(groups)")
@@ -21572,9 +21572,9 @@ private extension CompanionManager {
                 }
                 return .ok("Klick settings open: \(entry.section.title) — \(entry.title)" + updatedUI)
             }
-            let section: OpenClickySettingsSection
+            let section: KlickSettingsSection
             if let raw = arguments["section"] as? String, !raw.isEmpty {
-                guard let parsed = OpenClickySettingsSection(rawValue: raw.lowercased()) else {
+                guard let parsed = KlickSettingsSection(rawValue: raw.lowercased()) else {
                     return .error("unknown section")
                 }
                 section = parsed
@@ -21594,7 +21594,7 @@ private extension CompanionManager {
         }
 
         let cursorColorList = ClickyAccentTheme.allCases.map(\.rawValue).joined(separator: ", ")
-        let setCursorColor = OpenClickyAPIAgentTool(
+        let setCursorColor = KlickAPIAgentTool(
             name: "set_cursor_color",
             description: "Changes Klick's cursor colour. color is one of: \(cursorColorList).",
             parameters: [
@@ -21639,7 +21639,7 @@ private extension CompanionManager {
             return "\(definition.id) (\(allowed))"
         }.joined(separator: "; ")
 
-        let setSetting = OpenClickyAPIAgentTool(
+        let setSetting = KlickAPIAgentTool(
             name: "set_setting",
             description: "Changes one of Klick's own settings. name is one of: \(settingCatalogSummary). value is the new value.",
             parameters: [
@@ -21665,7 +21665,7 @@ private extension CompanionManager {
             return .ok("\(title) is now \(value)")
         }
 
-        let openFolder = OpenClickyAPIAgentTool(
+        let openFolder = KlickAPIAgentTool(
             name: "open_folder",
             description: "Opens a local folder in Finder by name (for example Downloads, Documents, Desktop, Schreibtisch) or path.",
             parameters: [
@@ -21691,7 +21691,7 @@ private extension CompanionManager {
             return .ok("opened folder \(displayName.isEmpty ? url.lastPathComponent : displayName)")
         }
 
-        let openURL = OpenClickyAPIAgentTool(
+        let openURL = KlickAPIAgentTool(
             name: "open_url",
             description: "Opens a web address in the default browser.",
             parameters: [
@@ -21719,7 +21719,7 @@ private extension CompanionManager {
             return .ok("opened \(parsed.absoluteString)")
         }
 
-        let addReminder = OpenClickyAPIAgentTool(
+        let addReminder = KlickAPIAgentTool(
             name: "add_reminder",
             description: "Adds a reminder to Apple Reminders.",
             parameters: [
@@ -21737,7 +21737,7 @@ private extension CompanionManager {
             guard !title.isEmpty else {
                 return .error("missing title")
             }
-            let titleLiteral = OpenClickyLocalAutomationRunner.appleScriptStringLiteral(title)
+            let titleLiteral = KlickLocalAutomationRunner.appleScriptStringLiteral(title)
             let script = """
             tell application "Reminders"
                 set targetList to default list
@@ -21745,7 +21745,7 @@ private extension CompanionManager {
             end tell
             """
             let result = await Task.detached(priority: .userInitiated) {
-                OpenClickyLocalAutomationRunner.runAppleScript(script)
+                KlickLocalAutomationRunner.runAppleScript(script)
             }.value
             if result.terminationStatus == 0 {
                 return .ok("added reminder: \(title)")
@@ -21753,7 +21753,7 @@ private extension CompanionManager {
             return .error(Self.nativeAutomationErrorMessage(appName: "Reminders", result: result))
         }
 
-        let countReminders = OpenClickyAPIAgentTool(
+        let countReminders = KlickAPIAgentTool(
             name: "count_reminders",
             description: "Counts open (incomplete) reminders in Apple Reminders.",
             parameters: [
@@ -21769,7 +21769,7 @@ private extension CompanionManager {
             return openReminderCount as text
             """
             let result = await Task.detached(priority: .userInitiated) {
-                OpenClickyLocalAutomationRunner.runAppleScript(script)
+                KlickLocalAutomationRunner.runAppleScript(script)
             }.value
             if result.terminationStatus == 0 {
                 let countText = result.output.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -21778,7 +21778,7 @@ private extension CompanionManager {
             return .error(Self.nativeAutomationErrorMessage(appName: "Reminders", result: result))
         }
 
-        let spotifyTool = OpenClickyAPIAgentTool(
+        let spotifyTool = KlickAPIAgentTool(
             name: "spotify",
             description: "Controls Spotify playback or searches and plays a query. action is one of play, pause, playpause, next, previous, shuffle_on, shuffle_off, repeat_on, repeat_off, volume_set. Pass query for play with a search term, or percent (0-100) for volume_set.",
             parameters: [
@@ -21850,7 +21850,7 @@ private extension CompanionManager {
             end tell
             """
             let result = await Task.detached(priority: .userInitiated) {
-                OpenClickyLocalAutomationRunner.runAppleScript(script)
+                KlickLocalAutomationRunner.runAppleScript(script)
             }.value
             if result.terminationStatus == 0 {
                 return .ok("\(action) ok")
@@ -21858,7 +21858,7 @@ private extension CompanionManager {
             return .error(Self.nativeAutomationErrorMessage(appName: "Spotify", result: result))
         }
 
-        let setSystemVolume = OpenClickyAPIAgentTool(
+        let setSystemVolume = KlickAPIAgentTool(
             name: "set_system_volume",
             description: "Sets or adjusts the Mac's system output volume. Give either percent (0-100) or change (\"up\" or \"down\") with optional step (default 10).",
             parameters: [
@@ -21892,7 +21892,7 @@ private extension CompanionManager {
                     return .error("give percent or change")
                 }
                 let clampedStep = min(100.0, max(0.0, rawStep))
-                let currentPercent = Double(OpenClickySystemOutputVolume.currentScalar() ?? 0.5) * 100.0
+                let currentPercent = Double(KlickSystemOutputVolume.currentScalar() ?? 0.5) * 100.0
                 let delta = change == "up" ? clampedStep : -clampedStep
                 targetPercent = min(100.0, max(0.0, currentPercent + delta))
             } else {
@@ -21900,14 +21900,14 @@ private extension CompanionManager {
             }
 
             let targetScalar = Float(targetPercent / 100.0)
-            guard OpenClickySystemOutputVolume.setScalar(targetScalar) else {
+            guard KlickSystemOutputVolume.setScalar(targetScalar) else {
                 return .error("default output volume is unavailable or not settable for the current audio device")
             }
             let reportedPercent = Int(targetPercent.rounded())
             return .ok("system volume is now \(reportedPercent)%")
         }
 
-        let confirmTool = OpenClickyAPIAgentTool(
+        let confirmTool = KlickAPIAgentTool(
             name: "confirm",
             description: "Asks the user for permission before a risky action (sending a message, deleting anything, paying, entering a password or login, closing a window). Pass question as one short sentence in the user's language. After calling confirm, call done immediately with the summary \"waiting for your OK: <question>\" and do nothing else.",
             parameters: [
@@ -21926,7 +21926,7 @@ private extension CompanionManager {
                 question: question,
                 instruction: transcript
             )
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "agent",
                 direction: "internal",
                 event: "api_agent_loop.confirmation_requested",
@@ -21935,7 +21935,7 @@ private extension CompanionManager {
             return .ok("Recorded. The action is NOT done yet. Call done now with \"waiting for your OK: \(question)\".")
         }
 
-        let doneTool = OpenClickyAPIAgentTool(
+        let doneTool = KlickAPIAgentTool(
             name: "done",
             description: "Call exactly once when the task is finished or cannot be finished. summary is one short sentence in the user's language describing the result.",
             parameters: [
@@ -22138,11 +22138,11 @@ private extension CompanionManager {
     }
 
     static var apiAgentLoopSystemPrompt: String {
-        var groupsBySection: [OpenClickySettingsSection: [String]] = [:]
-        for item in OpenClickySettingsSearchIndex.allTitles {
+        var groupsBySection: [KlickSettingsSection: [String]] = [:]
+        for item in KlickSettingsSearchIndex.allTitles {
             groupsBySection[item.section, default: []].append(item.title)
         }
-        let settingsGroupsLines = OpenClickySettingsSection.allCases.compactMap { section -> String? in
+        let settingsGroupsLines = KlickSettingsSection.allCases.compactMap { section -> String? in
             guard let titles = groupsBySection[section], !titles.isEmpty else { return nil }
             return "- \(section.title): \(titles.joined(separator: ", "))"
         }.joined(separator: "\n")

@@ -44,7 +44,7 @@ struct ClickyThinkingDots: View {
     }
 }
 
-struct OpenClickyOpenableLink: Identifiable, Hashable {
+struct KlickOpenableLink: Identifiable, Hashable {
     let url: URL
 
     var id: String { url.absoluteString }
@@ -69,18 +69,18 @@ struct OpenClickyOpenableLink: Identifiable, Hashable {
     }
 }
 
-enum OpenClickyOpenableLinkExtractor {
-    static func links(in text: String, limit: Int = 3) -> [OpenClickyOpenableLink] {
+enum KlickOpenableLinkExtractor {
+    static func links(in text: String, limit: Int = 3) -> [KlickOpenableLink] {
         guard !text.isEmpty, limit > 0 else { return [] }
         var urls: [URL] = []
         appendWebLinks(from: text, to: &urls)
         appendFileLinks(from: text, to: &urls)
 
         var seen = Set<String>()
-        return urls.compactMap { url -> OpenClickyOpenableLink? in
+        return urls.compactMap { url -> KlickOpenableLink? in
             let key = url.isFileURL ? url.standardizedFileURL.path : url.absoluteString
             guard seen.insert(key).inserted else { return nil }
-            return OpenClickyOpenableLink(url: url)
+            return KlickOpenableLink(url: url)
         }
         .prefix(limit)
         .map { $0 }
@@ -498,10 +498,10 @@ struct ClickyAgentDockHoverCard: View {
         !item.suggestedNextActions.isEmpty || !linkTargets.isEmpty
     }
 
-    private var linkTargets: [OpenClickyOpenableLink] {
+    private var linkTargets: [KlickOpenableLink] {
         let text = ([item.caption ?? ""] + item.activityStatusLines + [item.progressStepText ?? ""])
             .joined(separator: "\n")
-        return OpenClickyOpenableLinkExtractor.links(in: text, limit: 2)
+        return KlickOpenableLinkExtractor.links(in: text, limit: 2)
     }
 
     private var displayTitle: String {

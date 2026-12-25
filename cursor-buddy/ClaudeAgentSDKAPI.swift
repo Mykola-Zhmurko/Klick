@@ -163,7 +163,7 @@ final class ClaudeAgentSDKAPI {
             } catch is CancellationError {
                 return
             } catch {
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "voice",
                     direction: "error",
                     event: "claude_agent_sdk.warmup.failed",
@@ -262,7 +262,7 @@ final class ClaudeAgentSDKAPI {
             payload["assistantPrefill"] = assistantPrefill
         }
 
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "voice",
             direction: "outgoing",
             event: kind == "warmup" ? "claude_agent_sdk.warmup.request" : "claude_agent_sdk.query.request",
@@ -422,7 +422,7 @@ final class ClaudeAgentSDKAPI {
         activeBridgeSystemPromptHash = promptHash
         activeBridgeProviderFingerprint = providerFingerprint
 
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "voice",
             direction: "outgoing",
             event: "claude_agent_sdk.bridge.started",
@@ -532,7 +532,7 @@ final class ClaudeAgentSDKAPI {
         let lines = stderrBuffer.components(separatedBy: "\n")
         stderrBuffer = lines.last ?? ""
         for line in lines.dropLast() where !line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "voice",
                 direction: "incoming",
                 event: "claude_agent_sdk.bridge.stderr",
@@ -556,7 +556,7 @@ final class ClaudeAgentSDKAPI {
         let requestID = event["id"] as? String
         switch type {
         case "ready":
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "voice",
                 direction: "incoming",
                 event: "claude_agent_sdk.bridge.ready",
@@ -570,7 +570,7 @@ final class ClaudeAgentSDKAPI {
             )
 
         case "started":
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "voice",
                 direction: "incoming",
                 event: "claude_agent_sdk.query.started",
@@ -590,7 +590,7 @@ final class ClaudeAgentSDKAPI {
             pending.accumulatedText = text
             if !pending.didReceiveFirstDelta {
                 pending.didReceiveFirstDelta = true
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "voice",
                     direction: "incoming",
                     event: "claude_agent_sdk.query.first_text_delta",
@@ -617,7 +617,7 @@ final class ClaudeAgentSDKAPI {
             if requestID == warmupRequestID {
                 warmupRequestID = nil
             }
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "voice",
                 direction: "incoming",
                 event: logEvent,
@@ -648,7 +648,7 @@ final class ClaudeAgentSDKAPI {
             } else {
                 failPendingRequests(error)
             }
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "voice",
                 direction: "error",
                 event: "claude_agent_sdk.query.error",
@@ -684,7 +684,7 @@ final class ClaudeAgentSDKAPI {
             userInfo: [NSLocalizedDescriptionKey: "Claude Agent SDK bridge exited with status \(status)."]
         )
         failPendingRequests(error)
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "voice",
             direction: status == 0 ? "incoming" : "error",
             event: "claude_agent_sdk.bridge.exited",
@@ -726,7 +726,7 @@ final class ClaudeAgentSDKAPI {
         guard let pending = pendingRequests.removeValue(forKey: requestID) else { return }
         pending.timeoutTask?.cancel()
         if requestID == warmupRequestID { warmupRequestID = nil }
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "voice",
             direction: "internal",
             event: "claude_agent_sdk.query.cancelled",
@@ -747,7 +747,7 @@ final class ClaudeAgentSDKAPI {
         guard let pending = pendingRequests.removeValue(forKey: requestID) else { return }
         pending.timeoutTask?.cancel()
         if requestID == warmupRequestID { warmupRequestID = nil }
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "voice",
             direction: "error",
             event: "claude_agent_sdk.query.timeout",

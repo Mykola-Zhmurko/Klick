@@ -162,7 +162,7 @@ final class CircleSelectSession {
 
         if !installMouseEventTap() {
             installFallbackNSEventMonitors()
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "voice",
                 direction: "internal",
                 event: "voice.circle_select.mouse_tap_unavailable",
@@ -467,7 +467,7 @@ final class CircleSelectSession {
     /// of the main display, y down). Everything the session feeds — the visible
     /// trail, the snap candidates and the captured region — lives in AppKit
     /// space (bottom-left, y up). Without this flip the trail and the screenshot
-    /// come out mirrored. Mirrors `OpenClickyComputerUseMouseInput.quartzPoint`.
+    /// come out mirrored. Mirrors `KlickComputerUseMouseInput.quartzPoint`.
     private nonisolated static func appKitLocation(from event: CGEvent) -> CGPoint {
         let quartzPoint = event.location
         for screen in NSScreen.screens {
@@ -507,7 +507,7 @@ final class CircleSelectSession {
         guard let snap = resolveSnapFromCurrentPath() else { return }
         lockedSnap = snap
         onSnapChanged?(snap)
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "voice",
             direction: "internal",
             event: "voice.circle_select.snapped",
@@ -699,14 +699,14 @@ final class CircleSelectSession {
         let bundleIdentifier = frontmost?.bundleIdentifier == ownBundle ? nil : frontmost?.bundleIdentifier
 
         var windowTitle: String?
-        if let window = OpenClickyComputerUseWindowEnumerator.frontmostTargetWindow() {
+        if let window = KlickComputerUseWindowEnumerator.frontmostTargetWindow() {
             let title = window.name.trimmingCharacters(in: .whitespacesAndNewlines)
             if !title.isEmpty {
                 windowTitle = title
             }
         }
 
-        let skill = OpenClickyAppSkillContext.contextForFrontmostApplication(excluding: ownBundle)
+        let skill = KlickAppSkillContext.contextForFrontmostApplication(excluding: ownBundle)
         let skillSummary = skill.map { context in
             "Active app skill: \(context.appName) — \(context.tagline)"
         }

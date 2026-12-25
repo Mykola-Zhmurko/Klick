@@ -1024,14 +1024,14 @@ final class FillerPhraseLibrary {
     private var samplesByPhrase: [String: [Int16]] = [:]
     private var phrases: [String] = FillerPhraseLibrary.defaultPhrases
     private var lastChosenIndex: Int?
-    private weak var client: (any OpenClickyTTSClient)?
+    private weak var client: (any KlickTTSClient)?
     private var preparationTask: Task<Void, Never>?
     private var preparedVoiceID: String?
 
     /// Loads any previously cached fillers from disk and kicks off a
     /// background fetch for any missing ones. Safe to call multiple
     /// times — re-running with a changed voiceID re-fetches.
-    func prepare(client: any OpenClickyTTSClient) {
+    func prepare(client: any KlickTTSClient) {
         self.client = client
         let voiceID = client.voiceID
         if preparedVoiceID == voiceID, !samplesByPhrase.isEmpty { return }
@@ -1228,14 +1228,14 @@ final class FillerPhraseLibrary {
     }
 }
 
-// MARK: - OpenClickyTTSClient protocol
+// MARK: - KlickTTSClient protocol
 
 /// Common surface implemented by all TTS providers (ElevenLabs,
 /// Cartesia). Lets `CompanionManager` switch providers at runtime
 /// without provider-specific branching anywhere outside the active-
 /// client selector.
 @MainActor
-protocol OpenClickyTTSClient: AnyObject {
+protocol KlickTTSClient: AnyObject {
     var voiceID: String { get }
     var isPlaying: Bool { get }
     func updateConfiguration(apiKey: String?, voiceID: String)
@@ -1249,10 +1249,10 @@ protocol OpenClickyTTSClient: AnyObject {
     func cancelBidirectionalVoiceTurn()
 }
 
-extension ElevenLabsTTSClient: OpenClickyTTSClient {}
-extension CartesiaTTSClient: OpenClickyTTSClient {}
+extension ElevenLabsTTSClient: KlickTTSClient {}
+extension CartesiaTTSClient: KlickTTSClient {}
 
-extension OpenClickyTTSClient {
+extension KlickTTSClient {
     func cancelBidirectionalVoiceTurn() {}
 
     /// Brief overload for callers that only need to say something with
@@ -1786,9 +1786,9 @@ final class DeepgramVoiceAgentClient {
     }
 }
 
-// MARK: - OpenClickyTTSProvider
+// MARK: - KlickTTSProvider
 
-nonisolated enum OpenClickyTTSProvider: String, CaseIterable, Identifiable {
+nonisolated enum KlickTTSProvider: String, CaseIterable, Identifiable {
     case localMLXAudio = "local_mlx_audio"
     case localEndpoint = "local_endpoint"
     case mainModel = "main_model"
@@ -1814,17 +1814,17 @@ nonisolated enum OpenClickyTTSProvider: String, CaseIterable, Identifiable {
         case .microsoftEdge: return "Microsoft Edge"
         }
     }
-    static func resolve(_ raw: String?) -> OpenClickyTTSProvider {
-        if raw == OpenClickyTTSProvider.localEndpoint.rawValue {
+    static func resolve(_ raw: String?) -> KlickTTSProvider {
+        if raw == KlickTTSProvider.localEndpoint.rawValue {
             return .localEndpoint
         }
-        if raw == OpenClickyTTSProvider.mainModel.rawValue {
+        if raw == KlickTTSProvider.mainModel.rawValue {
             return .mainModel
         }
-        if raw == OpenClickyTTSProvider.cloud.rawValue {
+        if raw == KlickTTSProvider.cloud.rawValue {
             return .cloud
         }
-        if raw == OpenClickyTTSProvider.systemVoice.rawValue {
+        if raw == KlickTTSProvider.systemVoice.rawValue {
             return .systemVoice
         }
         // Default to the built-in Mac voice when no supported TTS provider is stored.

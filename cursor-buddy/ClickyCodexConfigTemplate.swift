@@ -55,7 +55,7 @@ struct ClickyCodexConfigTemplate: Equatable {
     var preferAPIKeyAuthForDefaultOpenAI: Bool
 
     init(
-        model: String = OpenClickyModelCatalog.defaultCodexActionsModelID,
+        model: String = KlickModelCatalog.defaultCodexActionsModelID,
         reasoningEffort: String = "medium",
         allowedReasoningEfforts: [String]? = nil,
         workerBaseURL: URL = ClickyCodexBackend.configuredWorkerBaseURL(),

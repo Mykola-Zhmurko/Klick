@@ -7,8 +7,8 @@ import OCCore
 import FoundationModels
 #endif
 
-actor OpenClickyAgentFileLeaseCoordinator {
-    static let shared = OpenClickyAgentFileLeaseCoordinator()
+actor KlickAgentFileLeaseCoordinator {
+    static let shared = KlickAgentFileLeaseCoordinator()
 
     struct LeaseConflict {
         let path: String
@@ -246,8 +246,8 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
     @Published private(set) var progressStage: CodexAgentProgressStage = .idle
     @Published private(set) var activityStatusLines: [String] = []
     @Published private(set) var queuedFollowUpPrompts: [String] = []
-    @Published var model: String = OpenClickyModelCatalog.codexActionsModel(
-        withID: UserDefaults.standard.string(forKey: "clickyCodexModel") ?? OpenClickyModelCatalog.defaultCodexActionsModelID
+    @Published var model: String = KlickModelCatalog.codexActionsModel(
+        withID: UserDefaults.standard.string(forKey: "clickyCodexModel") ?? KlickModelCatalog.defaultCodexActionsModelID
     ).id
     var resolvedModel: String {
         ClickyCodexBackend.resolvedModelID(for: model, workerBaseURL: homeManager.workerBaseURL)
@@ -256,7 +256,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
     /// prepended to the developer instructions when this session is launched
     /// under a specialist agent. Empty for default sessions.
     @Published var prependedSystemContext: String = ""
-    @Published var contextUsage: OpenClickyContextUsage?
+    @Published var contextUsage: KlickContextUsage?
     /// Size of the per-thread instruction text (base + developer instructions)
     /// sent with `thread/start`; counted by the occupancy estimate.
     private var threadInstructionCharacters = 0
@@ -268,7 +268,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
     /// restricted execution policy as defense in depth if future context is
     /// added to that handoff.
     var usesRestrictedExecutionPolicy = false
-    var conversationSource: OpenClickyConversationSource = .agentTask
+    var conversationSource: KlickConversationSource = .agentTask
     var onOpenableFileFound: (@MainActor (URL) -> Void)?
 
     private var executionApprovalPolicy: String {
@@ -522,7 +522,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
         let text = "This task was interrupted because Klick was closed before I could finish it. Send it again to continue where I left off."
         let entry = CodexTranscriptEntry(role: .assistant, text: text)
         entries.append(entry)
-        OpenClickyConversationArchive.shared.append(
+        KlickConversationArchive.shared.append(
             id: entry.id,
             role: .assistant,
             text: text,
@@ -587,7 +587,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
 
     private func startPromptTurn(_ prompt: String, screenContext: CodexAgentScreenContext? = nil, appendsUserEntry: Bool = true) {
         guard CodexRuntimeLocator.isRuntimeAvailable() else {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "computer-use",
                 direction: "internal",
                 event: "codex_runtime_missing.skipped",
@@ -622,7 +622,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
         if appendsUserEntry {
             let userEntry = CodexTranscriptEntry(role: .user, text: prompt)
             entries.append(userEntry)
-            OpenClickyConversationArchive.shared.append(
+            KlickConversationArchive.shared.append(
                 id: userEntry.id,
                 role: .user,
                 text: prompt,
@@ -630,7 +630,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
                 conversationID: id.uuidString,
                 createdAt: userEntry.createdAt
             )
-            OpenClickyMessageLogStore.shared.appendConversationTurn(
+            KlickMessageLogStore.shared.appendConversationTurn(
                 lane: "agent",
                 direction: "incoming",
                 role: "user",
@@ -665,7 +665,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
                 )
                 await self.runPrompt(modelPrompt, generation: generation)
             } catch is CancellationError {
-                await OpenClickyAgentFileLeaseCoordinator.shared.releaseLeases(for: sessionID)
+                await KlickAgentFileLeaseCoordinator.shared.releaseLeases(for: sessionID)
             } catch {
                 guard self.isCurrentRun(generation) else { return }
                 let text = Self.userFacingErrorMessage(from: error.localizedDescription)
@@ -673,7 +673,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
                 self.status = .failed(text)
                 self.progressStage = .failed
                 self.entries.append(CodexTranscriptEntry(role: .system, text: text))
-                await OpenClickyAgentFileLeaseCoordinator.shared.releaseLeases(for: sessionID)
+                await KlickAgentFileLeaseCoordinator.shared.releaseLeases(for: sessionID)
             }
         }
     }
@@ -683,7 +683,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
     }
 
     func setModel(_ model: String) {
-        let resolvedModel = OpenClickyModelCatalog.codexActionsModel(withID: model).id
+        let resolvedModel = KlickModelCatalog.codexActionsModel(withID: model).id
         guard self.model != resolvedModel else { return }
         applyModel(resolvedModel)
 
@@ -739,14 +739,14 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
         currentLeasePaths = []
         status = .stopped
         progressStage = .idle
-        Task { await OpenClickyAgentFileLeaseCoordinator.shared.releaseLeases(for: id) }
+        Task { await KlickAgentFileLeaseCoordinator.shared.releaseLeases(for: id) }
     }
 
     private func runPrompt(_ prompt: String, generation: UInt64, didRetryCompatibilityFallback: Bool = false) async {
         do {
             try requireCurrentRun(generation)
             guard CodexRuntimeLocator.isRuntimeAvailable() else {
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "computer-use",
                     direction: "internal",
                     event: "codex_runtime_missing.skipped",
@@ -770,9 +770,9 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
             } else {
                 estimateCharacters = entries.reduce(0) { $0 + $1.text.count } + prependedSystemContext.count + threadInstructionCharacters
             }
-            contextUsage = OpenClickyContextUsage.estimated(
+            contextUsage = KlickContextUsage.estimated(
                 textCharacters: estimateCharacters,
-                maxTokens: OpenClickyModelCatalog.contextWindowTokens(forModelID: resolvedModel)
+                maxTokens: KlickModelCatalog.contextWindowTokens(forModelID: resolvedModel)
             )
             UserDefaults.standard.set(model, forKey: "clickyCodexModel")
             if !usesRestrictedExecutionPolicy {
@@ -885,11 +885,11 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
         - Bundled skills directory: \(homeManager.codexHomeDirectory.appendingPathComponent(homeManager.bundledSkillsDirectoryName, isDirectory: true).path)
         - Learned skills directory: \(homeManager.learnedSkillsDirectory.path)
         - Archives directory: \(homeManager.archivesDirectory.path)
-        - Logs directory: \(OpenClickyMessageLogStore.shared.logDirectory.path)
-        - Current message log file: \(OpenClickyMessageLogStore.shared.currentLogFile.path)
-        - Log review JSONL file: \(OpenClickyMessageLogStore.shared.reviewCommentsFile.path)
-        - Log review comments file: \(OpenClickyMessageLogStore.shared.agentReviewCommentsFile.path)
-        - Widget snapshot file: \(OpenClickyWidgetStateStore.snapshotURL.path)
+        - Logs directory: \(KlickMessageLogStore.shared.logDirectory.path)
+        - Current message log file: \(KlickMessageLogStore.shared.currentLogFile.path)
+        - Log review JSONL file: \(KlickMessageLogStore.shared.reviewCommentsFile.path)
+        - Log review comments file: \(KlickMessageLogStore.shared.agentReviewCommentsFile.path)
+        - Widget snapshot file: \(KlickWidgetStateStore.snapshotURL.path)
         - Before working, read the runtime map if it exists. The persistent memory is already inlined in AGENTS.md; do not re-read the memory file for it, open it only when editing it.
         - Treat the Klick persona already inlined in AGENTS.md as Klick's operating identity. Do not open SOUL.md at task start unless the user explicitly asks to view or edit persona/storage files.
         - If the user asks where Klick stores logs, memory, skills, widgets, config, sessions, or review comments, answer from the runtime map and include exact paths.
@@ -932,7 +932,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
         }
 
         guard CodexRuntimeLocator.isRuntimeAvailable() else {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "computer-use",
                 direction: "internal",
                 event: "codex_runtime_missing.skipped",
@@ -998,11 +998,11 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
 
         Learned skills live at \(preparedLayout.learnedSkillsDirectory.path). Use or update them when the user asks to inspect, optimize, or learn from skills/logs, or when a repeated workflow would materially speed up future work. Create curated skills directly with specific names; do not create request-shaped `workflow_*` skills. Do not announce learned-skill checks or skill creation in progress or final answers unless the user asked about skills.
 
-        Message logs are stored in \(OpenClickyMessageLogStore.shared.logDirectory.path). The current JSONL log is \(OpenClickyMessageLogStore.shared.currentLogFile.path). Log review comments are available at \(OpenClickyMessageLogStore.shared.agentReviewCommentsFile.path), with JSONL comments at \(OpenClickyMessageLogStore.shared.reviewCommentsFile.path). When the user asks you to fix issues discovered from logs, read those files and treat each comment as actionable review context.
+        Message logs are stored in \(KlickMessageLogStore.shared.logDirectory.path). The current JSONL log is \(KlickMessageLogStore.shared.currentLogFile.path). Log review comments are available at \(KlickMessageLogStore.shared.agentReviewCommentsFile.path), with JSONL comments at \(KlickMessageLogStore.shared.reviewCommentsFile.path). When the user asks you to fix issues discovered from logs, read those files and treat each comment as actionable review context.
 
         When the user asks you to optimize skills, audit learned skills, or learn from logs, treat that as an active task: inspect the relevant files, identify repeatable improvements, archive old versions first, then create or update memory entries and learned skill files that make future agents faster and better.
 
-        Widget state is available at \(OpenClickyWidgetStateStore.snapshotURL.path). When the user asks about widgets or desktop task/status display, read that snapshot before changing widget behavior.
+        Widget state is available at \(KlickWidgetStateStore.snapshotURL.path). When the user asks about widgets or desktop task/status display, read that snapshot before changing widget behavior.
 
         You are allowed to help with computer-use tasks. Klick may be configured to use native CUA Swift or Background Computer Use for direct control before Agent Mode. When you operate the Mac from Agent Mode, prefer Klick's available direct computer-use path and the `cuaDriver` MCP server when available; describe it as Klick's computer-use path rather than assuming CUA is always selected. Do not choose or advertise Clawd or clawdcursor mouse/keyboard tools as the default for typing or focused-window control; use them only as an explicit fallback when Klick's direct computer-use path is unavailable and say that it is a fallback. Simple focused-window typing is normally intercepted by Klick before Agent Mode and handled through the selected direct computer-use backend.
 
@@ -1164,7 +1164,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
             status = .ready
             progressStage = .completed
             persistCompletedTurnMemoryIfNeeded()
-            Task { await OpenClickyAgentFileLeaseCoordinator.shared.releaseLeases(for: id) }
+            Task { await KlickAgentFileLeaseCoordinator.shared.releaseLeases(for: id) }
             currentLeasePaths = []
             if !queuedFollowUpPrompts.isEmpty {
                 let nextPrompt = queuedFollowUpPrompts.removeFirst()
@@ -1213,8 +1213,8 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
         let reportedWindow = CodexJSON.int(tokenUsage["modelContextWindow"]) ?? 0
         let maxTokens = reportedWindow > 0
             ? reportedWindow
-            : OpenClickyModelCatalog.contextWindowTokens(forModelID: resolvedModel)
-        contextUsage = OpenClickyContextUsage(
+            : KlickModelCatalog.contextWindowTokens(forModelID: resolvedModel)
+        contextUsage = KlickContextUsage(
             usedTokens: usedTokens,
             maxTokens: maxTokens,
             isEstimated: reportedWindow <= 0
@@ -1259,7 +1259,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
         contextUsage = nil
         hasInitializedProcess = false
         status = .failed(message)
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "agent",
             direction: "blocked",
             event: "openclicky.agent_task.blocked_forbidden_command",
@@ -1363,7 +1363,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
                 if !visibleText.isEmpty {
                     latestAssistantResponseForCompletedTurn = visibleText
                     upsertEntry(id: id, role: .assistant, text: visibleText)
-                    OpenClickyMessageLogStore.shared.appendConversationTurn(
+                    KlickMessageLogStore.shared.appendConversationTurn(
                         lane: "agent",
                         direction: "outgoing",
                         role: "assistant",
@@ -1417,14 +1417,14 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
     private func buildAgentCoordinationNote(for prompt: String) async throws -> String? {
         try Task.checkCancellation()
         let mentionedPaths = Self.extractLikelyFilePaths(from: prompt)
-        let leaseSummary: OpenClickyAgentFileLeaseCoordinator.LeaseSummary?
+        let leaseSummary: KlickAgentFileLeaseCoordinator.LeaseSummary?
 
         if mentionedPaths.isEmpty {
             currentLeasePaths = []
-            await OpenClickyAgentFileLeaseCoordinator.shared.releaseLeases(for: id)
+            await KlickAgentFileLeaseCoordinator.shared.releaseLeases(for: id)
             leaseSummary = nil
         } else {
-            let claimed = try await OpenClickyAgentFileLeaseCoordinator.shared.claimPathsWaitingForRelease(mentionedPaths, for: id, title: title)
+            let claimed = try await KlickAgentFileLeaseCoordinator.shared.claimPathsWaitingForRelease(mentionedPaths, for: id, title: title)
             try Task.checkCancellation()
             currentLeasePaths = claimed.claimedPaths
             leaseSummary = claimed
@@ -1434,7 +1434,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
         if let leaseSummary {
             activeClaims = leaseSummary.activeClaims
         } else {
-            activeClaims = await OpenClickyAgentFileLeaseCoordinator.shared.coordinationSnapshot(excluding: id)
+            activeClaims = await KlickAgentFileLeaseCoordinator.shared.coordinationSnapshot(excluding: id)
         }
         try Task.checkCancellation()
         let activeClaimsSection = activeClaims.isEmpty
@@ -1610,7 +1610,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
         guard !trimmedLine.isEmpty else { return }
         if Self.isNonFatalCodexRuntimeStderrLine(trimmedLine) {
             if Self.isSkillLoadDiagnosticLine(trimmedLine) {
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "agent",
                     direction: "internal",
                     event: "openclicky.skill_load.warning",
@@ -1722,7 +1722,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
             return
         }
 
-        OpenClickyConversationArchive.shared.append(
+        KlickConversationArchive.shared.append(
             id: UUID().uuidString,
             role: .assistant,
             text: agentResponse,
@@ -2015,7 +2015,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
                     onTextChunk: { _ in }
                 )
                 if let title = CodexAgentSession.cleanedFastFriendlyTitle(text, fallbackTitle: fallbackTitle) {
-                    OpenClickyMessageLogStore.shared.append(
+                    KlickMessageLogStore.shared.append(
                         lane: "agent",
                         direction: "incoming",
                         event: "openclicky.agent_task.title_generated",
@@ -2028,7 +2028,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
                     return title
                 }
             } catch {
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "agent",
                     direction: "incoming",
                     event: "openclicky.agent_task.title_generation_failed",
@@ -2042,7 +2042,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
         }
 
         if let anthropicAPIKey = AppBundleConfiguration.anthropicAPIKey() {
-            let fastAnthropicModel = OpenClickyModelCatalog.defaultAnthropicResponseModelID
+            let fastAnthropicModel = KlickModelCatalog.defaultAnthropicResponseModelID
             do {
                 let api = ClaudeAPI(
                     apiKey: anthropicAPIKey,
@@ -2055,7 +2055,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
                     userPrompt: userPrompt
                 )
                 if let title = CodexAgentSession.cleanedFastFriendlyTitle(text, fallbackTitle: fallbackTitle) {
-                    OpenClickyMessageLogStore.shared.append(
+                    KlickMessageLogStore.shared.append(
                         lane: "agent",
                         direction: "incoming",
                         event: "openclicky.agent_task.title_generated",
@@ -2069,7 +2069,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
                     return title
                 }
             } catch {
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "agent",
                     direction: "incoming",
                     event: "openclicky.agent_task.title_generation_failed",
@@ -2097,7 +2097,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
                     userPrompt: userPrompt
                 )
                 if let title = CodexAgentSession.cleanedFastFriendlyTitle(text, fallbackTitle: fallbackTitle) {
-                    OpenClickyMessageLogStore.shared.append(
+                    KlickMessageLogStore.shared.append(
                         lane: "agent",
                         direction: "incoming",
                         event: "openclicky.agent_task.title_generated",
@@ -2112,7 +2112,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
                     return title
                 }
             } catch {
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "agent",
                     direction: "incoming",
                     event: "openclicky.agent_task.title_generation_failed",
@@ -2138,7 +2138,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
     ) async -> String? {
         let model = SystemLanguageModel.default
         guard model.isAvailable else {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "agent",
                 direction: "incoming",
                 event: "openclicky.agent_task.title_generation_skipped",
@@ -2155,7 +2155,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
             let session = LanguageModelSession(instructions: systemPrompt)
             let response = try await session.respond(to: userPrompt)
             if let title = cleanedFastFriendlyTitle(response.content, fallbackTitle: fallbackTitle) {
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "agent",
                     direction: "incoming",
                     event: "openclicky.agent_task.title_generated",
@@ -2169,7 +2169,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
                 return title
             }
         } catch {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "agent",
                 direction: "incoming",
                 event: "openclicky.agent_task.title_generation_failed",

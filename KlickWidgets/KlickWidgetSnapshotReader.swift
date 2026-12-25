@@ -1,10 +1,10 @@
 import Foundation
 
-enum OpenClickyWidgetSnapshotReader {
+enum KlickWidgetSnapshotReader {
     static let appGroupIdentifier = "group.com.jkneen.openclicky"
     static let snapshotFileName = "widget-snapshot.json"
 
-    static func readSnapshot(fileManager: FileManager = .default) -> OpenClickyWidgetSnapshot {
+    static func readSnapshot(fileManager: FileManager = .default) -> KlickWidgetSnapshot {
         guard let containerURL = fileManager.containerURL(forSecurityApplicationGroupIdentifier: appGroupIdentifier) else {
             return .empty
         }
@@ -16,6 +16,6 @@ enum OpenClickyWidgetSnapshotReader {
 
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        return (try? decoder.decode(OpenClickyWidgetSnapshot.self, from: data)) ?? .empty
+        return (try? decoder.decode(KlickWidgetSnapshot.self, from: data)) ?? .empty
     }
 }

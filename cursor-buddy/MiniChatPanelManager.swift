@@ -39,12 +39,12 @@ enum ChatWorkspaceArchiveStore {
   private static let snapshotPersistenceQueue = DispatchQueue(label: "com.openclicky.chatWorkspaceArchiveStore.snapshots", qos: .utility)
 
   private static var snapshotsFileURL: URL {
-    OpenClickyJSONFileStore.openClickyDirectory(subpath: ["ChatArchive"])
+    KlickJSONFileStore.openClickyDirectory(subpath: ["ChatArchive"])
       .appendingPathComponent("archived-session-snapshots.json", isDirectory: false)
   }
 
   private static var relaunchableSnapshotsFileURL: URL {
-    OpenClickyJSONFileStore.openClickyDirectory(subpath: ["ChatArchive"])
+    KlickJSONFileStore.openClickyDirectory(subpath: ["ChatArchive"])
       .appendingPathComponent("relaunchable-session-snapshots.json", isDirectory: false)
   }
 
@@ -58,7 +58,7 @@ enum ChatWorkspaceArchiveStore {
   }
 
   static func loadSnapshots() -> [Snapshot] {
-    if let snapshots = OpenClickyJSONFileStore.read([Snapshot].self, from: snapshotsFileURL) {
+    if let snapshots = KlickJSONFileStore.read([Snapshot].self, from: snapshotsFileURL) {
       return snapshots
     }
     return migrateLegacyDefaultsSnapshots(defaultsKey: legacySnapshotsDefaultsKey, to: snapshotsFileURL)
@@ -91,7 +91,7 @@ enum ChatWorkspaceArchiveStore {
   }
 
   static func loadRelaunchableSnapshots() -> [Snapshot] {
-    let snapshots = OpenClickyJSONFileStore.read([Snapshot].self, from: relaunchableSnapshotsFileURL)
+    let snapshots = KlickJSONFileStore.read([Snapshot].self, from: relaunchableSnapshotsFileURL)
       ?? migrateLegacyDefaultsSnapshots(defaultsKey: legacyRelaunchableSnapshotsDefaultsKey, to: relaunchableSnapshotsFileURL)
     return snapshots.sorted { left, right in
       let leftDate = left.latestActivityAt ?? left.entries.last?.createdAt ?? left.createdAt ?? .distantPast
@@ -120,12 +120,12 @@ enum ChatWorkspaceArchiveStore {
         wasRenamedByUser: session.wasRenamedByUser
       )
     }
-    try? OpenClickyJSONFileStore.write(snapshots, to: relaunchableSnapshotsFileURL)
+    try? KlickJSONFileStore.write(snapshots, to: relaunchableSnapshotsFileURL)
   }
 
   static func removeRelaunchableSnapshot(for sessionID: UUID) {
     let snapshots = loadRelaunchableSnapshots().filter { $0.id != sessionID }
-    try? OpenClickyJSONFileStore.write(snapshots, to: relaunchableSnapshotsFileURL)
+    try? KlickJSONFileStore.write(snapshots, to: relaunchableSnapshotsFileURL)
   }
 
   private static func saveSnapshot(_ snapshot: Snapshot) {
@@ -135,7 +135,7 @@ enum ChatWorkspaceArchiveStore {
   }
 
   private static func saveSnapshots(_ snapshots: [Snapshot]) {
-    try? OpenClickyJSONFileStore.write(snapshots, to: snapshotsFileURL)
+    try? KlickJSONFileStore.write(snapshots, to: snapshotsFileURL)
   }
 
   /// One-time migration for snapshots persisted in UserDefaults before they
@@ -147,7 +147,7 @@ enum ChatWorkspaceArchiveStore {
       return []
     }
     do {
-      try OpenClickyJSONFileStore.write(snapshots, to: fileURL)
+      try KlickJSONFileStore.write(snapshots, to: fileURL)
       UserDefaults.standard.removeObject(forKey: defaultsKey)
     } catch {}
     return snapshots
@@ -164,9 +164,9 @@ final class MiniChatPanelManager: NSObject {
 
   func show(session: CodexAgentSession, companion: CompanionManager) {
     if let existing = panels[session.id] {
-      OpenClickyWindowLevels.applyPanelDialogLevel(to: existing)
+      KlickWindowLevels.applyPanelDialogLevel(to: existing)
       existing.orderFrontRegardless()
-      OpenClickySelfActivation.activateFromInside("show_existing_mini_chat")
+      KlickSelfActivation.activateFromInside("show_existing_mini_chat")
       return
     }
 
@@ -191,11 +191,11 @@ final class MiniChatPanelManager: NSObject {
     panel.isOpaque = false
     panel.backgroundColor = .clear
     panel.isMovableByWindowBackground = false
-    OpenClickyWindowLevels.applyPanelDialogLevel(to: panel)
+    KlickWindowLevels.applyPanelDialogLevel(to: panel)
     panel.collectionBehavior = [.fullScreenAuxiliary]
     panel.hasShadow = true
     panel.minSize = NSSize(width: 320, height: 400)
-    OpenClickyLiquidGlassWindowSurface.install(
+    KlickLiquidGlassWindowSurface.install(
       hostingView: hosting,
       in: panel,
       frame: NSRect(x: 0, y: 0, width: 380, height: 520),
@@ -216,7 +216,7 @@ final class MiniChatPanelManager: NSObject {
     delegates[session.id] = delegate
     panels[session.id] = panel
     panel.orderFrontRegardless()
-    OpenClickySelfActivation.activateFromInside("show_mini_chat")
+    KlickSelfActivation.activateFromInside("show_mini_chat")
   }
 
   func close(sessionID: UUID) {

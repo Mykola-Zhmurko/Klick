@@ -1,43 +1,43 @@
 import SwiftUI
 import WidgetKit
 
-struct OpenClickyWidgetEntry: TimelineEntry {
+struct KlickWidgetEntry: TimelineEntry {
     let date: Date
-    let snapshot: OpenClickyWidgetSnapshot
+    let snapshot: KlickWidgetSnapshot
 }
 
-struct OpenClickyWidgetProvider: TimelineProvider {
-    func placeholder(in context: Context) -> OpenClickyWidgetEntry {
-        OpenClickyWidgetEntry(date: Date(), snapshot: .empty)
+struct KlickWidgetProvider: TimelineProvider {
+    func placeholder(in context: Context) -> KlickWidgetEntry {
+        KlickWidgetEntry(date: Date(), snapshot: .empty)
     }
 
-    func getSnapshot(in context: Context, completion: @escaping (OpenClickyWidgetEntry) -> Void) {
-        completion(OpenClickyWidgetEntry(date: Date(), snapshot: OpenClickyWidgetSnapshotReader.readSnapshot()))
+    func getSnapshot(in context: Context, completion: @escaping (KlickWidgetEntry) -> Void) {
+        completion(KlickWidgetEntry(date: Date(), snapshot: KlickWidgetSnapshotReader.readSnapshot()))
     }
 
-    func getTimeline(in context: Context, completion: @escaping (Timeline<OpenClickyWidgetEntry>) -> Void) {
-        let entry = OpenClickyWidgetEntry(date: Date(), snapshot: OpenClickyWidgetSnapshotReader.readSnapshot())
+    func getTimeline(in context: Context, completion: @escaping (Timeline<KlickWidgetEntry>) -> Void) {
+        let entry = KlickWidgetEntry(date: Date(), snapshot: KlickWidgetSnapshotReader.readSnapshot())
         let nextRefresh = Calendar.current.date(byAdding: .minute, value: 15, to: Date()) ?? Date().addingTimeInterval(900)
         completion(Timeline(entries: [entry], policy: .after(nextRefresh)))
     }
 }
 
 @main
-struct OpenClickyWidgetsBundle: WidgetBundle {
+struct KlickWidgetsBundle: WidgetBundle {
     var body: some Widget {
-        OpenClickyActiveAgentsWidget()
-        OpenClickyTodayStatsWidget()
-        OpenClickyNeedsAttentionWidget()
+        KlickActiveAgentsWidget()
+        KlickTodayStatsWidget()
+        KlickNeedsAttentionWidget()
     }
 }
 
-struct OpenClickyActiveAgentsWidget: Widget {
+struct KlickActiveAgentsWidget: Widget {
     let kind = "OpenClickyActiveAgentsWidget"
 
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: kind, provider: OpenClickyWidgetProvider()) { entry in
-            OpenClickyWidgetContainer(title: "Active Agents", deepLink: OpenClickyWidgetDeepLink.agents) {
-                OpenClickyActiveAgentsWidgetView(snapshot: entry.snapshot)
+        StaticConfiguration(kind: kind, provider: KlickWidgetProvider()) { entry in
+            KlickWidgetContainer(title: "Active Agents", deepLink: KlickWidgetDeepLink.agents) {
+                KlickActiveAgentsWidgetView(snapshot: entry.snapshot)
             }
         }
         .configurationDisplayName("Klick Agents")
@@ -47,13 +47,13 @@ struct OpenClickyActiveAgentsWidget: Widget {
     }
 }
 
-struct OpenClickyTodayStatsWidget: Widget {
+struct KlickTodayStatsWidget: Widget {
     let kind = "OpenClickyTodayStatsWidget"
 
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: kind, provider: OpenClickyWidgetProvider()) { entry in
-            OpenClickyWidgetContainer(title: "Today", deepLink: OpenClickyWidgetDeepLink.agents) {
-                OpenClickyTodayStatsWidgetView(stats: entry.snapshot.todayStats)
+        StaticConfiguration(kind: kind, provider: KlickWidgetProvider()) { entry in
+            KlickWidgetContainer(title: "Today", deepLink: KlickWidgetDeepLink.agents) {
+                KlickTodayStatsWidgetView(stats: entry.snapshot.todayStats)
             }
         }
         .configurationDisplayName("Klick Today")
@@ -63,13 +63,13 @@ struct OpenClickyTodayStatsWidget: Widget {
     }
 }
 
-struct OpenClickyNeedsAttentionWidget: Widget {
+struct KlickNeedsAttentionWidget: Widget {
     let kind = "OpenClickyNeedsAttentionWidget"
 
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: kind, provider: OpenClickyWidgetProvider()) { entry in
-            OpenClickyWidgetContainer(title: "Review Items", deepLink: OpenClickyWidgetDeepLink.logs) {
-                OpenClickyNeedsAttentionWidgetView(snapshot: entry.snapshot)
+        StaticConfiguration(kind: kind, provider: KlickWidgetProvider()) { entry in
+            KlickWidgetContainer(title: "Review Items", deepLink: KlickWidgetDeepLink.logs) {
+                KlickNeedsAttentionWidgetView(snapshot: entry.snapshot)
             }
         }
         .configurationDisplayName("Klick Attention")
@@ -79,7 +79,7 @@ struct OpenClickyNeedsAttentionWidget: Widget {
     }
 }
 
-private struct OpenClickyWidgetContainer<Content: View>: View {
+private struct KlickWidgetContainer<Content: View>: View {
     @Environment(\.widgetFamily) private var family
     let title: String
     let deepLink: URL
@@ -88,7 +88,7 @@ private struct OpenClickyWidgetContainer<Content: View>: View {
     var body: some View {
         ZStack(alignment: .topTrailing) {
             Circle()
-                .fill(OpenClickyWidgetTheme.accent.opacity(0.28))
+                .fill(KlickWidgetTheme.accent.opacity(0.28))
                 .frame(width: family == .systemSmall ? 112 : 172, height: family == .systemSmall ? 112 : 172)
                 .blur(radius: 24)
                 .offset(x: family == .systemSmall ? 46 : 58, y: -52)
@@ -101,7 +101,7 @@ private struct OpenClickyWidgetContainer<Content: View>: View {
 
             VStack(alignment: .leading, spacing: contentSpacing) {
                 HStack(spacing: 8) {
-                    OpenClickyWidgetMark()
+                    KlickWidgetMark()
                     Text(title)
                         .font(.system(size: 13, weight: .semibold, design: .rounded))
                         .foregroundStyle(.white.opacity(0.96))
@@ -110,22 +110,22 @@ private struct OpenClickyWidgetContainer<Content: View>: View {
                     Text("LIVE")
                         .font(.system(size: 8, weight: .heavy, design: .rounded))
                         .tracking(0.9)
-                        .foregroundStyle(OpenClickyWidgetTheme.accent)
+                        .foregroundStyle(KlickWidgetTheme.accent)
                         .padding(.horizontal, 7)
                         .padding(.vertical, 4)
                         .background(
                             Capsule()
-                                .fill(OpenClickyWidgetTheme.accent.opacity(0.17))
+                                .fill(KlickWidgetTheme.accent.opacity(0.17))
                                 .overlay(
                                     Capsule()
-                                        .strokeBorder(OpenClickyWidgetTheme.accent.opacity(0.34), lineWidth: 1)
+                                        .strokeBorder(KlickWidgetTheme.accent.opacity(0.34), lineWidth: 1)
                                 )
                         )
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 7)
-                .background(OpenClickyWidgetTheme.headerBackground)
+                .background(KlickWidgetTheme.headerBackground)
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
 
                 content
@@ -147,7 +147,7 @@ private struct OpenClickyWidgetContainer<Content: View>: View {
                     endPoint: .bottomTrailing
                 )
                 RadialGradient(
-                    colors: [OpenClickyWidgetTheme.accent.opacity(0.24), .clear],
+                    colors: [KlickWidgetTheme.accent.opacity(0.24), .clear],
                     center: .topTrailing,
                     startRadius: 8,
                     endRadius: 170
@@ -182,9 +182,9 @@ private struct OpenClickyWidgetContainer<Content: View>: View {
     }
 }
 
-private struct OpenClickyActiveAgentsWidgetView: View {
+private struct KlickActiveAgentsWidgetView: View {
     @Environment(\.widgetFamily) private var family
-    let snapshot: OpenClickyWidgetSnapshot
+    let snapshot: KlickWidgetSnapshot
 
     var body: some View {
         if snapshot.activeAgents.isEmpty {
@@ -192,7 +192,7 @@ private struct OpenClickyActiveAgentsWidgetView: View {
         } else {
             VStack(alignment: .leading, spacing: 7) {
                 ForEach(Array(snapshot.activeAgents.prefix(maxRows))) { agent in
-                    Link(destination: URL(string: "openclicky://agent/\(agent.id.uuidString)") ?? OpenClickyWidgetDeepLink.agents) {
+                    Link(destination: URL(string: "openclicky://agent/\(agent.id.uuidString)") ?? KlickWidgetDeepLink.agents) {
                         HStack(alignment: .top, spacing: 8) {
                             statusDot(for: agent.status)
                                 .padding(.top, 3)
@@ -221,7 +221,7 @@ private struct OpenClickyActiveAgentsWidgetView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 10)
                         .padding(.vertical, family == .systemMedium ? 6 : 9)
-                        .modifier(OpenClickyWidgetCardStyle())
+                        .modifier(KlickWidgetCardStyle())
                     }
                     .foregroundStyle(.white.opacity(0.94))
                 }
@@ -261,14 +261,14 @@ private struct OpenClickyActiveAgentsWidgetView: View {
     }
 }
 
-private struct OpenClickyTodayStatsWidgetView: View {
+private struct KlickTodayStatsWidgetView: View {
     @Environment(\.widgetFamily) private var family
-    let stats: OpenClickyWidgetTodayStats
+    let stats: KlickWidgetTodayStats
 
     var body: some View {
         if family == .systemSmall {
             VStack(alignment: .leading, spacing: 8) {
-                statLine(value: stats.agentTasksCreated, label: "Agents", color: OpenClickyWidgetTheme.accent)
+                statLine(value: stats.agentTasksCreated, label: "Agents", color: KlickWidgetTheme.accent)
                 statLine(value: stats.voiceInteractions, label: "Voice", color: .purple)
                 statLine(value: stats.agentFailures + stats.logReviewComments, label: "Review", color: .orange)
             }
@@ -278,14 +278,14 @@ private struct OpenClickyTodayStatsWidgetView: View {
                 alignment: .leading,
                 spacing: 0
             ) {
-                statTile(value: stats.agentTasksCreated, label: "Agents", color: OpenClickyWidgetTheme.accent, compact: true)
+                statTile(value: stats.agentTasksCreated, label: "Agents", color: KlickWidgetTheme.accent, compact: true)
                 statTile(value: stats.agentCompletions, label: "Done", color: .green, compact: true)
                 statTile(value: stats.voiceInteractions, label: "Voice", color: .purple, compact: true)
                 statTile(value: stats.agentFailures + stats.logReviewComments, label: "Review", color: .orange, compact: true)
             }
         } else {
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], alignment: .leading, spacing: 10) {
-                statTile(value: stats.agentTasksCreated, label: "Agent tasks", color: OpenClickyWidgetTheme.accent)
+                statTile(value: stats.agentTasksCreated, label: "Agent tasks", color: KlickWidgetTheme.accent)
                 statTile(value: stats.agentCompletions, label: "Completed", color: .green)
                 statTile(value: stats.voiceInteractions, label: "Voice", color: .purple)
                 statTile(value: stats.agentFailures + stats.logReviewComments, label: "Needs review", color: .orange)
@@ -329,13 +329,13 @@ private struct OpenClickyTodayStatsWidgetView: View {
         .padding(.horizontal, compact ? 8 : 10)
         .padding(.vertical, compact ? 7 : 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .modifier(OpenClickyWidgetCardStyle())
+        .modifier(KlickWidgetCardStyle())
     }
 }
 
-private struct OpenClickyNeedsAttentionWidgetView: View {
+private struct KlickNeedsAttentionWidgetView: View {
     @Environment(\.widgetFamily) private var family
-    let snapshot: OpenClickyWidgetSnapshot
+    let snapshot: KlickWidgetSnapshot
 
     var body: some View {
         if snapshot.needsAttention.isEmpty {
@@ -343,7 +343,7 @@ private struct OpenClickyNeedsAttentionWidgetView: View {
         } else {
             VStack(alignment: .leading, spacing: 7) {
                 ForEach(Array(snapshot.needsAttention.prefix(maxRows))) { item in
-                    Link(destination: item.deepLink ?? OpenClickyWidgetDeepLink.logs) {
+                    Link(destination: item.deepLink ?? KlickWidgetDeepLink.logs) {
                         HStack(alignment: .top, spacing: 8) {
                             Image(systemName: iconName(for: item.kind))
                                 .font(.system(size: 11, weight: .bold))
@@ -369,7 +369,7 @@ private struct OpenClickyNeedsAttentionWidgetView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 10)
                         .padding(.vertical, family == .systemMedium ? 6 : 9)
-                        .modifier(OpenClickyWidgetCardStyle())
+                        .modifier(KlickWidgetCardStyle())
                     }
                     .foregroundStyle(.white.opacity(0.94))
                 }
@@ -388,7 +388,7 @@ private struct OpenClickyNeedsAttentionWidgetView: View {
         }
     }
 
-    private func iconName(for kind: OpenClickyWidgetAttentionItem.Kind) -> String {
+    private func iconName(for kind: KlickWidgetAttentionItem.Kind) -> String {
         switch kind {
         case .failedAgent:
             return "exclamationmark.triangle.fill"
@@ -403,14 +403,14 @@ private struct OpenClickyNeedsAttentionWidgetView: View {
         }
     }
 
-    private func color(for kind: OpenClickyWidgetAttentionItem.Kind) -> Color {
+    private func color(for kind: KlickWidgetAttentionItem.Kind) -> Color {
         switch kind {
         case .failedAgent:
             return .red
         case .missingPermission, .missingCredential:
             return .orange
         case .flaggedLog:
-            return OpenClickyWidgetTheme.accent
+            return KlickWidgetTheme.accent
         case .staleSnapshot:
             return .yellow
         }
@@ -432,11 +432,11 @@ private struct EmptyWidgetMessage: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .modifier(OpenClickyWidgetCardStyle())
+        .modifier(KlickWidgetCardStyle())
     }
 }
 
-private enum OpenClickyWidgetTheme {
+private enum KlickWidgetTheme {
     static let accent = Color(red: 0.33, green: 0.88, blue: 0.98)
 
     static var headerBackground: some ShapeStyle {
@@ -448,7 +448,7 @@ private enum OpenClickyWidgetTheme {
     }
 }
 
-private struct OpenClickyWidgetCardStyle: ViewModifier {
+private struct KlickWidgetCardStyle: ViewModifier {
     func body(content: Content) -> some View {
         content
             .background(
@@ -458,7 +458,7 @@ private struct OpenClickyWidgetCardStyle: ViewModifier {
                             colors: [
                                 .white.opacity(0.045),
                                 .white.opacity(0.018),
-                                OpenClickyWidgetTheme.accent.opacity(0.018)
+                                KlickWidgetTheme.accent.opacity(0.018)
                             ],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
@@ -470,7 +470,7 @@ private struct OpenClickyWidgetCardStyle: ViewModifier {
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: 15, style: .continuous)
-                            .strokeBorder(OpenClickyWidgetTheme.accent.opacity(0.05), lineWidth: 1)
+                            .strokeBorder(KlickWidgetTheme.accent.opacity(0.05), lineWidth: 1)
                             .blur(radius: 0.5)
                     )
                     .shadow(color: .black.opacity(0.08), radius: 7, x: 0, y: 4)
@@ -478,15 +478,15 @@ private struct OpenClickyWidgetCardStyle: ViewModifier {
     }
 }
 
-private struct OpenClickyWidgetMark: View {
+private struct KlickWidgetMark: View {
     var body: some View {
         ZStack {
             Circle()
-                .fill(OpenClickyWidgetTheme.accent.opacity(0.18))
+                .fill(KlickWidgetTheme.accent.opacity(0.18))
             Circle()
-                .strokeBorder(OpenClickyWidgetTheme.accent.opacity(0.55), lineWidth: 1)
+                .strokeBorder(KlickWidgetTheme.accent.opacity(0.55), lineWidth: 1)
             Circle()
-                .fill(OpenClickyWidgetTheme.accent)
+                .fill(KlickWidgetTheme.accent)
                 .frame(width: 5, height: 5)
         }
         .frame(width: 18, height: 18)

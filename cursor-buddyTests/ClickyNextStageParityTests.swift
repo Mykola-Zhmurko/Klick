@@ -11,7 +11,7 @@ struct ClickyNextStageParityTests {
         #expect(Bundle.main.bundleIdentifier == "com.jkneen.openclicky")
         #expect(Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String == "Klick")
         #expect(Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String == "Klick")
-        #expect(OpenClickyRuntimeMode.isDevelopmentBuild == true)
+        #expect(KlickRuntimeMode.isDevelopmentBuild == true)
         #expect(ClickyAnalytics.isEnabled == false)
     }
 

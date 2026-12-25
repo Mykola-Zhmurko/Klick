@@ -373,8 +373,8 @@ struct ClickyResponseCardCompactView: View {
     }
 
 
-    private var openableLinks: [OpenClickyOpenableLink] {
-        OpenClickyOpenableLinkExtractor.links(in: card.rawText, limit: 3)
+    private var openableLinks: [KlickOpenableLink] {
+        KlickOpenableLinkExtractor.links(in: card.rawText, limit: 3)
     }
 
     private func sanitizedDisplayText(_ text: String) -> String? {

@@ -177,7 +177,7 @@ final class CompanionAppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDel
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Self.shared = self
-        OpenClickyLocalVoiceAvailability.shared.startMonitoring()
+        KlickLocalVoiceAvailability.shared.startMonitoring()
         print("OpenClicky: Starting...")
         print("OpenClicky: Version \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown")")
 
@@ -213,7 +213,7 @@ final class CompanionAppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDel
 
         ClickyAnalytics.configure()
         ClickyAnalytics.trackAppOpened()
-        OpenClickyDesktopNotificationCenter.shared.configure()
+        KlickDesktopNotificationCenter.shared.configure()
 
         menuBarPanelManager = MenuBarPanelManager(companionManager: companionManager)
         startSystemAppearanceObservation()
@@ -339,11 +339,11 @@ final class CompanionAppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDel
 
     private func runDataRetentionCleanup() {
         let result = companionManager.codexHomeManager.pruneExpiredData()
-        let conversationRecords = OpenClickyConversationArchive.shared.pruneExpiredRecords()
+        let conversationRecords = KlickConversationArchive.shared.pruneExpiredRecords()
         let compactedArchiveCleared = companionManager.clearExpiredCompactedVoiceArchive()
         let audioLogs = LocalMLXAudioServerController.pruneOldAudioLogs()
-        OpenClickyMessageLogStore.shared.pruneOldMessageLogs()
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.pruneOldMessageLogs()
+        KlickMessageLogStore.shared.append(
             lane: "app",
             direction: "internal",
             event: "openclicky.retention.cleaned",
@@ -408,7 +408,7 @@ final class CompanionAppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDel
 
         menuBarPanelManager?.hidePanel()
         companionManager.closeAndHideVisibleWindows()
-        OpenClickyBrowserWorkspaceWindowManager.shared.close()
+        KlickBrowserWorkspaceWindowManager.shared.close()
         MiniChatPanelManager.shared.destroyAll()
 
         for window in NSApp.windows where window.isVisible && !Self.isSystemChromeWindow(window) {
@@ -471,7 +471,7 @@ final class CompanionAppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDel
     /// `applicationShouldHandleReopen` for Dock/Finder clicks, so the main window
     /// is reopened here.
     private func reopenMainInterfaceFromUserActivation() {
-        guard !OpenClickySelfActivation.wasRecent else { return }
+        guard !KlickSelfActivation.wasRecent else { return }
         guard !isKlickTourActive, !companionManager.willStartKlickTourIfNeeded else { return }
         guard !activationPolicyController.hasVisibleNonMainManagedWindow else { return }
         let windows = companionManager.notchCaptureWindowManager
@@ -492,7 +492,7 @@ final class CompanionAppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDel
     }
 
     func showBrowserWorkspaceFromApplicationMenu() {
-        OpenClickyBrowserWorkspaceWindowManager.shared.show(delegate: companionManager)
+        KlickBrowserWorkspaceWindowManager.shared.show(delegate: companionManager)
     }
 
     func showVisualIntelligenceWorkspaceFromApplicationMenu() {
@@ -570,7 +570,7 @@ final class CompanionAppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDel
         state: SPUUserUpdateState
     ) {
         guard handleShowingUpdate, !state.userInitiated else { return }
-        OpenClickySelfActivation.activateFromInside("sparkle_update")
+        KlickSelfActivation.activateFromInside("sparkle_update")
         menuBarPanelManager?.showPanelOnLaunch()
     }
 
@@ -712,7 +712,7 @@ private final class AppActivationPolicyController: NSObject {
             let causeDescription = causeWindow.map { Self.windowDescription($0) }
                 ?? (chatPanelVisible ? "main chat panel" : Self.windowDescription(nil))
             print("[OpenClicky][Activation] policy -> .regular (window: \(causeDescription))")
-            OpenClickySelfActivation.activateFromInside("activation_policy_regular")
+            KlickSelfActivation.activateFromInside("activation_policy_regular")
         case .accessory:
             if let reason {
                 print("[OpenClicky][Activation] policy -> .accessory (\(reason))")
@@ -767,7 +767,7 @@ private final class AppActivationPolicyController: NSObject {
 /// so `applicationDidBecomeActive` only reacts to the user switching to Klick
 /// from outside (⌘-Tab, Dock).
 @MainActor
-enum OpenClickySelfActivation {
+enum KlickSelfActivation {
     private static var lastInternalActivation: TimeInterval = 0
     private static let window: TimeInterval = 1.0
 

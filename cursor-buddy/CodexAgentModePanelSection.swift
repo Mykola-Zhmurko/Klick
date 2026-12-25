@@ -572,7 +572,7 @@ struct CodexAgentModeSettingsSheet: View {
                         subtitle: "Chooses the text model behind Klick's spoken replies. Realtime speech models live in Voice settings."
                     ) {
                         modelOptionGrid(
-                            options: OpenClickyModelCatalog.voiceResponseModels,
+                            options: KlickModelCatalog.voiceResponseModels,
                             selectedModelID: selectedCompanionModelID,
                             select: setSelectedCompanionModel
                         )
@@ -584,7 +584,7 @@ struct CodexAgentModeSettingsSheet: View {
                             subtitle: "The model that finds things on screen. Claude uses Anthropic Computer Use; Codex uses your ChatGPT sign-in and sees the screen as an image."
                         ) {
                             modelOptionGrid(
-                                options: OpenClickyModelCatalog.computerUseModels,
+                                options: KlickModelCatalog.computerUseModels,
                                 selectedModelID: selectedComputerUseModelID,
                                 select: setSelectedComputerUseModel
                             )
@@ -596,7 +596,7 @@ struct CodexAgentModeSettingsSheet: View {
                         ) {
                             VStack(spacing: 7) {
                                 modelOptionGrid(
-                                    options: OpenClickyModelCatalog.codexActionsModels,
+                                    options: KlickModelCatalog.codexActionsModels,
                                     selectedModelID: session.model,
                                     select: session.setModel
                                 )
@@ -876,7 +876,7 @@ struct CodexAgentModeSettingsSheet: View {
     }
 
     private func modelOptionGrid(
-        options: [OpenClickyModelOption],
+        options: [KlickModelOption],
         selectedModelID: String,
         select: @escaping (String) -> Void
     ) -> some View {
@@ -895,7 +895,7 @@ struct CodexAgentModeSettingsSheet: View {
     }
 
     private func modelOptionButton(
-        option: OpenClickyModelOption,
+        option: KlickModelOption,
         isSelected: Bool,
         action: @escaping () -> Void
     ) -> some View {

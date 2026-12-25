@@ -1,28 +1,28 @@
 import Foundation
 
-struct OpenClickyWidgetSnapshot: Codable, Equatable {
+struct KlickWidgetSnapshot: Codable, Equatable {
     static let schemaVersion = 1
 
     var schemaVersion: Int
     var generatedAt: Date
-    var activeAgents: [OpenClickyWidgetAgentSummary]
-    var todayStats: OpenClickyWidgetTodayStats
-    var needsAttention: [OpenClickyWidgetAttentionItem]
+    var activeAgents: [KlickWidgetAgentSummary]
+    var todayStats: KlickWidgetTodayStats
+    var needsAttention: [KlickWidgetAttentionItem]
     var latestMemorySummary: String?
-    var privacy: OpenClickyWidgetPrivacySettings
+    var privacy: KlickWidgetPrivacySettings
 
-    static let empty = OpenClickyWidgetSnapshot(
+    static let empty = KlickWidgetSnapshot(
         schemaVersion: schemaVersion,
         generatedAt: Date(),
         activeAgents: [],
-        todayStats: OpenClickyWidgetTodayStats(),
+        todayStats: KlickWidgetTodayStats(),
         needsAttention: [],
         latestMemorySummary: nil,
-        privacy: OpenClickyWidgetPrivacySettings()
+        privacy: KlickWidgetPrivacySettings()
     )
 }
 
-struct OpenClickyWidgetAgentSummary: Codable, Identifiable, Equatable {
+struct KlickWidgetAgentSummary: Codable, Identifiable, Equatable {
     var id: UUID
     var title: String
     var status: String
@@ -30,7 +30,7 @@ struct OpenClickyWidgetAgentSummary: Codable, Identifiable, Equatable {
     var updatedAt: Date
 }
 
-struct OpenClickyWidgetTodayStats: Codable, Equatable {
+struct KlickWidgetTodayStats: Codable, Equatable {
     var voiceInteractions: Int
     var agentTasksCreated: Int
     var agentCompletions: Int
@@ -52,7 +52,7 @@ struct OpenClickyWidgetTodayStats: Codable, Equatable {
     }
 }
 
-struct OpenClickyWidgetAttentionItem: Codable, Identifiable, Equatable {
+struct KlickWidgetAttentionItem: Codable, Identifiable, Equatable {
     enum Kind: String, Codable, Equatable {
         case failedAgent
         case missingPermission
@@ -69,7 +69,7 @@ struct OpenClickyWidgetAttentionItem: Codable, Identifiable, Equatable {
     var deepLink: URL?
 }
 
-struct OpenClickyWidgetPrivacySettings: Codable, Equatable {
+struct KlickWidgetPrivacySettings: Codable, Equatable {
     var widgetsEnabled: Bool
     var includesAgentTaskNames: Bool
     var includesMemorySnippets: Bool
@@ -88,7 +88,7 @@ struct OpenClickyWidgetPrivacySettings: Codable, Equatable {
     }
 }
 
-enum OpenClickyWidgetDeepLink {
+enum KlickWidgetDeepLink {
     static let agents = URL(string: "openclicky://agents")!
     static let settings = URL(string: "openclicky://settings")!
     static let logs = URL(string: "openclicky://logs")!

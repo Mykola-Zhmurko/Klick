@@ -151,7 +151,7 @@ enum CircleSelectSnapResolver {
         speechTokens: Set<String>
     ) -> [ScoredCandidate] {
         let ownPID = ProcessInfo.processInfo.processIdentifier
-        let windows = OpenClickyComputerUseWindowEnumerator.visibleWindows()
+        let windows = KlickComputerUseWindowEnumerator.visibleWindows()
             .filter { $0.pid != ownPID && $0.isOnScreen && $0.layer == 0 }
 
         return windows.compactMap { window in

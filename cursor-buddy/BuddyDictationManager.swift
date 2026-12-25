@@ -463,7 +463,7 @@ final class BuddyDictationManager: NSObject, ObservableObject {
         currentPermissionProblem = nil
         isPreparingToRecord = true
 
-        OpenClickySelfActivation.activateFromInside("dictation_initial_permissions")
+        KlickSelfActivation.activateFromInside("dictation_initial_permissions")
 
         do {
             try await Task.sleep(for: .milliseconds(200))
@@ -492,7 +492,7 @@ final class BuddyDictationManager: NSObject, ObservableObject {
         lastStartRequestedAt = Date()
         guard !isDictationInProgress else {
             logVoiceStart(startSource, result: "blocked:busy")
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "voice",
                 direction: "internal",
                 event: "voice.dictation.start_ignored_busy",
@@ -553,7 +553,7 @@ final class BuddyDictationManager: NSObject, ObservableObject {
                     "source": String(describing: startSource)
                 ]
             )
-            OpenClickySelfActivation.activateFromInside("dictation_start_permissions")
+            KlickSelfActivation.activateFromInside("dictation_start_permissions")
 
             do {
                 try await Task.sleep(for: .milliseconds(200))
@@ -1176,7 +1176,7 @@ final class BuddyDictationManager: NSObject, ObservableObject {
             enrichedFields["sessionID"] = activeDictationSessionID.uuidString
         }
 
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "voice",
             direction: "internal",
             event: event,

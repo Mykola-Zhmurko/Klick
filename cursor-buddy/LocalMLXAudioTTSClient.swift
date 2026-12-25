@@ -248,7 +248,7 @@ private nonisolated struct CloudVoicePerson: Sendable {
 }
 
 @MainActor
-final class LocalMLXAudioTTSClient: OpenClickyTTSClient {
+final class LocalMLXAudioTTSClient: KlickTTSClient {
     /// Language code of the answer being spoken ("de"/"en"/"ru"/"uk"/"pl"/"es"/"sq"),
     /// set by CompanionManager from the user's utterance; nil = detect from the text.
     static var responseLanguageCode: String?
@@ -284,8 +284,8 @@ final class LocalMLXAudioTTSClient: OpenClickyTTSClient {
     private var playerNode: AVAudioPlayerNode?
     private weak var activeStreamingSession: StreamingTTSSession?
 
-    private var selectedTTSProvider: OpenClickyTTSProvider {
-        OpenClickyTTSProvider.resolve(AppBundleConfiguration.ttsProviderRaw())
+    private var selectedTTSProvider: KlickTTSProvider {
+        KlickTTSProvider.resolve(AppBundleConfiguration.ttsProviderRaw())
     }
 
     private var usesCloudEndpoint: Bool {
@@ -297,7 +297,7 @@ final class LocalMLXAudioTTSClient: OpenClickyTTSClient {
     private var resolvedMainCloudEndpoint: OpenAIEndpointResolver.ResolvedEndpoint {
         let selectedModelID = UserDefaults.standard.string(forKey: "selectedVoiceResponseModel")
             ?? UserDefaults.standard.string(forKey: "selectedClaudeModel")
-            ?? OpenClickyModelCatalog.defaultVoiceResponseModelID
+            ?? KlickModelCatalog.defaultVoiceResponseModelID
         return OpenAIEndpointResolver.resolve(modelID: selectedModelID)
     }
 
@@ -471,7 +471,7 @@ final class LocalMLXAudioTTSClient: OpenClickyTTSClient {
         let resolvedUsesCloud = usesCloudEndpoint
         let resolvedPreferredLanguageCode = Self.responseLanguageCode
 
-        if selectedTTSProvider == .mainModel && !OpenClickyModelCatalog.isSpeechModelID(resolvedModelID) {
+        if selectedTTSProvider == .mainModel && !KlickModelCatalog.isSpeechModelID(resolvedModelID) {
             throw LocalMLXAudioTTSError(
                 code: -1,
                 message: "This model has no speech (TTS). Pick a speech model as the Main model, or choose the Mac voice."
@@ -661,7 +661,7 @@ final class LocalMLXAudioTTSClient: OpenClickyTTSClient {
         }
     }
 
-    // MARK: - OpenClickyTTSClient streaming conformance
+    // MARK: - KlickTTSClient streaming conformance
 
     func beginStreamingResponse(onPlaybackStarted: @escaping @MainActor () -> Void) -> StreamingTTSSession {
         stopPlayback()
@@ -1653,7 +1653,7 @@ final class LocalMLXAudioTTSClient: OpenClickyTTSClient {
             if let errorMessage {
                 fields["error"] = errorMessage
             }
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "voice",
                 direction: "outgoing",
                 event: event,

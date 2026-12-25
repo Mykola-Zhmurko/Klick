@@ -418,7 +418,7 @@ struct CompanionPanelView: View {
                 status: isAppleFoundationDetected ? "Ready" : "Optional"
             )
 
-            OpenClickyVoiceBackendSelector(companion: companionManager, style: .panel)
+            KlickVoiceBackendSelector(companion: companionManager, style: .panel)
                 .padding(.top, 2)
         }
         .padding(10)
@@ -437,15 +437,15 @@ struct CompanionPanelView: View {
     }
 
     private var isCodexRuntimeDetected: Bool {
-        OpenClickyProviderDiscovery.codexAvailability().isAvailable
+        KlickProviderDiscovery.codexAvailability().isAvailable
     }
 
     private var isClaudeCodeDetected: Bool {
-        OpenClickyProviderDiscovery.claudeAvailability().isAvailable
+        KlickProviderDiscovery.claudeAvailability().isAvailable
     }
 
     private var isAppleFoundationDetected: Bool {
-        OpenClickyProviderDiscovery.appleAvailability().isAvailable
+        KlickProviderDiscovery.appleAvailability().isAvailable
     }
 
     private func firstRunSetupRow(

@@ -392,7 +392,7 @@ struct HandoffQueuedRegionScreenshot: Identifiable, Equatable {
     }
 }
 
-enum OpenClickyConversationSource: String, Codable, Equatable, Sendable {
+enum KlickConversationSource: String, Codable, Equatable, Sendable {
     case voice
     case quickAsk
     case panelChat
@@ -413,7 +413,7 @@ enum OpenClickyConversationSource: String, Codable, Equatable, Sendable {
 }
 
 /// Context-window occupancy of one Klick surface, shown by the context meter.
-struct OpenClickyContextUsage: Equatable, Codable {
+struct KlickContextUsage: Equatable, Codable {
     var usedTokens: Int
     var maxTokens: Int
     var isEstimated: Bool
@@ -426,8 +426,8 @@ struct OpenClickyContextUsage: Equatable, Codable {
     /// Rough occupancy estimate from character counts (about 4 characters per
     /// token, about 1,000 tokens per attached image). Marked estimated until a
     /// backend reports real token usage.
-    static func estimated(textCharacters: Int, imageCount: Int = 0, maxTokens: Int) -> OpenClickyContextUsage {
-        OpenClickyContextUsage(
+    static func estimated(textCharacters: Int, imageCount: Int = 0, maxTokens: Int) -> KlickContextUsage {
+        KlickContextUsage(
             usedTokens: max(1, textCharacters / 4 + imageCount * 1_000),
             maxTokens: maxTokens,
             isEstimated: true
@@ -438,10 +438,10 @@ struct OpenClickyContextUsage: Equatable, Codable {
 /// Shared in-memory context reading for the small Ask-Klick window
 /// (voice / text response path). Starts empty on launch.
 @MainActor
-final class OpenClickyContextUsageStore: ObservableObject {
-    static let shared = OpenClickyContextUsageStore()
+final class KlickContextUsageStore: ObservableObject {
+    static let shared = KlickContextUsageStore()
 
-    @Published var ask: OpenClickyContextUsage?
+    @Published var ask: KlickContextUsage?
 
     private init() {}
 }
@@ -450,8 +450,8 @@ final class OpenClickyContextUsageStore: ObservableObject {
 /// The values live in the discovery cache; views observe this store so the
 /// meter re-renders once discovery lands.
 @MainActor
-final class OpenClickyModelWindowStore: ObservableObject {
-    static let shared = OpenClickyModelWindowStore()
+final class KlickModelWindowStore: ObservableObject {
+    static let shared = KlickModelWindowStore()
 
     @Published private(set) var revision = 0
 
@@ -481,23 +481,23 @@ struct VoiceConversationExchange {
     }
 }
 
-struct OpenClickyConversationRecord: Identifiable, Codable, Equatable, Sendable {
+struct KlickConversationRecord: Identifiable, Codable, Equatable, Sendable {
     let id: String
     var role: CodexTranscriptEntry.Role
     var text: String
-    var source: OpenClickyConversationSource
+    var source: KlickConversationSource
     var conversationID: String?
     var createdAt: Date
 }
 
 @MainActor
-final class OpenClickyConversationArchive: ObservableObject {
-    static let shared = OpenClickyConversationArchive()
+final class KlickConversationArchive: ObservableObject {
+    static let shared = KlickConversationArchive()
     static let maximumRecordCount = 400
     static let historyRetentionDays = 30
 
     @discardableResult
-    func pruneExpiredRecords(olderThanDays days: Int = OpenClickyConversationArchive.historyRetentionDays, now: Date = Date()) -> Int {
+    func pruneExpiredRecords(olderThanDays days: Int = KlickConversationArchive.historyRetentionDays, now: Date = Date()) -> Int {
         let cutoff = now.addingTimeInterval(-Double(days) * 86_400)
         let before = records.count
         records.removeAll { $0.createdAt < cutoff }
@@ -508,7 +508,7 @@ final class OpenClickyConversationArchive: ObservableObject {
         return removed
     }
 
-    @Published private(set) var records: [OpenClickyConversationRecord] = []
+    @Published private(set) var records: [KlickConversationRecord] = []
 
     private let fileManager: FileManager
     private let fileURL: URL
@@ -534,7 +534,7 @@ final class OpenClickyConversationArchive: ObservableObject {
         id: String,
         role: CodexTranscriptEntry.Role,
         text: String,
-        source: OpenClickyConversationSource,
+        source: KlickConversationSource,
         conversationID: String,
         createdAt: Date = Date()
     ) {
@@ -555,7 +555,7 @@ final class OpenClickyConversationArchive: ObservableObject {
         }
 
         records.append(
-            OpenClickyConversationRecord(
+            KlickConversationRecord(
                 id: id,
                 role: role,
                 text: trimmedText,
@@ -571,12 +571,12 @@ final class OpenClickyConversationArchive: ObservableObject {
     }
 
     @discardableResult
-    func removeConversationTail(conversationID: String, fromRecordID recordID: String) -> [OpenClickyConversationRecord] {
+    func removeConversationTail(conversationID: String, fromRecordID recordID: String) -> [KlickConversationRecord] {
         guard let startIndex = records.firstIndex(where: { $0.id == recordID && $0.conversationID == conversationID }) else {
             return []
         }
-        var removed: [OpenClickyConversationRecord] = []
-        var kept: [OpenClickyConversationRecord] = []
+        var removed: [KlickConversationRecord] = []
+        var kept: [KlickConversationRecord] = []
         kept.reserveCapacity(records.count)
         for (idx, record) in records.enumerated() {
             if idx >= startIndex && record.conversationID == conversationID {
@@ -597,7 +597,7 @@ final class OpenClickyConversationArchive: ObservableObject {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         records[index].text = trimmed
-        var kept: [OpenClickyConversationRecord] = []
+        var kept: [KlickConversationRecord] = []
         kept.reserveCapacity(records.count)
         for (idx, record) in records.enumerated() {
             if idx > index && record.conversationID == conversationID {
@@ -617,7 +617,7 @@ final class OpenClickyConversationArchive: ObservableObject {
         }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        if let decoded = try? decoder.decode([OpenClickyConversationRecord].self, from: data) {
+        if let decoded = try? decoder.decode([KlickConversationRecord].self, from: data) {
             let filtered = decoded.filter {
                 $0.role != .command && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             }

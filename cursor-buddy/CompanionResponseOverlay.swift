@@ -18,7 +18,7 @@ import SwiftUI
 final class CompanionResponseOverlayViewModel: ObservableObject {
     @Published var streamingResponseText: String = ""
     @Published var isShowingResponse: Bool = false
-    @Published var providerFamily: OpenClickyVoiceBackendFamily?
+    @Published var providerFamily: KlickVoiceBackendFamily?
     weak var companion: CompanionManager?
     var onCloseRequested: (() -> Void)?
 }
@@ -106,7 +106,7 @@ final class CompanionResponseOverlayManager {
     /// Explicit user-close: stop the pending auto-hide, hide at once and log it.
     func closeByUserRequest() {
         guard isVisible else { return }
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "voice",
             direction: "internal",
             event: "voice.response.bubble_closed_by_user",
@@ -191,7 +191,7 @@ final class CompanionResponseOverlayManager {
             rootView: CompanionResponseOverlayView(viewModel: overlayViewModel)
                 .frame(maxWidth: overlayMaxWidth)
         )
-        OpenClickyLiquidGlassWindowSurface.install(
+        KlickLiquidGlassWindowSurface.install(
             hostingView: hostingView,
             in: responseOverlayPanel,
             frame: initialFrame,

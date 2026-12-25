@@ -34,9 +34,9 @@ struct ConversationSidebarView: View {
   @State private var deleteTarget: SidebarChatTarget?
   @State private var renameDraft: String = ""
   @Environment(\.colorScheme) private var colorScheme
-  @AppStorage(AppBundleConfiguration.userAppFontDefaultsKey) private var appFontRawValue = OpenClickyResponseCaptionFont.fallback.rawValue
+  @AppStorage(AppBundleConfiguration.userAppFontDefaultsKey) private var appFontRawValue = KlickResponseCaptionFont.fallback.rawValue
   @AppStorage(AppBundleConfiguration.userAppBoldTextDefaultsKey) private var appBoldTextEnabled = false
-  @AppStorage(AppBundleConfiguration.userInterfaceTextSizeDefaultsKey) private var interfaceTextSizeRawValue = OpenClickyInterfaceTextSize.fallback.rawValue
+  @AppStorage(AppBundleConfiguration.userInterfaceTextSizeDefaultsKey) private var interfaceTextSizeRawValue = KlickInterfaceTextSize.fallback.rawValue
   @AppStorage(AppBundleConfiguration.userAppBodyFontSizeDefaultsKey) private var appBodyFontSize = 13.0
   @AppStorage(AppBundleConfiguration.userAppSubtextFontSizeDefaultsKey) private var appSubtextFontSize = 11.0
   @AppStorage(AppBundleConfiguration.userThemeDefaultsKey) private var clickyTheme = ClickyTheme.system.rawValue
@@ -60,8 +60,8 @@ struct ConversationSidebarView: View {
     }
   }
 
-  private var appFont: OpenClickyResponseCaptionFont {
-    OpenClickyResponseCaptionFont.resolved(appFontRawValue)
+  private var appFont: KlickResponseCaptionFont {
+    KlickResponseCaptionFont.resolved(appFontRawValue)
   }
 
   private var bodyFontSize: CGFloat { CGFloat(appBodyFontSize) }
@@ -69,7 +69,7 @@ struct ConversationSidebarView: View {
 
   private func appUIFont(size: CGFloat, weight: Font.Weight = .medium) -> Font {
     appFont.swiftUIFont(
-      size: OpenClickyInterfaceTextSize.scaled(size, rawValue: interfaceTextSizeRawValue),
+      size: KlickInterfaceTextSize.scaled(size, rawValue: interfaceTextSizeRawValue),
       weight: appResolvedWeight(weight)
     )
   }

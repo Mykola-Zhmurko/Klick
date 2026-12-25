@@ -13,7 +13,7 @@ final class ThreeDViewerWindowManager: ObservableObject {
 
     static let shared = ThreeDViewerWindowManager()
 
-    private let windowController = OpenClickyManagedWindowController<ThreeDViewerWindowContent>(
+    private let windowController = KlickManagedWindowController<ThreeDViewerWindowContent>(
         configuration: .init(
             title: "Generated 3D Models",
             size: NSSize(width: 420, height: 540),

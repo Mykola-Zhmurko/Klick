@@ -8,7 +8,7 @@
 import Foundation
 import Security
 
-nonisolated enum OpenClickyAnswerMode: String, CaseIterable, Identifiable {
+nonisolated enum KlickAnswerMode: String, CaseIterable, Identifiable {
     case automatic
     case textOnly
     case voiceOnly
@@ -64,7 +64,7 @@ nonisolated enum AppBundleConfiguration {
     static let defaultLocalAudioTTSModelID = "mlx-community/Qwen3-TTS-12Hz-0.6B-CustomVoice-8bit"
     static let defaultLocalAudioSTTModelID = "mlx-community/parakeet-tdt-0.6b-v3"
     static let userTTSProviderDefaultsKey = "openClickyTTSProvider"
-    static let defaultAnswerMode: OpenClickyAnswerMode = .automatic
+    static let defaultAnswerMode: KlickAnswerMode = .automatic
     static let userAnswerModeDefaultsKey = "openClickyAnswerMode"
     static let openClickyVoicePlaybackVolumeDefaultsKey = "openClickyVoicePlaybackVolume"
     static let defaultVoicePlaybackVolume = 0.45
@@ -562,9 +562,9 @@ nonisolated enum AppBundleConfiguration {
         return min(max(volume, 0.0), 1.0)
     }
 
-    static func answerMode() -> OpenClickyAnswerMode {
+    static func answerMode() -> KlickAnswerMode {
         guard let rawValue = userDefaultsValue(forKey: userAnswerModeDefaultsKey),
-              let mode = OpenClickyAnswerMode(rawValue: rawValue) else {
+              let mode = KlickAnswerMode(rawValue: rawValue) else {
             return defaultAnswerMode
         }
         return mode

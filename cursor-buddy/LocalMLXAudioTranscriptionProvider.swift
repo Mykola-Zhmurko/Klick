@@ -386,7 +386,7 @@ final class LocalMLXAudioTranscriptionProvider: BuddyTranscriptionProvider {
             if let errorMessage {
                 fields["error"] = errorMessage
             }
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "voice",
                 direction: "outgoing",
                 event: event,

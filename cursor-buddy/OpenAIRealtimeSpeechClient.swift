@@ -14,7 +14,7 @@ import Foundation
 /// when selected, OpenClicky should not also route the same response
 /// through ElevenLabs, Cartesia, or Deepgram.
 @MainActor
-final class OpenAIRealtimeSpeechClient: OpenClickyTTSClient {
+final class OpenAIRealtimeSpeechClient: KlickTTSClient {
     nonisolated static let streamSampleRate: Double = 24_000
     private nonisolated static let defaultVoiceID = "cedar"
     private nonisolated static let minimumInputAudioBytes = Int(streamSampleRate * 2 * 0.18)
@@ -643,7 +643,7 @@ final class OpenAIRealtimeSpeechClient: OpenClickyTTSClient {
             webSocket.cancel(with: .normalClosure, reason: nil)
         }
 
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "computer-use",
             direction: "outgoing",
             event: "openai_realtime.image_analysis.request",
@@ -745,7 +745,7 @@ final class OpenAIRealtimeSpeechClient: OpenClickyTTSClient {
             )
         }
 
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "computer-use",
             direction: "incoming",
             event: "openai_realtime.image_analysis.response",

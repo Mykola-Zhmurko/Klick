@@ -316,7 +316,7 @@ private final class PermissionDragAssistantWindowManager {
     func show(message: String) {
         if panel == nil {
             createPanel(message: message)
-        } else if let hostingView: NSHostingView<PermissionDragAssistantView> = OpenClickyLiquidGlassWindowSurface.hostingView(in: panel) {
+        } else if let hostingView: NSHostingView<PermissionDragAssistantView> = KlickLiquidGlassWindowSurface.hostingView(in: panel) {
             hostingView.rootView = PermissionDragAssistantView(message: message)
         }
 
@@ -342,7 +342,7 @@ private final class PermissionDragAssistantWindowManager {
         assistantPanel.isReleasedWhenClosed = false
         assistantPanel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary]
 
-        OpenClickyLiquidGlassWindowSurface.install(
+        KlickLiquidGlassWindowSurface.install(
             hostingView: NSHostingView(rootView: PermissionDragAssistantView(message: message)),
             in: assistantPanel,
             frame: NSRect(origin: .zero, size: panelSize),
@@ -470,7 +470,7 @@ extension NSScreen {
     /// the user is actually working on. Prefer the frontmost non-OpenClicky
     /// window, then the live pointer, then existing OpenClicky windows.
     static func openClickyActiveInteractionScreen() -> NSScreen? {
-        if let focusedWindow = OpenClickyComputerUseWindowEnumerator.frontmostTargetWindow(),
+        if let focusedWindow = KlickComputerUseWindowEnumerator.frontmostTargetWindow(),
            let focusedScreen = screen(containingQuartzWindowBounds: focusedWindow.bounds) {
             return focusedScreen
         }
@@ -516,7 +516,7 @@ extension NSScreen {
         )
     }
 
-    private static func screen(containingQuartzWindowBounds bounds: OpenClickyComputerUseWindowBounds) -> NSScreen? {
+    private static func screen(containingQuartzWindowBounds bounds: KlickComputerUseWindowBounds) -> NSScreen? {
         let quartzCenter = CGPoint(
             x: CGFloat(bounds.x + (bounds.width / 2)),
             y: CGFloat(bounds.y + (bounds.height / 2))

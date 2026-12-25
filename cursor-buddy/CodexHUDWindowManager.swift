@@ -3,7 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 import Combine
 
-enum OpenClickyHUDLayout {
+enum KlickHUDLayout {
     static let width: CGFloat = 980
     static let height: CGFloat = 560
     static let minimumWidth: CGFloat = 720
@@ -14,7 +14,7 @@ enum OpenClickyHUDLayout {
     static let fallbackMinimumDimension: CGFloat = 240
 }
 
-private final class OpenClickyHUDPanel: NSPanel {
+private final class KlickHUDPanel: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
 }
@@ -22,7 +22,7 @@ private final class OpenClickyHUDPanel: NSPanel {
 @MainActor
 final class CodexHUDWindowManager: NSObject, NSWindowDelegate {
     private var panel: NSPanel?
-    private weak var glassBackdrop: OpenClickyLiquidGlassBackdropView?
+    private weak var glassBackdrop: KlickLiquidGlassBackdropView?
     private var themeObserver: NSObjectProtocol?
 
     override init() {
@@ -75,10 +75,10 @@ final class CodexHUDWindowManager: NSObject, NSWindowDelegate {
         enforceMinimumSize()
         positionPanel()
         if let panel {
-            OpenClickyWindowLevels.applyMainPanelLevel(to: panel)
+            KlickWindowLevels.applyMainPanelLevel(to: panel)
         }
         panel?.orderFrontRegardless()
-        OpenClickySelfActivation.activateFromInside("show_codex_hud")
+        KlickSelfActivation.activateFromInside("show_codex_hud")
     }
 
     func hide() {
@@ -105,7 +105,7 @@ final class CodexHUDWindowManager: NSObject, NSWindowDelegate {
             )
         )
         hostingView.wantsLayer = true
-        hostingView.layer?.cornerRadius = OpenClickyHUDLayout.cornerRadius
+        hostingView.layer?.cornerRadius = KlickHUDLayout.cornerRadius
         hostingView.layer?.cornerCurve = .continuous
         hostingView.layer?.masksToBounds = true
         hostingView.layer?.backgroundColor = NSColor.clear.cgColor
@@ -113,8 +113,8 @@ final class CodexHUDWindowManager: NSObject, NSWindowDelegate {
         // Keep the HUD as an OpenClicky surface, not a standard app window:
         // the SwiftUI header owns close/actions, while the panel stays keyable
         // for typing without showing a titlebar or traffic lights.
-        let panel = OpenClickyHUDPanel(
-            contentRect: NSRect(x: 0, y: 0, width: OpenClickyHUDLayout.width, height: OpenClickyHUDLayout.height),
+        let panel = KlickHUDPanel(
+            contentRect: NSRect(x: 0, y: 0, width: KlickHUDLayout.width, height: KlickHUDLayout.height),
             styleMask: [.borderless, .resizable],
             backing: .buffered,
             defer: false
@@ -124,21 +124,21 @@ final class CodexHUDWindowManager: NSObject, NSWindowDelegate {
         panel.titlebarAppearsTransparent = true
         panel.backgroundColor = .clear
         panel.isOpaque = false
-        OpenClickyWindowLevels.applyMainPanelLevel(to: panel)
+        KlickWindowLevels.applyMainPanelLevel(to: panel)
         panel.isMovableByWindowBackground = true
         panel.collectionBehavior = [.fullScreenPrimary]
         panel.hasShadow = true
-        panel.minSize = NSSize(width: OpenClickyHUDLayout.minimumWidth, height: OpenClickyHUDLayout.minimumHeight)
-        panel.contentMinSize = NSSize(width: OpenClickyHUDLayout.minimumWidth, height: OpenClickyHUDLayout.minimumHeight)
-        let resizeContainer = OpenClickyHUDResizeContainerView(frame: NSRect(x: 0, y: 0, width: OpenClickyHUDLayout.width, height: OpenClickyHUDLayout.height))
+        panel.minSize = NSSize(width: KlickHUDLayout.minimumWidth, height: KlickHUDLayout.minimumHeight)
+        panel.contentMinSize = NSSize(width: KlickHUDLayout.minimumWidth, height: KlickHUDLayout.minimumHeight)
+        let resizeContainer = KlickHUDResizeContainerView(frame: NSRect(x: 0, y: 0, width: KlickHUDLayout.width, height: KlickHUDLayout.height))
         resizeContainer.autoresizingMask = [.width, .height]
-        let glassBackdrop = OpenClickyLiquidGlassBackdropView(cornerRadius: OpenClickyHUDLayout.cornerRadius)
+        let glassBackdrop = KlickLiquidGlassBackdropView(cornerRadius: KlickHUDLayout.cornerRadius)
         glassBackdrop.frame = resizeContainer.bounds
         glassBackdrop.autoresizingMask = [.width, .height]
         glassBackdrop.configure(
-            cornerRadius: OpenClickyHUDLayout.cornerRadius,
+            cornerRadius: KlickHUDLayout.cornerRadius,
             roundsTopCorners: true,
-            accentColor: OpenClickyNotchCaptureWindowManager.nsAccentColor(for: nil),
+            accentColor: KlickNotchCaptureWindowManager.nsAccentColor(for: nil),
             strength: .expanded
         )
         resizeContainer.addSubview(glassBackdrop)
@@ -182,8 +182,8 @@ final class CodexHUDWindowManager: NSObject, NSWindowDelegate {
 
         let availableWidth = availableDimension(for: visibleFrame.width)
         let availableHeight = availableDimension(for: visibleFrame.height)
-        let minimumWidth = min(OpenClickyHUDLayout.minimumWidth, availableWidth)
-        let minimumHeight = min(OpenClickyHUDLayout.minimumHeight, availableHeight)
+        let minimumWidth = min(KlickHUDLayout.minimumWidth, availableWidth)
+        let minimumHeight = min(KlickHUDLayout.minimumHeight, availableHeight)
 
         panel.minSize = NSSize(width: minimumWidth, height: minimumHeight)
         panel.contentMinSize = NSSize(width: minimumWidth, height: minimumHeight)
@@ -209,14 +209,14 @@ final class CodexHUDWindowManager: NSObject, NSWindowDelegate {
         guard let panel else { return }
         guard let frame = visibleScreenFrame(for: panel) else { return }
 
-        let edgePadding = OpenClickyHUDLayout.screenEdgePadding
+        let edgePadding = KlickHUDLayout.screenEdgePadding
         let size = panel.frame.size
         let minX = frame.minX + edgePadding
         let maxX = constrainedMaximumOrigin(maximumBoundary: frame.maxX, contentDimension: size.width, minimumOrigin: minX, edgePadding: edgePadding)
         let minY = frame.minY + edgePadding
         let maxY = constrainedMaximumOrigin(maximumBoundary: frame.maxY, contentDimension: size.height, minimumOrigin: minY, edgePadding: edgePadding)
         let preferredX = frame.midX - size.width / 2
-        let preferredY = frame.minY + OpenClickyHUDLayout.preferredBottomMargin
+        let preferredY = frame.minY + KlickHUDLayout.preferredBottomMargin
         let x = min(max(preferredX, minX), maxX)
         let y = min(max(preferredY, minY), maxY)
         panel.setFrameOrigin(NSPoint(x: x, y: y))
@@ -229,8 +229,8 @@ final class CodexHUDWindowManager: NSObject, NSWindowDelegate {
 
     private func availableDimension(for visibleDimension: CGFloat) -> CGFloat {
         max(
-            OpenClickyHUDLayout.fallbackMinimumDimension,
-            visibleDimension - (OpenClickyHUDLayout.screenEdgePadding * 2)
+            KlickHUDLayout.fallbackMinimumDimension,
+            visibleDimension - (KlickHUDLayout.screenEdgePadding * 2)
         )
     }
 
@@ -244,7 +244,7 @@ final class CodexHUDWindowManager: NSObject, NSWindowDelegate {
     }
 
     private func hudHostingView(in panel: NSPanel) -> NSHostingView<ChatWorkspaceView>? {
-        OpenClickyLiquidGlassWindowSurface.hostingView(in: panel)
+        KlickLiquidGlassWindowSurface.hostingView(in: panel)
     }
 }
 
@@ -294,12 +294,12 @@ struct CodexHUDView: View {
 
     enum ChromeMode { case standalone, embedded }
     @ObservedObject var companionManager: CompanionManager
-    @ObservedObject private var agentStore = OpenClickyAgentStore.shared
-    @ObservedObject private var skillDiscoveryStore = OpenClickySkillDiscoveryStore.shared
+    @ObservedObject private var agentStore = KlickAgentStore.shared
+    @ObservedObject private var skillDiscoveryStore = KlickSkillDiscoveryStore.shared
     @AppStorage(ClickyAccentTheme.userDefaultsKey) private var selectedAccentThemeID = ClickyAccentTheme.blue.rawValue
-    @AppStorage(AppBundleConfiguration.userAppFontDefaultsKey) private var appFontRawValue = OpenClickyResponseCaptionFont.fallback.rawValue
+    @AppStorage(AppBundleConfiguration.userAppFontDefaultsKey) private var appFontRawValue = KlickResponseCaptionFont.fallback.rawValue
     @AppStorage(AppBundleConfiguration.userAppBoldTextDefaultsKey) private var appBoldTextEnabled = false
-    @AppStorage(AppBundleConfiguration.userInterfaceTextSizeDefaultsKey) private var interfaceTextSizeRawValue = OpenClickyInterfaceTextSize.fallback.rawValue
+    @AppStorage(AppBundleConfiguration.userInterfaceTextSizeDefaultsKey) private var interfaceTextSizeRawValue = KlickInterfaceTextSize.fallback.rawValue
     @AppStorage(AppBundleConfiguration.userAppLineSpacingDefaultsKey) private var appLineSpacing = 2.0
     @AppStorage(AppBundleConfiguration.userAppTitleFontSizeDefaultsKey) private var appTitleFontSize = 26.0
     @AppStorage(AppBundleConfiguration.userAppBodyFontSizeDefaultsKey) private var appBodyFontSize = 13.0
@@ -322,8 +322,8 @@ struct CodexHUDView: View {
         companionManager.codexAgentSession
     }
 
-    private var appFont: OpenClickyResponseCaptionFont {
-        OpenClickyResponseCaptionFont.resolved(appFontRawValue)
+    private var appFont: KlickResponseCaptionFont {
+        KlickResponseCaptionFont.resolved(appFontRawValue)
     }
 
     private var titleFontSize: CGFloat { CGFloat(appTitleFontSize) }
@@ -331,8 +331,8 @@ struct CodexHUDView: View {
     private var subtextFontSize: CGFloat { CGFloat(appSubtextFontSize) }
     private var appTextLineSpacing: CGFloat { CGFloat(appLineSpacing) }
 
-    private var promptAutocompleteOptions: [OpenClickyPromptAutocompleteOption] {
-        OpenClickyPromptAutocomplete.options(
+    private var promptAutocompleteOptions: [KlickPromptAutocompleteOption] {
+        KlickPromptAutocomplete.options(
             for: prompt,
             agents: agentStore.agents,
             skillSuggestions: skillDiscoveryStore.suggestions
@@ -341,7 +341,7 @@ struct CodexHUDView: View {
 
     private func appUIFont(size: CGFloat, weight: Font.Weight = .medium) -> Font {
         appFont.swiftUIFont(
-            size: OpenClickyInterfaceTextSize.scaled(size, rawValue: interfaceTextSizeRawValue),
+            size: KlickInterfaceTextSize.scaled(size, rawValue: interfaceTextSizeRawValue),
             weight: appResolvedWeight(weight)
         )
     }
@@ -392,11 +392,11 @@ struct CodexHUDView: View {
             }
         }
         .frame(
-            minWidth: OpenClickyHUDLayout.minimumWidth,
-            idealWidth: OpenClickyHUDLayout.width,
+            minWidth: KlickHUDLayout.minimumWidth,
+            idealWidth: KlickHUDLayout.width,
             maxWidth: .infinity,
-            minHeight: OpenClickyHUDLayout.minimumHeight,
-            idealHeight: OpenClickyHUDLayout.height,
+            minHeight: KlickHUDLayout.minimumHeight,
+            idealHeight: KlickHUDLayout.height,
             maxHeight: .infinity
         )
         .background(
@@ -763,7 +763,7 @@ struct CodexHUDView: View {
                     .lineSpacing(appTextLineSpacing)
                     .fixedSize(horizontal: false, vertical: true)
 
-                let openableLinks = OpenClickyOpenableLinkExtractor.links(in: entry.text, limit: 2)
+                let openableLinks = KlickOpenableLinkExtractor.links(in: entry.text, limit: 2)
                 if !openableLinks.isEmpty {
                     HStack(spacing: 6) {
                         ForEach(openableLinks) { link in
@@ -1059,8 +1059,8 @@ struct CodexHUDView: View {
                 attachmentChipRow
             }
 
-            OpenClickyPromptAutocompletePanel(options: promptAutocompleteOptions) { option in
-                OpenClickyPromptAutocomplete.apply(option, to: &prompt)
+            KlickPromptAutocompletePanel(options: promptAutocompleteOptions) { option in
+                KlickPromptAutocomplete.apply(option, to: &prompt)
             }
 
             HStack(alignment: .bottom, spacing: 8) {
@@ -1089,7 +1089,7 @@ struct CodexHUDView: View {
                         return .handled
                     }
                     .onKeyPress(.tab, phases: .down) { _ in
-                        OpenClickyPromptAutocomplete.acceptFirstOption(
+                        KlickPromptAutocomplete.acceptFirstOption(
                             in: &prompt,
                             agents: agentStore.agents,
                             skillSuggestions: skillDiscoveryStore.suggestions
@@ -1460,20 +1460,20 @@ private struct HUDHeaderPill: View {
     let title: String
     let systemImageName: String
     let color: Color
-    @AppStorage(AppBundleConfiguration.userAppFontDefaultsKey) private var appFontRawValue = OpenClickyResponseCaptionFont.fallback.rawValue
+    @AppStorage(AppBundleConfiguration.userAppFontDefaultsKey) private var appFontRawValue = KlickResponseCaptionFont.fallback.rawValue
     @AppStorage(AppBundleConfiguration.userAppBoldTextDefaultsKey) private var appBoldTextEnabled = false
-    @AppStorage(AppBundleConfiguration.userInterfaceTextSizeDefaultsKey) private var interfaceTextSizeRawValue = OpenClickyInterfaceTextSize.fallback.rawValue
+    @AppStorage(AppBundleConfiguration.userInterfaceTextSizeDefaultsKey) private var interfaceTextSizeRawValue = KlickInterfaceTextSize.fallback.rawValue
     @AppStorage(AppBundleConfiguration.userAppSubtextFontSizeDefaultsKey) private var appSubtextFontSize = 11.0
 
-    private var appFont: OpenClickyResponseCaptionFont {
-        OpenClickyResponseCaptionFont.resolved(appFontRawValue)
+    private var appFont: KlickResponseCaptionFont {
+        KlickResponseCaptionFont.resolved(appFontRawValue)
     }
 
     private var subtextFontSize: CGFloat { CGFloat(appSubtextFontSize) }
 
     private func appUIFont(size: CGFloat, weight: Font.Weight = .medium) -> Font {
         appFont.swiftUIFont(
-            size: OpenClickyInterfaceTextSize.scaled(size, rawValue: interfaceTextSizeRawValue),
+            size: KlickInterfaceTextSize.scaled(size, rawValue: interfaceTextSizeRawValue),
             weight: appResolvedWeight(weight)
         )
     }
@@ -1512,14 +1512,14 @@ private struct HUDFloatingAgentButton: View {
     var select: () -> Void
     var close: () -> Void
     @State private var isHovered = false
-    @AppStorage(AppBundleConfiguration.userAppFontDefaultsKey) private var appFontRawValue = OpenClickyResponseCaptionFont.fallback.rawValue
+    @AppStorage(AppBundleConfiguration.userAppFontDefaultsKey) private var appFontRawValue = KlickResponseCaptionFont.fallback.rawValue
     @AppStorage(AppBundleConfiguration.userAppBoldTextDefaultsKey) private var appBoldTextEnabled = false
-    @AppStorage(AppBundleConfiguration.userInterfaceTextSizeDefaultsKey) private var interfaceTextSizeRawValue = OpenClickyInterfaceTextSize.fallback.rawValue
+    @AppStorage(AppBundleConfiguration.userInterfaceTextSizeDefaultsKey) private var interfaceTextSizeRawValue = KlickInterfaceTextSize.fallback.rawValue
     @AppStorage(AppBundleConfiguration.userAppBodyFontSizeDefaultsKey) private var appBodyFontSize = 13.0
     @AppStorage(AppBundleConfiguration.userAppSubtextFontSizeDefaultsKey) private var appSubtextFontSize = 11.0
 
-    private var appFont: OpenClickyResponseCaptionFont {
-        OpenClickyResponseCaptionFont.resolved(appFontRawValue)
+    private var appFont: KlickResponseCaptionFont {
+        KlickResponseCaptionFont.resolved(appFontRawValue)
     }
 
     private var bodyFontSize: CGFloat { CGFloat(appBodyFontSize) }
@@ -1527,7 +1527,7 @@ private struct HUDFloatingAgentButton: View {
 
     private func appUIFont(size: CGFloat, weight: Font.Weight = .medium) -> Font {
         appFont.swiftUIFont(
-            size: OpenClickyInterfaceTextSize.scaled(size, rawValue: interfaceTextSizeRawValue),
+            size: KlickInterfaceTextSize.scaled(size, rawValue: interfaceTextSizeRawValue),
             weight: appResolvedWeight(weight)
         )
     }
@@ -1734,20 +1734,20 @@ private struct HUDRunButton: View {
     var send: () -> Void
     var stop: () -> Void
     @State private var isHovered = false
-    @AppStorage(AppBundleConfiguration.userAppFontDefaultsKey) private var appFontRawValue = OpenClickyResponseCaptionFont.fallback.rawValue
+    @AppStorage(AppBundleConfiguration.userAppFontDefaultsKey) private var appFontRawValue = KlickResponseCaptionFont.fallback.rawValue
     @AppStorage(AppBundleConfiguration.userAppBoldTextDefaultsKey) private var appBoldTextEnabled = false
-    @AppStorage(AppBundleConfiguration.userInterfaceTextSizeDefaultsKey) private var interfaceTextSizeRawValue = OpenClickyInterfaceTextSize.fallback.rawValue
+    @AppStorage(AppBundleConfiguration.userInterfaceTextSizeDefaultsKey) private var interfaceTextSizeRawValue = KlickInterfaceTextSize.fallback.rawValue
     @AppStorage(AppBundleConfiguration.userAppBodyFontSizeDefaultsKey) private var appBodyFontSize = 13.0
 
-    private var appFont: OpenClickyResponseCaptionFont {
-        OpenClickyResponseCaptionFont.resolved(appFontRawValue)
+    private var appFont: KlickResponseCaptionFont {
+        KlickResponseCaptionFont.resolved(appFontRawValue)
     }
 
     private var bodyFontSize: CGFloat { CGFloat(appBodyFontSize) }
 
     private func appUIFont(size: CGFloat, weight: Font.Weight = .medium) -> Font {
         appFont.swiftUIFont(
-            size: OpenClickyInterfaceTextSize.scaled(size, rawValue: interfaceTextSizeRawValue),
+            size: KlickInterfaceTextSize.scaled(size, rawValue: interfaceTextSizeRawValue),
             weight: appResolvedWeight(weight)
         )
     }
@@ -1824,7 +1824,7 @@ private struct HUDRunButton: View {
     }
 }
 
-private final class OpenClickyHUDResizeContainerView: NSView {
+private final class KlickHUDResizeContainerView: NSView {
     private struct ResizeEdges: OptionSet {
         let rawValue: Int
 

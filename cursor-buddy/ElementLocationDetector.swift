@@ -37,7 +37,7 @@ class ElementLocationDetector {
     ]
 
     init(apiKey: String, model: String = "sonnet-5") {
-        let modelOption = OpenClickyModelCatalog.computerUseModel(withID: model)
+        let modelOption = KlickModelCatalog.computerUseModel(withID: model)
         self.apiKey = apiKey
         self.apiURL = URL(string: "\(AppBundleConfiguration.anthropicBaseURL())/v1/messages")!
         self.model = modelOption.id

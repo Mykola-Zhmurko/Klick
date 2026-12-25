@@ -718,7 +718,7 @@ public struct IBeamCursorView: NSViewRepresentable {
 
 // MARK: - Shared Chat Message Bubble
 
-public struct OpenClickyChatMessageBubble: View {
+public struct KlickChatMessageBubble: View {
     public let role: String
     public let text: String
     public let isUser: Bool

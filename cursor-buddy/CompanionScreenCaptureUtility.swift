@@ -93,7 +93,7 @@ enum CompanionScreenCaptureUtility {
             source: cursorScreenOnly ? "cursor_screen_capture" : "all_screens_capture"
         )
         let ownAppWindows = ownWindowsExcludedFromCapture(from: content.windows)
-        let contextApp = OpenClickyInputFocusReturn.contextApp
+        let contextApp = KlickInputFocusReturn.contextApp
         print("[OpenClicky][Capture] own windows excluded=\(ownAppWindows.count) frontmostIsKlick=\(isOwnAppActuallyFrontmost())")
         let frontmostWindowTitle: String?
         if let frontmostBundleID = contextApp.bundleIdentifier, !frontmostBundleID.isEmpty {
@@ -286,7 +286,7 @@ enum CompanionScreenCaptureUtility {
                           userInfo: [NSLocalizedDescriptionKey: "No display available for capture"])
         }
 
-        let contextApp = OpenClickyInputFocusReturn.contextApp
+        let contextApp = KlickInputFocusReturn.contextApp
         let targetBundleIdentifier = isOwnAppActuallyFrontmost()
             ? Bundle.main.bundleIdentifier
             : contextApp.bundleIdentifier
@@ -472,7 +472,7 @@ enum CompanionScreenCaptureUtility {
             let key = bundleIdentifier.isEmpty ? app.applicationName : bundleIdentifier
             guard !key.isEmpty, !seen.contains(key) else { continue }
             seen.insert(key)
-            OpenClickyApplicationUsageLogStore.shared.recordApplication(
+            KlickApplicationUsageLogStore.shared.recordApplication(
                 name: app.applicationName,
                 bundleIdentifier: bundleIdentifier,
                 source: source
@@ -482,7 +482,7 @@ enum CompanionScreenCaptureUtility {
 
     private static func recordEncounteredApplication(from window: SCWindow, source: String) {
         guard let app = window.owningApplication else { return }
-        OpenClickyApplicationUsageLogStore.shared.recordApplication(
+        KlickApplicationUsageLogStore.shared.recordApplication(
             name: app.applicationName,
             bundleIdentifier: app.bundleIdentifier,
             source: source

@@ -465,4 +465,4 @@ final class DeepgramTTSClient {
     }
 }
 
-extension DeepgramTTSClient: OpenClickyTTSClient {}
+extension DeepgramTTSClient: KlickTTSClient {}

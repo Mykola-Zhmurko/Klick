@@ -253,7 +253,7 @@ extension CompanionManager {
         guard let item = agentDockItems.first(where: { $0.id == itemID }),
               let sessionID = item.sessionID,
               let session = codexAgentSessions.first(where: { $0.id == sessionID }) else {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "agent",
                 direction: "error",
                 event: "openclicky.agent_suggested_action.missing_session",
@@ -459,19 +459,19 @@ extension CompanionManager {
     #endif
 }
 
-nonisolated private struct OpenClickyDirectActionStoredMemory: Codable, Sendable {
-    var folderShortcuts: [OpenClickyDirectActionStoredFolderShortcut]
+nonisolated private struct KlickDirectActionStoredMemory: Codable, Sendable {
+    var folderShortcuts: [KlickDirectActionStoredFolderShortcut]
 }
 
-nonisolated private struct OpenClickyDirectActionStoredFolderShortcut: Codable, Sendable {
+nonisolated private struct KlickDirectActionStoredFolderShortcut: Codable, Sendable {
     var aliases: [String]
     var path: String
     var displayName: String
     var lastUsedAt: Date
 }
 
-final class OpenClickyDirectActionMemoryStore: @unchecked Sendable {
-    static let shared = OpenClickyDirectActionMemoryStore()
+final class KlickDirectActionMemoryStore: @unchecked Sendable {
+    static let shared = KlickDirectActionMemoryStore()
 
     struct FolderShortcut {
         let url: URL
@@ -482,7 +482,7 @@ final class OpenClickyDirectActionMemoryStore: @unchecked Sendable {
     private let memoryFile: URL
     private let lock = NSLock()
     private let writeQueue = DispatchQueue(label: "com.jkneen.openclicky.direct-action-memory-writes", qos: .utility)
-    private var cachedMemory: OpenClickyDirectActionStoredMemory?
+    private var cachedMemory: KlickDirectActionStoredMemory?
 
     init(fileManager: FileManager = .default, memoryFile: URL? = nil) {
         self.fileManager = fileManager
@@ -525,7 +525,7 @@ final class OpenClickyDirectActionMemoryStore: @unchecked Sendable {
             memory.folderShortcuts[index].lastUsedAt = Date()
         } else {
             memory.folderShortcuts.append(
-                OpenClickyDirectActionStoredFolderShortcut(
+                KlickDirectActionStoredFolderShortcut(
                     aliases: aliases,
                     path: path,
                     displayName: displayName,
@@ -538,17 +538,17 @@ final class OpenClickyDirectActionMemoryStore: @unchecked Sendable {
         saveMemoryLocked(memory)
     }
 
-    private func loadMemoryLocked() -> OpenClickyDirectActionStoredMemory {
+    private func loadMemoryLocked() -> KlickDirectActionStoredMemory {
         if let cachedMemory {
             return cachedMemory
         }
 
-        var memory: OpenClickyDirectActionStoredMemory
+        var memory: KlickDirectActionStoredMemory
         if let data = try? Data(contentsOf: memoryFile),
-           let decoded = try? JSONDecoder().decode(OpenClickyDirectActionStoredMemory.self, from: data) {
+           let decoded = try? JSONDecoder().decode(KlickDirectActionStoredMemory.self, from: data) {
             memory = decoded
         } else {
-            memory = OpenClickyDirectActionStoredMemory(folderShortcuts: [])
+            memory = KlickDirectActionStoredMemory(folderShortcuts: [])
         }
 
         if seedBuiltInShortcutsIfNeeded(&memory) {
@@ -561,7 +561,7 @@ final class OpenClickyDirectActionMemoryStore: @unchecked Sendable {
         return memory
     }
 
-    private func saveMemoryLocked(_ memory: OpenClickyDirectActionStoredMemory) {
+    private func saveMemoryLocked(_ memory: KlickDirectActionStoredMemory) {
         cachedMemory = memory
         let fileManager = fileManager
         let memoryFile = memoryFile
@@ -572,7 +572,7 @@ final class OpenClickyDirectActionMemoryStore: @unchecked Sendable {
             encoder.dateEncodingStrategy = .iso8601
             data = try encoder.encode(memory)
         } catch {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "computer-use",
                 direction: "error",
                 event: "native_cua.direct_action_memory.write_failed",
@@ -589,7 +589,7 @@ final class OpenClickyDirectActionMemoryStore: @unchecked Sendable {
                 try fileManager.createDirectory(at: memoryFile.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try data.write(to: memoryFile, options: [.atomic])
             } catch {
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "computer-use",
                     direction: "error",
                     event: "native_cua.direct_action_memory.write_failed",
@@ -603,7 +603,7 @@ final class OpenClickyDirectActionMemoryStore: @unchecked Sendable {
     }
 
     @discardableResult
-    private func seedBuiltInShortcutsIfNeeded(_ memory: inout OpenClickyDirectActionStoredMemory) -> Bool {
+    private func seedBuiltInShortcutsIfNeeded(_ memory: inout KlickDirectActionStoredMemory) -> Bool {
         // Debug-only developer convenience: seed a shortcut to the local source
         // checkout. The hardcoded absolute path only resolves on the developer's
         // machine (guarded by fileExists), but gating behind DEBUG keeps it out
@@ -615,7 +615,7 @@ final class OpenClickyDirectActionMemoryStore: @unchecked Sendable {
         guard !memory.folderShortcuts.contains(where: { $0.path == sourcePath }) else { return false }
 
         memory.folderShortcuts.append(
-            OpenClickyDirectActionStoredFolderShortcut(
+            KlickDirectActionStoredFolderShortcut(
                 aliases: [
                     "clicky folder",
                     "code folder",
@@ -723,7 +723,7 @@ extension CompanionManager: BrowserWorkspaceAgentDelegate {
         userPrompt: String,
         onTextChunk: @MainActor @Sendable @escaping (String) -> Void
     ) async throws -> String {
-        let modelOption = OpenClickyModelCatalog.computerUseModel(withID: selectedComputerUseModel)
+        let modelOption = KlickModelCatalog.computerUseModel(withID: selectedComputerUseModel)
 
         guard let sdk = claudeAgentSDKAPI else {
             throw NSError(
@@ -733,7 +733,7 @@ extension CompanionManager: BrowserWorkspaceAgentDelegate {
             )
         }
 
-        sdk.model = modelOption.provider == .anthropic ? modelOption.id : OpenClickyModelCatalog.defaultDelegationModelID
+        sdk.model = modelOption.provider == .anthropic ? modelOption.id : KlickModelCatalog.defaultDelegationModelID
         let (text, _) = try await sdk.analyzeImageStreaming(
             images: images,
             systemPrompt: systemPrompt,
@@ -757,7 +757,7 @@ extension CompanionManager: BrowserWorkspaceAgentDelegate {
     }
 
     public func selectedComputerUseModelUsesAnthropic() -> Bool {
-        return OpenClickyModelCatalog.computerUseModel(withID: selectedComputerUseModel).provider == .anthropic
+        return KlickModelCatalog.computerUseModel(withID: selectedComputerUseModel).provider == .anthropic
     }
 
 }

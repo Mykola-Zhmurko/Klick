@@ -141,7 +141,7 @@ public enum ClickyAccentTheme: String, CaseIterable, Identifiable {
     }
 }
 
-public enum OpenClickyDefaults {
+public enum KlickDefaults {
     public static let userThemeDefaultsKey = "openClickyThemeAppearance"
     public static let userGlassOpacityDefaultsKey = "openClickyGlassOpacity"
     public static let userGlassFrostingDefaultsKey = "openClickyGlassFrosting"
@@ -163,7 +163,7 @@ public enum ClickyTheme: String, CaseIterable, Identifiable {
     }
 
     public static var current: ClickyTheme {
-        let rawValue = UserDefaults.standard.string(forKey: OpenClickyDefaults.userThemeDefaultsKey) ?? ClickyTheme.system.rawValue
+        let rawValue = UserDefaults.standard.string(forKey: KlickDefaults.userThemeDefaultsKey) ?? ClickyTheme.system.rawValue
         return ClickyTheme(rawValue: rawValue) ?? .system
     }
 }

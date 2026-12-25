@@ -35,16 +35,16 @@ struct ChatWorkspaceView: View {
   }
 
   @ObservedObject var companionManager: CompanionManager
-  @ObservedObject private var agentStore = OpenClickyAgentStore.shared
-  @ObservedObject private var skillDiscoveryStore = OpenClickySkillDiscoveryStore.shared
+  @ObservedObject private var agentStore = KlickAgentStore.shared
+  @ObservedObject private var skillDiscoveryStore = KlickSkillDiscoveryStore.shared
   var openMemory: () -> Void
   var prepareVoiceFollowUp: () -> Void
   var dismiss: () -> Void
 
   @AppStorage("openClickyAgentHUDSidebarVisible") private var sidebarVisible: Bool = false
-  @AppStorage(AppBundleConfiguration.userAppFontDefaultsKey) private var appFontRawValue = OpenClickyResponseCaptionFont.fallback.rawValue
+  @AppStorage(AppBundleConfiguration.userAppFontDefaultsKey) private var appFontRawValue = KlickResponseCaptionFont.fallback.rawValue
   @AppStorage(AppBundleConfiguration.userAppBoldTextDefaultsKey) private var appBoldTextEnabled = false
-  @AppStorage(AppBundleConfiguration.userInterfaceTextSizeDefaultsKey) private var interfaceTextSizeRawValue = OpenClickyInterfaceTextSize.fallback.rawValue
+  @AppStorage(AppBundleConfiguration.userInterfaceTextSizeDefaultsKey) private var interfaceTextSizeRawValue = KlickInterfaceTextSize.fallback.rawValue
   @AppStorage(AppBundleConfiguration.userAppLineSpacingDefaultsKey) private var appLineSpacing = 2.0
   @AppStorage(AppBundleConfiguration.userAppBodyFontSizeDefaultsKey) private var appBodyFontSize = 13.0
   @AppStorage(AppBundleConfiguration.userAppSubtextFontSizeDefaultsKey) private var appSubtextFontSize = 11.0
@@ -59,16 +59,16 @@ struct ChatWorkspaceView: View {
   private static let textSecondary = DS.Colors.textSecondary
   private static let accent = DS.Colors.accentText
 
-  private var appFont: OpenClickyResponseCaptionFont {
-    OpenClickyResponseCaptionFont.resolved(appFontRawValue)
+  private var appFont: KlickResponseCaptionFont {
+    KlickResponseCaptionFont.resolved(appFontRawValue)
   }
 
   private var bodyFontSize: CGFloat { CGFloat(appBodyFontSize) }
   private var subtextFontSize: CGFloat { CGFloat(appSubtextFontSize) }
   private var appTextLineSpacing: CGFloat { CGFloat(appLineSpacing) }
 
-  private var draftAutocompleteOptions: [OpenClickyPromptAutocompleteOption] {
-    OpenClickyPromptAutocomplete.options(
+  private var draftAutocompleteOptions: [KlickPromptAutocompleteOption] {
+    KlickPromptAutocomplete.options(
       for: draft,
       agents: agentStore.agents,
       skillSuggestions: skillDiscoveryStore.suggestions
@@ -77,7 +77,7 @@ struct ChatWorkspaceView: View {
 
   private func appUIFont(size: CGFloat, weight: Font.Weight = .medium) -> Font {
     appFont.swiftUIFont(
-      size: OpenClickyInterfaceTextSize.scaled(size, rawValue: interfaceTextSizeRawValue),
+      size: KlickInterfaceTextSize.scaled(size, rawValue: interfaceTextSizeRawValue),
       weight: appResolvedWeight(weight)
     )
   }
@@ -103,7 +103,7 @@ struct ChatWorkspaceView: View {
       }
 
       VStack(spacing: 0) {
-        if OpenClickyHarnessAccess.isAPIMode {
+        if KlickHarnessAccess.isAPIMode {
           harnessNotice
         }
 
@@ -123,12 +123,12 @@ struct ChatWorkspaceView: View {
           close: dismiss,
           chromeMode: .embedded
         )
-        .disabled(OpenClickyHarnessAccess.isAPIMode)
-        .opacity(OpenClickyHarnessAccess.isAPIMode ? 0.45 : 1)
+        .disabled(KlickHarnessAccess.isAPIMode)
+        .opacity(KlickHarnessAccess.isAPIMode ? 0.45 : 1)
 
         composer
-          .disabled(OpenClickyHarnessAccess.isAPIMode)
-          .opacity(OpenClickyHarnessAccess.isAPIMode ? 0.45 : 1)
+          .disabled(KlickHarnessAccess.isAPIMode)
+          .opacity(KlickHarnessAccess.isAPIMode ? 0.45 : 1)
 
         ChatContextMeterView(session: companionManager.codexAgentSession)
       }
@@ -170,7 +170,7 @@ struct ChatWorkspaceView: View {
     HStack(spacing: 6) {
       Image(systemName: "lock.fill")
         .font(appUIFont(size: max(11, subtextFontSize), weight: .semibold))
-      Text(OpenClickyHarnessAccess.harnessOnlyMessage)
+      Text(KlickHarnessAccess.harnessOnlyMessage)
         .font(appUIFont(size: max(11, subtextFontSize), weight: .medium))
         .fixedSize(horizontal: false, vertical: true)
       Spacer(minLength: 0)
@@ -188,8 +188,8 @@ struct ChatWorkspaceView: View {
         attachmentChipRow
       }
 
-      OpenClickyPromptAutocompletePanel(options: draftAutocompleteOptions) { option in
-        OpenClickyPromptAutocomplete.apply(option, to: &draft)
+      KlickPromptAutocompletePanel(options: draftAutocompleteOptions) { option in
+        KlickPromptAutocomplete.apply(option, to: &draft)
       }
 
       HStack(spacing: 10) {
@@ -219,7 +219,7 @@ struct ChatWorkspaceView: View {
             return .handled
           }
           .onKeyPress(.tab, phases: .down) { _ in
-            OpenClickyPromptAutocomplete.acceptFirstOption(
+            KlickPromptAutocomplete.acceptFirstOption(
               in: &draft,
               agents: agentStore.agents,
               skillSuggestions: skillDiscoveryStore.suggestions
@@ -332,7 +332,7 @@ struct ChatWorkspaceView: View {
 
   private var currentModelLabel: String {
     let id = companionManager.codexAgentSession.resolvedModel
-    let pool = OpenClickyModelCatalog.voiceResponseModels + OpenClickyModelCatalog.codexActionsModels
+    let pool = KlickModelCatalog.voiceResponseModels + KlickModelCatalog.codexActionsModels
     return pool.first(where: { $0.id == id })?.label ?? id
   }
 
@@ -453,9 +453,9 @@ struct ChatWorkspaceView: View {
 private struct ChatContextMeterView: View {
   @ObservedObject var session: CodexAgentSession
   var body: some View {
-    OpenClickyContextIndicatorView(
+    KlickContextIndicatorView(
       usage: session.contextUsage,
-      models: OpenClickyActiveModels.labels(sessionModel: session.model)
+      models: KlickActiveModels.labels(sessionModel: session.model)
     )
       .padding(.bottom, 8)
       .frame(maxWidth: .infinity, alignment: .leading)

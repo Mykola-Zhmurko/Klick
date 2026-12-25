@@ -81,7 +81,7 @@ final class CodexVoiceSession {
     func warmUp(systemPrompt: String) {
         guard !isWarmUpInFlight, !didWarmUpCurrentThread, pendingTurn == nil else { return }
         guard CodexRuntimeLocator.isRuntimeAvailable() else {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "computer-use",
                 direction: "internal",
                 event: "codex_runtime_missing.skipped",
@@ -106,7 +106,7 @@ final class CodexVoiceSession {
                 )
                 self.didWarmUpCurrentThread = true
             } catch where Self.isExpectedWarmUpCancellation(error) {
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "voice",
                     direction: "internal",
                     event: "codex_voice.warmup.cancelled",
@@ -115,7 +115,7 @@ final class CodexVoiceSession {
                     ])
                 )
             } catch {
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "voice",
                     direction: "error",
                     event: "codex_voice.warmup.failed",
@@ -150,7 +150,7 @@ final class CodexVoiceSession {
         cleanupTemporaryDirectory(pending.temporaryDirectory)
         pending.continuation.resume(throwing: CancellationError())
 
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "voice",
             direction: "outgoing",
             event: "codex_voice.turn.interrupt",
@@ -197,7 +197,7 @@ final class CodexVoiceSession {
 
         try Task.checkCancellation()
         guard CodexRuntimeLocator.isRuntimeAvailable() else {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "computer-use",
                 direction: "internal",
                 event: "codex_runtime_missing.skipped",
@@ -233,7 +233,7 @@ final class CodexVoiceSession {
                 ]
             })
 
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "voice",
                 direction: "outgoing",
                 event: kind == "warmup" ? "codex_voice.warmup.request" : "codex_voice.query.request",
@@ -307,7 +307,7 @@ final class CodexVoiceSession {
         }
 
         guard CodexRuntimeLocator.isRuntimeAvailable() else {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "computer-use",
                 direction: "internal",
                 event: "codex_runtime_missing.skipped",
@@ -368,7 +368,7 @@ final class CodexVoiceSession {
            let threadID = CodexJSON.string(thread["id"]) {
             activeThreadID = threadID
             didWarmUpCurrentThread = false
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "voice",
                 direction: "incoming",
                 event: "codex_voice.thread.ready",
@@ -394,7 +394,7 @@ final class CodexVoiceSession {
         }
 
         if AppBundleConfiguration.openAIAPIKey() != nil {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "voice",
                 direction: "error",
                 event: "codex_voice.auth.login_missing_api_fallback",
@@ -412,7 +412,7 @@ final class CodexVoiceSession {
             NSWorkspace.shared.open(authURL)
         }
 
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "voice",
             direction: "error",
             event: "codex_voice.auth.login_required",
@@ -475,7 +475,7 @@ final class CodexVoiceSession {
         pending.accumulatedText += delta
         if !pending.didReceiveFirstDelta {
             pending.didReceiveFirstDelta = true
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "voice",
                 direction: "incoming",
                 event: "codex_voice.query.first_text_delta",
@@ -532,7 +532,7 @@ final class CodexVoiceSession {
         pendingTurn = nil
         cleanupTemporaryDirectory(pending.temporaryDirectory)
 
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "voice",
             direction: "incoming",
             event: pending.kind == "warmup" ? "codex_voice.warmup.ready" : "codex_voice.query.response",
@@ -551,7 +551,7 @@ final class CodexVoiceSession {
         pendingTurn = nil
         cleanupTemporaryDirectory(pending.temporaryDirectory)
 
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "voice",
             direction: "error",
             event: event,
@@ -565,7 +565,7 @@ final class CodexVoiceSession {
     }
 
     private func handleStderrLine(_ line: String) {
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "voice",
             direction: "incoming",
             event: "codex_voice.stderr",

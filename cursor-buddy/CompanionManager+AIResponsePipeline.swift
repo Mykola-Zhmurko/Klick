@@ -33,17 +33,17 @@ extension CompanionManager {
         voiceState = .processing
         let timing = activeRequestTiming
         let plannedVoiceAnalysisModelID: String? = {
-            let selectedVoiceResponseModel = OpenClickyModelCatalog.voiceResponseModel(withID: selectedModel)
-            guard OpenClickyModelCatalog.isSpeechModelID(selectedVoiceResponseModel.id) else {
+            let selectedVoiceResponseModel = KlickModelCatalog.voiceResponseModel(withID: selectedModel)
+            guard KlickModelCatalog.isSpeechModelID(selectedVoiceResponseModel.id) else {
                 return nil
             }
             if shouldBypassOpenAIRealtimeForLocalAudio {
-                return OpenClickyModelCatalog.voiceAnalysisModel(withID: selectedVoiceResponseModel.id).id
+                return KlickModelCatalog.voiceAnalysisModel(withID: selectedVoiceResponseModel.id).id
             }
             guard Self.shouldAttachScreenContext(to: transcript) else {
                 return nil
             }
-            return OpenClickyModelCatalog.voiceAnalysisModel(withID: selectedVoiceResponseModel.id).id
+            return KlickModelCatalog.voiceAnalysisModel(withID: selectedVoiceResponseModel.id).id
         }()
         var executionFields = voiceResponseExecutionFields(effectiveModelID: plannedVoiceAnalysisModelID)
         executionFields["transcriptLength"] = transcript.count
@@ -54,7 +54,7 @@ extension CompanionManager {
         )
         let requestID = timing?.requestID
         let completionToken = UUID()
-        let completionState = OpenClickyRequestCompletionState()
+        let completionState = KlickRequestCompletionState()
         currentVoiceResponseRequestID = requestID
         currentVoiceResponseCompletionToken = completionToken
         currentVoiceResponseCancellationHandler = { [weak self] reason in
@@ -107,7 +107,7 @@ extension CompanionManager {
             }
 
             do {
-                OpenClickyApplicationUsageLogStore.shared.recordFrontmostApplication(source: "voice_question")
+                KlickApplicationUsageLogStore.shared.recordFrontmostApplication(source: "voice_question")
                 let historyForAPI = self.voiceConversationHistoryForAPI()
 
                 // Circle-while-talking: if the user drew a freehand trail during
@@ -202,12 +202,12 @@ extension CompanionManager {
 
                 let shouldSpeak = self.shouldSpeakCurrentResponse
                 let hasVisualContext = !labeledImages.isEmpty
-                let selectedVoiceResponseModel = OpenClickyModelCatalog.voiceResponseModel(withID: self.selectedModel)
-                let bypassOpenAIRealtime = OpenClickyModelCatalog.isSpeechModelID(selectedVoiceResponseModel.id)
+                let selectedVoiceResponseModel = KlickModelCatalog.voiceResponseModel(withID: self.selectedModel)
+                let bypassOpenAIRealtime = KlickModelCatalog.isSpeechModelID(selectedVoiceResponseModel.id)
                     && (self.shouldBypassOpenAIRealtimeForLocalAudio || !shouldSpeak)
-                let isRealtimeResponseModel = OpenClickyModelCatalog.isSpeechModelID(self.selectedModel) && !bypassOpenAIRealtime
+                let isRealtimeResponseModel = KlickModelCatalog.isSpeechModelID(self.selectedModel) && !bypassOpenAIRealtime
                 let visualAnalysisModelID = ((isRealtimeResponseModel && hasVisualContext) || bypassOpenAIRealtime)
-                    ? OpenClickyModelCatalog.voiceAnalysisModel(withID: self.selectedModel).id
+                    ? KlickModelCatalog.voiceAnalysisModel(withID: self.selectedModel).id
                     : self.selectedModel
 
                 // Realtime speech turns are audio-first. They do not currently
@@ -296,7 +296,7 @@ extension CompanionManager {
                 let shouldUseFiller = shouldSpeak && Self.shouldUsePreResponseFiller(
                     transcript: transcript,
                     screenContextNeeded: hasVisualContext,
-                    modelProvider: OpenClickyModelCatalog.voiceResponseModel(withID: visualAnalysisModelID).provider,
+                    modelProvider: KlickModelCatalog.voiceResponseModel(withID: visualAnalysisModelID).provider,
                     ttsProvider: self.effectiveTTSProvider
                 )
                 let chosenFiller = shouldUseFiller
@@ -694,7 +694,7 @@ extension CompanionManager {
                     : "suppressed"
                 completionFields["audioPlaybackState"] = audioPlaybackState
                 if audioPlaybackState == "never_started" {
-                    OpenClickyMessageLogStore.shared.append(
+                    KlickMessageLogStore.shared.append(
                         lane: "voice",
                         direction: "internal",
                         event: "voice.response.audio_never_started",
@@ -725,7 +725,7 @@ extension CompanionManager {
             } catch {
                 ClickyAnalytics.trackResponseError(error: error.localizedDescription)
                 print("⚠️ Companion response error: \(error)")
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "voice",
                     direction: "incoming",
                     event: "voice.response_error",
@@ -744,7 +744,7 @@ extension CompanionManager {
                     contextTitle: transcript
                 )
                 self.updateVoiceResponseCaption(visibleFailure, force: true, alwaysShow: true)
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "voice",
                     direction: "internal",
                     event: "voice.response.failure_shown",
@@ -764,7 +764,7 @@ extension CompanionManager {
                 if self.isClickyCursorEnabled {
                     self.showCursorOverlayIfAvailable()
                 }
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "voice",
                     direction: "internal",
                     event: "voice.response.state_reset",
@@ -795,7 +795,7 @@ extension CompanionManager {
     ) -> Bool {
         guard let coordinate = parseResult.coordinate else {
             if let elementRef = parseResult.elementRef {
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "voice",
                     direction: "internal",
                     event: "voice.response.point_ref_unresolved",
@@ -829,7 +829,7 @@ extension CompanionManager {
         }
 
         guard let capture = resolvedCapture else {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "voice",
                 direction: "internal",
                 event: "voice.response.point_without_capture",
@@ -854,7 +854,7 @@ extension CompanionManager {
         )
         ClickyAnalytics.trackElementPointed(elementLabel: parseResult.elementLabel)
         showCursorOverlayIfAvailable()
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "voice",
             direction: "internal",
             event: "voice.response.point_applied",
@@ -978,11 +978,11 @@ extension CompanionManager {
         transcript: String,
         assistantResponse: String,
         source: String,
-        timing: OpenClickyRequestTiming?
+        timing: KlickRequestTiming?
     ) async -> VoiceResponsePointClickOutcome {
         if let requestID = timing?.requestID,
            requestID == lastDirectComputerUseHandledRequestID {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "computer-use",
                 direction: "internal",
                 event: "voice.response.point_click_skipped_duplicate",
@@ -1007,8 +1007,8 @@ extension CompanionManager {
         // Return focus to the previously active target app (or keep Klick's own
         // window when Klick is the intended target via frontmostTargetWindow).
         let previousFrontmostPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
-        OpenClickyInputFocusReturn.restorePreviousAppIfNeeded()
-        let targetWindow = OpenClickyComputerUseWindowEnumerator.frontmostTargetWindow()
+        KlickInputFocusReturn.restorePreviousAppIfNeeded()
+        let targetWindow = KlickComputerUseWindowEnumerator.frontmostTargetWindow()
         if let targetWindow,
            let targetApp = NSRunningApplication(processIdentifier: targetWindow.pid),
            targetApp.processIdentifier != NSWorkspace.shared.frontmostApplication?.processIdentifier {
@@ -1024,13 +1024,13 @@ extension CompanionManager {
             return .notAttempted
         }
 
-        let targetAppName = targetWindow?.owner ?? OpenClickyInputFocusReturn.contextApp.name
+        let targetAppName = targetWindow?.owner ?? KlickInputFocusReturn.contextApp.name
         let targetWindowTitle = targetWindow?.name
         let executionMethod = "OpenClickyNativeComputerUseController.click"
 
         do {
             try nativeComputerUseController.click(at: pointedPoint)
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "computer-use",
                 direction: "outgoing",
                 event: "voice.response.point_click",
@@ -1061,7 +1061,7 @@ extension CompanionManager {
                 error: nil
             )
         } catch {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "computer-use",
                 direction: "error",
                 event: "voice.response.point_click",
@@ -1167,10 +1167,10 @@ extension CompanionManager {
         source: String,
         onTextChunk: @MainActor @Sendable @escaping (String) -> Void
     ) async throws -> String {
-        let modelID = OpenClickyModelCatalog.voiceAnalysisModel(withID: selectedModel).id
+        let modelID = KlickModelCatalog.voiceAnalysisModel(withID: selectedModel).id
         let resolvedModelID = resolvedVoiceResponseModelID(for: modelID)
 
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "visual",
             direction: "outgoing",
             event: "visual.workspace.request",
@@ -1221,17 +1221,17 @@ extension CompanionManager {
         recordContextUsage: Bool = true
     ) async throws -> String {
         let requestedModelID = modelID ?? selectedModel
-        let selectedVoiceResponseModel = OpenClickyModelCatalog.isSpeechModelID(requestedModelID)
-            ? OpenClickyModelCatalog.voiceAnalysisModel(withID: requestedModelID)
-            : OpenClickyModelCatalog.voiceResponseModel(withID: requestedModelID)
+        let selectedVoiceResponseModel = KlickModelCatalog.isSpeechModelID(requestedModelID)
+            ? KlickModelCatalog.voiceAnalysisModel(withID: requestedModelID)
+            : KlickModelCatalog.voiceResponseModel(withID: requestedModelID)
         applyVoiceResponseModelSettings(selectedVoiceResponseModel)
-        let contextWindow = OpenClickyModelCatalog.resolvedContextWindowTokens(forModelID: selectedVoiceResponseModel.id)
+        let contextWindow = KlickModelCatalog.resolvedContextWindowTokens(forModelID: selectedVoiceResponseModel.id)
         if recordContextUsage {
             let historyCharacters = conversationHistory.reduce(0) {
                 $0 + $1.userPlaceholder.count + $1.assistantResponse.count
             }
             let imageLabelCharacters = images.reduce(0) { $0 + $1.label.count }
-            OpenClickyContextUsageStore.shared.ask = OpenClickyContextUsage.estimated(
+            KlickContextUsageStore.shared.ask = KlickContextUsage.estimated(
                 textCharacters: systemPrompt.count + userPrompt.count + historyCharacters + imageLabelCharacters,
                 imageCount: images.count,
                 maxTokens: contextWindow
@@ -1244,7 +1244,7 @@ extension CompanionManager {
             guard recordContextUsage, usedTokens > 0 else { return }
             let maxTokens = reportedWindow > 0 ? reportedWindow : contextWindow
             Task { @MainActor in
-                OpenClickyContextUsageStore.shared.ask = OpenClickyContextUsage(
+                KlickContextUsageStore.shared.ask = KlickContextUsage(
                     usedTokens: usedTokens,
                     maxTokens: maxTokens,
                     isEstimated: reportedWindow <= 0
@@ -1321,7 +1321,7 @@ extension CompanionManager {
         // Never short-circuit to HTTP for latency or capability reasons —
         // direct REST bills per token on the user's card.
         print("🧠 analyzeClaudeResponse: model=\(model) sdkAvailable=\(claudeAgentSDKAPI != nil) httpKey=\(AppBundleConfiguration.anthropicAPIKey() != nil) prefill=\(assistantPrefill?.isEmpty == false)")
-        let modelOption = OpenClickyModelCatalog.voiceResponseModel(withID: model)
+        let modelOption = KlickModelCatalog.voiceResponseModel(withID: model)
 
         if let claudeAgentSDKAPI {
             do {
@@ -1346,7 +1346,7 @@ extension CompanionManager {
                 throw CancellationError()
             } catch {
                 guard AppBundleConfiguration.anthropicAPIKey() != nil else { throw error }
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "voice",
                     direction: "error",
                     event: "voice.response_fallback",
@@ -1393,18 +1393,18 @@ extension CompanionManager {
         onTextChunk: @MainActor @Sendable @escaping (String) -> Void,
         onUsage: (@Sendable (_ usedTokens: Int, _ reportedWindow: Int) -> Void)? = nil
     ) async throws -> String {
-        let modelOption = OpenClickyModelCatalog.voiceAnalysisModel(withID: model)
+        let modelOption = KlickModelCatalog.voiceAnalysisModel(withID: model)
         let endpoint = OpenAIEndpointResolver.resolve(modelID: modelOption.id)
         let resolvedModelID = endpoint.modelID
-        if !OpenClickyModelCatalog.isSpeechModelID(modelOption.id),
+        if !KlickModelCatalog.isSpeechModelID(modelOption.id),
            !CodexRuntimeLocator.isRuntimeAvailable() {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "computer-use",
                 direction: "internal",
                 event: "codex_runtime_missing.skipped",
                 fields: ["caller": "CompanionManager.analyzeOpenAIOrCodexVoiceResponse"]
             )
-        } else if !OpenClickyModelCatalog.isSpeechModelID(modelOption.id) {
+        } else if !KlickModelCatalog.isSpeechModelID(modelOption.id) {
             do {
                 return try await analyzeCodexVoiceResponse(
                     images: images,
@@ -1419,7 +1419,7 @@ extension CompanionManager {
                 throw CancellationError()
             } catch {
                 guard AppBundleConfiguration.openAIAPIKey() != nil || ClickyCodexBackend.isLoopbackBaseURL(endpoint.baseURL) else { throw error }
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "voice",
                     direction: "error",
                     event: "voice.response_fallback",
@@ -1429,7 +1429,7 @@ extension CompanionManager {
                         "url": endpoint.responsesURL.absoluteString,
                         "model": resolvedModelID,
                         "codexModel": ClickyCodexBackend.resolvedModelID(
-                            for: OpenClickyModelCatalog.codexVoiceSessionModel(withID: modelOption.id).id
+                            for: KlickModelCatalog.codexVoiceSessionModel(withID: modelOption.id).id
                         ),
                         "error": error.localizedDescription
                     ]
@@ -1468,7 +1468,7 @@ extension CompanionManager {
         onTextChunk: @MainActor @Sendable @escaping (String) -> Void,
         onUsage: (@Sendable (_ usedTokens: Int, _ reportedWindow: Int) -> Void)? = nil
     ) async throws -> String {
-        let modelOption = OpenClickyModelCatalog.codexVoiceSessionModel(withID: model)
+        let modelOption = KlickModelCatalog.codexVoiceSessionModel(withID: model)
         codexVoiceSession.model = ClickyCodexBackend.resolvedModelID(for: modelOption.id)
         let (text, _) = try await codexVoiceSession.analyzeImageStreaming(
             images: images,
@@ -1486,8 +1486,8 @@ extension CompanionManager {
     private static func shouldUsePreResponseFiller(
         transcript: String,
         screenContextNeeded: Bool,
-        modelProvider: OpenClickyModelProvider,
-        ttsProvider: OpenClickyTTSProvider
+        modelProvider: KlickModelProvider,
+        ttsProvider: KlickTTSProvider
     ) -> Bool {
         let commandText = SpokenText.normalizedSpokenCommandText(transcript)
         let wordCount = commandText.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).count
@@ -1697,23 +1697,23 @@ extension CompanionManager {
         return cameraPhrases.contains { normalized.contains($0) || commandText.contains($0) }
     }
 
-    private func captureCameraFrameForVoiceResponseIfAvailable(transcript: String) async -> OpenClickyCameraFrame? {
+    private func captureCameraFrameForVoiceResponseIfAvailable(transcript: String) async -> KlickCameraFrame? {
         let userEnabledCameraContext = UserDefaults.standard.bool(forKey: AppBundleConfiguration.userCameraVoiceContextEnabledDefaultsKey)
         let explicitCameraRequest = Self.shouldAttachCameraContext(to: transcript)
         guard userEnabledCameraContext || explicitCameraRequest else { return nil }
 
         // Check authorization status directly without instantiating
-        // OpenClickyCameraCaptureController.shared so normal voice turns never
+        // KlickCameraCaptureController.shared so normal voice turns never
         // trigger camera discovery or a camera permission prompt.
         let authorizationStatus = AVCaptureDevice.authorizationStatus(for: .video)
         if !explicitCameraRequest && authorizationStatus != .authorized {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "voice",
                 direction: "error",
                 event: "voice.camera_context_unavailable",
                 fields: [
                     "error": "Camera permission is not authorized for passive voice camera context.",
-                    "authorizationStatus": OpenClickyCameraCaptureController.authorizationStatusDescription(authorizationStatus),
+                    "authorizationStatus": KlickCameraCaptureController.authorizationStatusDescription(authorizationStatus),
                     "userEnabledCameraContext": userEnabledCameraContext,
                     "explicitCameraRequest": explicitCameraRequest
                 ]
@@ -1722,13 +1722,13 @@ extension CompanionManager {
         }
 
         if explicitCameraRequest && (authorizationStatus == .denied || authorizationStatus == .restricted) {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "voice",
                 direction: "error",
                 event: "voice.camera_context_unavailable",
                 fields: [
-                    "error": OpenClickyCameraCaptureController.permissionErrorMessage(for: authorizationStatus),
-                    "authorizationStatus": OpenClickyCameraCaptureController.authorizationStatusDescription(authorizationStatus),
+                    "error": KlickCameraCaptureController.permissionErrorMessage(for: authorizationStatus),
+                    "authorizationStatus": KlickCameraCaptureController.authorizationStatusDescription(authorizationStatus),
                     "userEnabledCameraContext": userEnabledCameraContext,
                     "explicitCameraRequest": explicitCameraRequest
                 ]
@@ -1737,15 +1737,15 @@ extension CompanionManager {
         }
 
         do {
-            return try await OpenClickyCameraCaptureController.shared.captureJPEGFrame(labelPrefix: "camera context")
+            return try await KlickCameraCaptureController.shared.captureJPEGFrame(labelPrefix: "camera context")
         } catch {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "voice",
                 direction: "error",
                 event: "voice.camera_context_unavailable",
                 fields: [
                     "error": error.localizedDescription,
-                    "authorizationStatus": OpenClickyCameraCaptureController.authorizationStatusDescription(),
+                    "authorizationStatus": KlickCameraCaptureController.authorizationStatusDescription(),
                     "userEnabledCameraContext": userEnabledCameraContext,
                     "explicitCameraRequest": explicitCameraRequest
                 ]
@@ -1804,7 +1804,7 @@ extension CompanionManager {
         userPrompt: String,
         onTextChunk: @MainActor @Sendable @escaping (String) -> Void
     ) async throws -> String {
-        let selectedPointingModel = OpenClickyModelCatalog.computerUseModel(withID: selectedComputerUseModel)
+        let selectedPointingModel = KlickModelCatalog.computerUseModel(withID: selectedComputerUseModel)
         let resolver = Self.computerUsePointingResolver(
             selectedVoiceModelID: selectedModel,
             selectedComputerUseModelID: selectedComputerUseModel
@@ -1830,7 +1830,7 @@ extension CompanionManager {
             )
         case .codexCLI:
             guard CodexRuntimeLocator.isRuntimeAvailable() else {
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "computer-use",
                     direction: "internal",
                     event: "codex_runtime_missing.skipped",
@@ -1851,7 +1851,7 @@ extension CompanionManager {
                 if let error {
                     fields["error"] = error.localizedDescription
                 }
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "computer-use",
                     direction: "internal",
                     event: "native_cua.pointing.codex_fallback",
@@ -1897,7 +1897,7 @@ extension CompanionManager {
             return text
         case .openAIResponses:
             let pointingEndpoint = OpenAIEndpointResolver.resolve(modelID: selectedPointingModel.id)
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "computer-use",
                 direction: "outgoing",
                 event: "native_cua.pointing.openai_request",
@@ -1928,10 +1928,10 @@ extension CompanionManager {
     static func computerUsePointingResolver(
         selectedVoiceModelID _: String,
         selectedComputerUseModelID: String
-    ) -> OpenClickyComputerUsePointingResolver {
-        let pointingModel = OpenClickyModelCatalog.computerUseModel(withID: selectedComputerUseModelID)
+    ) -> KlickComputerUsePointingResolver {
+        let pointingModel = KlickModelCatalog.computerUseModel(withID: selectedComputerUseModelID)
         if pointingModel.provider == .openAI,
-           OpenClickyModelCatalog.isSpeechModelID(pointingModel.id) {
+           KlickModelCatalog.isSpeechModelID(pointingModel.id) {
             return OpenAIEndpointResolver.usesCustomBaseURL() ? .openAIResponses : .openAIRealtime
         }
 
@@ -2010,7 +2010,7 @@ extension CompanionManager {
             "message": message
         ]
         fields.merge(ttsFailureDiagnosticFields(for: error), uniquingKeysWith: { _, new in new })
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "voice",
             direction: "incoming",
             event: "voice.response_failure_silent",

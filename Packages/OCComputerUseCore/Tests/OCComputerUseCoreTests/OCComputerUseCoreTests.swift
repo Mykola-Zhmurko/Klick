@@ -3,19 +3,19 @@ import Foundation
 import Testing
 @testable import OCComputerUseCore
 
-struct OpenClickyComputerUseTests {
+struct KlickComputerUseTests {
     @Test func nativeComputerUseStatusSummarizesReadiness() throws {
-        let permissions = OpenClickyComputerUsePermissionStatus(
+        let permissions = KlickComputerUsePermissionStatus(
             accessibilityGranted: true,
             screenRecordingGranted: true,
             skyLightKeyboardPathAvailable: true
         )
-        let focusedWindow = OpenClickyComputerUseWindowInfo(
+        let focusedWindow = KlickComputerUseWindowInfo(
             id: 42, pid: 1234, owner: "Safari", name: "OpenClicky Test",
-            bounds: OpenClickyComputerUseWindowBounds(x: 10, y: 20, width: 800, height: 600),
+            bounds: KlickComputerUseWindowBounds(x: 10, y: 20, width: 800, height: 600),
             zIndex: 9, isOnScreen: true, layer: 0
         )
-        let status = OpenClickyComputerUseStatus(
+        let status = KlickComputerUseStatus(
             enabled: true, permissions: permissions, runningAppCount: 4,
             visibleWindowCount: 7, focusedWindow: focusedWindow, lastErrorMessage: nil
         )
@@ -25,9 +25,9 @@ struct OpenClickyComputerUseTests {
     }
 
     @Test func nativeComputerUseStatusCallsOutDisabledMode() throws {
-        let status = OpenClickyComputerUseStatus(
+        let status = KlickComputerUseStatus(
             enabled: false,
-            permissions: OpenClickyComputerUsePermissionStatus(
+            permissions: KlickComputerUsePermissionStatus(
                 accessibilityGranted: true, screenRecordingGranted: true, skyLightKeyboardPathAvailable: false
             ),
             runningAppCount: 0, visibleWindowCount: 0, focusedWindow: nil, lastErrorMessage: nil
@@ -38,14 +38,14 @@ struct OpenClickyComputerUseTests {
 
     @Test func visualGuidanceRectFromNegativeSizeCGRectIsStandardized() {
         // Regression for the origin/extent mismatch fixed during extraction.
-        let rect = OpenClickyVisualGuidanceRect(CGRect(x: 120, y: 90, width: -80, height: -60))
-        #expect(rect == OpenClickyVisualGuidanceRect(x: 40, y: 30, width: 80, height: 60))
+        let rect = KlickVisualGuidanceRect(CGRect(x: 120, y: 90, width: -80, height: -60))
+        #expect(rect == KlickVisualGuidanceRect(x: 40, y: 30, width: 80, height: 60))
     }
 
     @Test func nativeComputerUseWindowNotesIncludeStableAgentMetadata() throws {
-        let window = OpenClickyComputerUseWindowInfo(
+        let window = KlickComputerUseWindowInfo(
             id: 77, pid: 2468, owner: "Xcode", name: "ContentView.swift",
-            bounds: OpenClickyComputerUseWindowBounds(x: 12.5, y: 40.0, width: 900.0, height: 700.0),
+            bounds: KlickComputerUseWindowBounds(x: 12.5, y: 40.0, width: 900.0, height: 700.0),
             zIndex: 20, isOnScreen: true, layer: 0
         )
         #expect(window.agentContextNote == "CUA Swift target window id 77, pid 2468, owner Xcode, title ContentView.swift, bounds x:12 y:40 width:900 height:700, z-index 20.")
@@ -53,12 +53,12 @@ struct OpenClickyComputerUseTests {
     }
 
     @Test func nativeComputerUseCaptureNoteExplainsDownsampleMapping() throws {
-        let window = OpenClickyComputerUseWindowInfo(
+        let window = KlickComputerUseWindowInfo(
             id: 77, pid: 2468, owner: "Xcode", name: "ContentView.swift",
-            bounds: OpenClickyComputerUseWindowBounds(x: 12.5, y: 40.0, width: 1606.0, height: 1089.0),
+            bounds: KlickComputerUseWindowBounds(x: 12.5, y: 40.0, width: 1606.0, height: 1089.0),
             zIndex: 20, isOnScreen: true, layer: 0
         )
-        let capture = OpenClickyComputerUseWindowCapture(
+        let capture = KlickComputerUseWindowCapture(
             imageData: Data(), window: window,
             screenshotWidthInPixels: 1280, screenshotHeightInPixels: 867
         )
@@ -67,28 +67,28 @@ struct OpenClickyComputerUseTests {
     }
 }
 
-struct OpenClickyVisualGuidanceOverlayTests {
+struct KlickVisualGuidanceOverlayTests {
     @Test func rectangleNormalizesClampsAndSerializes() throws {
-        let overlay = OpenClickyVisualGuidanceOverlay.rectangle(
+        let overlay = KlickVisualGuidanceOverlay.rectangle(
             rect: CGRect(x: 120, y: 90, width: -80, height: 60),
             accentHex: "#60A5FA", lineWidth: 200, fillOpacity: 2,
             caption: "  Target  ", duration: 120
         )
-        #expect(overlay.rect == OpenClickyVisualGuidanceRect(x: 40, y: 90, width: 80, height: 60))
+        #expect(overlay.rect == KlickVisualGuidanceRect(x: 40, y: 90, width: 80, height: 60))
         #expect(overlay.style.lineWidth == 48)
         #expect(overlay.style.fillOpacity == 0.65)
         #expect(overlay.style.caption == "Target")
         #expect(overlay.duration == 60)
         #expect(overlay.isRenderable)
         let encoded = try JSONEncoder().encode(overlay)
-        let decoded = try JSONDecoder().decode(OpenClickyVisualGuidanceOverlay.self, from: encoded)
+        let decoded = try JSONDecoder().decode(KlickVisualGuidanceOverlay.self, from: encoded)
         #expect(decoded == overlay)
         let clamped = overlay.clamped(to: CGRect(x: 50, y: 100, width: 40, height: 40))
-        #expect(clamped.rect == OpenClickyVisualGuidanceRect(x: 50, y: 100, width: 40, height: 40))
+        #expect(clamped.rect == KlickVisualGuidanceRect(x: 50, y: 100, width: 40, height: 40))
     }
 
     @Test func scribbleRequiresAtLeastTwoPointsAndClampsPoints() throws {
-        let overlay = OpenClickyVisualGuidanceOverlay.scribble(
+        let overlay = KlickVisualGuidanceOverlay.scribble(
             points: [CGPoint(x: -10, y: 20), CGPoint(x: 100, y: 120), CGPoint(x: 300, y: 10)],
             accentHex: "#F59E0B", lineWidth: 0, duration: 0.01
         )
@@ -99,7 +99,7 @@ struct OpenClickyVisualGuidanceOverlayTests {
         #expect(clamped.points.map(\.cgPoint) == [
             CGPoint(x: 0, y: 20), CGPoint(x: 100, y: 100), CGPoint(x: 200, y: 10),
         ])
-        let singlePoint = OpenClickyVisualGuidanceOverlay.scribble(points: [CGPoint(x: 1, y: 1)])
+        let singlePoint = KlickVisualGuidanceOverlay.scribble(points: [CGPoint(x: 1, y: 1)])
         #expect(!singlePoint.isRenderable)
     }
 }

@@ -203,7 +203,7 @@ class ClaudeAPI {
         request.httpBody = bodyData
         let payloadMB = Double(bodyData.count) / 1_048_576.0
         print("Claude streaming request: \(String(format: "%.1f", payloadMB))MB, \(images.count) image(s), model=\(model), url=\(apiURL.absoluteString)")
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "voice",
             direction: "outgoing",
             event: "claude.streaming.request",
@@ -242,7 +242,7 @@ class ClaudeAPI {
         }
         let connectedAt = Date()
         let contentType = httpResponse.value(forHTTPHeaderField: "Content-Type") ?? "unknown"
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "voice",
             direction: "incoming",
             event: "claude.streaming.connected",
@@ -265,7 +265,7 @@ class ClaudeAPI {
             }
             let errorBody = errorBodyChunks.joined(separator: "\n")
             let contentType = httpResponse.value(forHTTPHeaderField: "Content-Type") ?? "unknown"
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "voice",
                 direction: "incoming",
                 event: "claude.streaming.error",
@@ -326,7 +326,7 @@ class ClaudeAPI {
                 textDeltaCount += 1
                 if firstTextDeltaAt == nil {
                     firstTextDeltaAt = Date()
-                    OpenClickyMessageLogStore.shared.append(
+                    KlickMessageLogStore.shared.append(
                         lane: "voice",
                         direction: "incoming",
                         event: "claude.streaming.first_text_delta",
@@ -350,7 +350,7 @@ class ClaudeAPI {
         }
 
         let duration = Date().timeIntervalSince(startTime)
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "voice",
             direction: "incoming",
             event: "claude.streaming.response",
@@ -425,7 +425,7 @@ class ClaudeAPI {
         request.httpBody = bodyData
         let payloadMB = Double(bodyData.count) / 1_048_576.0
         print("Claude request: \(String(format: "%.1f", payloadMB))MB, \(images.count) image(s), model=\(model), url=\(apiURL.absoluteString)")
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "voice",
             direction: "outgoing",
             event: "claude.request",
@@ -458,7 +458,7 @@ class ClaudeAPI {
               (200...299).contains(httpResponse.statusCode) else {
             let responseString = String(data: data, encoding: .utf8) ?? "Unknown error"
             let contentType = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type") ?? "unknown"
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "voice",
                 direction: "incoming",
                 event: "claude.error",
@@ -488,7 +488,7 @@ class ClaudeAPI {
         }
 
         let duration = Date().timeIntervalSince(startTime)
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "voice",
             direction: "incoming",
             event: "claude.response",

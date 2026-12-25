@@ -227,7 +227,7 @@ nonisolated final class CodexProcessManager: @unchecked Sendable {
         }
         let requestWithID = CodexRPCRequest(id: requestID, method: request.method, params: request.params)
         let line = try requestWithID.encodedLine()
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "agent",
             direction: "outgoing",
             event: "codex.rpc.request",
@@ -253,7 +253,7 @@ nonisolated final class CodexProcessManager: @unchecked Sendable {
         }
         let request = CodexRPCRequest(id: nil, method: method, params: params)
         let line = try request.encodedLine()
-        OpenClickyMessageLogStore.shared.append(
+        KlickMessageLogStore.shared.append(
             lane: "agent",
             direction: "outgoing",
             event: "codex.rpc.notification",
@@ -282,7 +282,7 @@ nonisolated final class CodexProcessManager: @unchecked Sendable {
             return requestID
         }
         if let sentRequestID {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "agent",
                 direction: "outgoing",
                 event: "codex.rpc.request",
@@ -413,7 +413,7 @@ nonisolated final class CodexProcessManager: @unchecked Sendable {
         stderrBuffer.append(data)
         consumeLines(from: &stderrBuffer) { [weak self] line in
             let isBenign = Self.isBenignStderrLine(line)
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "agent",
                 direction: "incoming",
                 event: isBenign ? "codex.stderr.benign" : "codex.stderr",
@@ -451,7 +451,7 @@ nonisolated final class CodexProcessManager: @unchecked Sendable {
         do {
             guard let message = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
             if Self.shouldLogRPCMessage(message) {
-                OpenClickyMessageLogStore.shared.append(
+                KlickMessageLogStore.shared.append(
                     lane: "agent",
                     direction: "incoming",
                     event: "codex.rpc.message",

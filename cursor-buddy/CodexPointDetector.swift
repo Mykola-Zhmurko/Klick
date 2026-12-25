@@ -152,7 +152,7 @@ final class CodexPointDetector {
 
     private func runCodex(prompt: String, imageURLs: [URL], workingDirectory: URL) async throws -> String {
         guard CodexRuntimeLocator.isRuntimeAvailable() else {
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "computer-use",
                 direction: "internal",
                 event: "codex_runtime_missing.skipped",
@@ -195,7 +195,7 @@ final class CodexPointDetector {
                 throw error
             }
 
-            OpenClickyMessageLogStore.shared.append(
+            KlickMessageLogStore.shared.append(
                 lane: "computer-use",
                 direction: "error",
                 event: "codex_point_detector.model_fallback",

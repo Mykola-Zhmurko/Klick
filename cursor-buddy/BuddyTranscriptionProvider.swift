@@ -159,7 +159,7 @@ enum BuddyTranscriptionProviderFactory {
     private static var resolvedMainCloudEndpoint: OpenAIEndpointResolver.ResolvedEndpoint {
         let selectedModelID = UserDefaults.standard.string(forKey: "selectedVoiceResponseModel")
             ?? UserDefaults.standard.string(forKey: "selectedClaudeModel")
-            ?? OpenClickyModelCatalog.defaultVoiceResponseModelID
+            ?? KlickModelCatalog.defaultVoiceResponseModelID
         return OpenAIEndpointResolver.resolve(modelID: selectedModelID)
     }
 
@@ -174,8 +174,8 @@ enum BuddyTranscriptionProviderFactory {
     private static var isMainModelOpenAICompatible: Bool {
         let selectedModelID = UserDefaults.standard.string(forKey: "selectedVoiceResponseModel")
             ?? UserDefaults.standard.string(forKey: "selectedClaudeModel")
-            ?? OpenClickyModelCatalog.defaultVoiceResponseModelID
-        return OpenClickyModelCatalog.voiceResponseModel(withID: selectedModelID).provider == .openAI
+            ?? KlickModelCatalog.defaultVoiceResponseModelID
+        return KlickModelCatalog.voiceResponseModel(withID: selectedModelID).provider == .openAI
     }
 
     /// True when the main model is a cloud model that can actually transcribe
@@ -183,16 +183,16 @@ enum BuddyTranscriptionProviderFactory {
     /// "Main model" has no speech input, so listening falls back to Mac speech
     /// instead of a slow `/v1/responses` round-trip through the text model.
     private static var isMainModelCloudSpeechCapable: Bool {
-        isMainModelOpenAICompatible && OpenClickyModelCatalog.isSpeechModelID(mainCloudModelID)
+        isMainModelOpenAICompatible && KlickModelCatalog.isSpeechModelID(mainCloudModelID)
     }
 
     private static func resolveProviderSelection(preferredProvider: BuddyTranscriptionProviderID? = nil) -> ProviderSelection {
         Task { @MainActor in
-            OpenClickyLocalVoiceAvailability.shared.refreshIfStale()
+            KlickLocalVoiceAvailability.shared.refreshIfStale()
         }
         if preferredProvider == .localEndpoint {
             let provider: any BuddyTranscriptionProvider
-            if OpenClickyLocalVoiceAvailabilityStore.sttReady {
+            if KlickLocalVoiceAvailabilityStore.sttReady {
                 provider = LocalMLXAudioTranscriptionProvider(
                     displayName: "Local",
                     baseURLString: AppBundleConfiguration.localEndpointSTTBaseURL() ?? "http://127.0.0.1:11434/v1",
@@ -255,7 +255,7 @@ enum BuddyTranscriptionProviderFactory {
         }
         if preferredProvider == .mainModel {
             if CompanionManager.isMainModelLocal() {
-                let localProvider: any BuddyTranscriptionProvider = OpenClickyLocalVoiceAvailabilityStore.sttReady
+                let localProvider: any BuddyTranscriptionProvider = KlickLocalVoiceAvailabilityStore.sttReady
                     ? LocalMLXAudioTranscriptionProvider(
                         displayName: "Main model",
                         baseURLString: AppBundleConfiguration.localEndpointSTTBaseURL() ?? "http://127.0.0.1:11434/v1",
@@ -305,7 +305,7 @@ enum BuddyTranscriptionProviderFactory {
             )
         }
         if preferredProvider == .localMLXAudio {
-            let provider: any BuddyTranscriptionProvider = OpenClickyLocalVoiceAvailabilityStore.sttReady
+            let provider: any BuddyTranscriptionProvider = KlickLocalVoiceAvailabilityStore.sttReady
                 ? LocalMLXAudioTranscriptionProvider()
                 : AppleSpeechTranscriptionProvider()
             return ProviderSelection(

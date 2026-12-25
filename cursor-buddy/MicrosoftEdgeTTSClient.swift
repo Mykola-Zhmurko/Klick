@@ -12,7 +12,7 @@ import Foundation
 /// required; users choose one of the Edge voice identifiers such as
 /// `en-US-EmmaMultilingualNeural` or `en-GB-RyanNeural`.
 @MainActor
-final class MicrosoftEdgeTTSClient: OpenClickyTTSClient {
+final class MicrosoftEdgeTTSClient: KlickTTSClient {
     nonisolated static let streamSampleRate: Double = 24_000
     private nonisolated static let defaultVoiceID = "en-US-EmmaMultilingualNeural"
     private nonisolated static let trustedClientToken = "6A5AA1D4EAFF4E9FB37E23D68491D6F4"

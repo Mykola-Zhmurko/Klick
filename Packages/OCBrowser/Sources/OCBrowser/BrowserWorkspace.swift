@@ -1,5 +1,5 @@
 //
-//  OpenClickyBrowserWorkspaceWindowManager.swift
+//  KlickBrowserWorkspaceWindowManager.swift
 //  cursor-buddy
 //
 //  Prototype browser workspace: a WebKit page canvas with an OpenClicky chat
@@ -19,17 +19,17 @@ import OCCore
 import OCUI
 
 @MainActor
-public final class OpenClickyBrowserWorkspaceWindowManager {
-    public static let shared = OpenClickyBrowserWorkspaceWindowManager()
+public final class KlickBrowserWorkspaceWindowManager {
+    public static let shared = KlickBrowserWorkspaceWindowManager()
 
     private var window: NSWindow?
-    private var model: OpenClickyBrowserWorkspaceModel?
+    private var model: KlickBrowserWorkspaceModel?
 
     public init() {}
 
     public func show(initialURL: URL? = nil, delegate: BrowserWorkspaceAgentDelegate) {
         if window == nil {
-            let model = OpenClickyBrowserWorkspaceModel(initialURL: initialURL, delegate: delegate)
+            let model = KlickBrowserWorkspaceModel(initialURL: initialURL, delegate: delegate)
             self.model = model
             window = makeWindow(model: model)
         }
@@ -41,9 +41,9 @@ public final class OpenClickyBrowserWorkspaceWindowManager {
         window?.close()
     }
 
-    private func makeWindow(model: OpenClickyBrowserWorkspaceModel) -> NSWindow {
-        let content = OpenClickyBrowserWorkspaceView(model: model)
-        let hostingView = OpenClickyBrowserWorkspaceHostingView(rootView: content)
+    private func makeWindow(model: KlickBrowserWorkspaceModel) -> NSWindow {
+        let content = KlickBrowserWorkspaceView(model: model)
+        let hostingView = KlickBrowserWorkspaceHostingView(rootView: content)
         hostingView.wantsLayer = true
         hostingView.layer?.backgroundColor = NSColor.clear.cgColor
 
@@ -54,7 +54,7 @@ public final class OpenClickyBrowserWorkspaceWindowManager {
         containerView.layer?.cornerCurve = .continuous
         containerView.layer?.masksToBounds = true
 
-        let glassBackdrop = OpenClickyLiquidGlassBackdropView(cornerRadius: 28)
+        let glassBackdrop = KlickLiquidGlassBackdropView(cornerRadius: 28)
         glassBackdrop.frame = containerView.bounds
         glassBackdrop.autoresizingMask = [.width, .height]
         glassBackdrop.configure(
@@ -109,21 +109,21 @@ public final class OpenClickyBrowserWorkspaceWindowManager {
     }
 }
 
-private final class OpenClickyBrowserWorkspaceHostingView<Content: View>: NSHostingView<Content> {
+private final class KlickBrowserWorkspaceHostingView<Content: View>: NSHostingView<Content> {
     // Browser content, tabs, split handles, and chat controls own their own
     // gestures. The window only moves from the explicit top drag strip.
     override var mouseDownCanMoveWindow: Bool { false }
 }
 
-private struct OpenClickyBrowserWindowDragRegion: NSViewRepresentable {
-    func makeNSView(context: Context) -> OpenClickyBrowserWindowDragRegionView {
-        OpenClickyBrowserWindowDragRegionView(frame: .zero)
+private struct KlickBrowserWindowDragRegion: NSViewRepresentable {
+    func makeNSView(context: Context) -> KlickBrowserWindowDragRegionView {
+        KlickBrowserWindowDragRegionView(frame: .zero)
     }
 
-    func updateNSView(_ nsView: OpenClickyBrowserWindowDragRegionView, context: Context) {}
+    func updateNSView(_ nsView: KlickBrowserWindowDragRegionView, context: Context) {}
 }
 
-private final class OpenClickyBrowserWindowDragRegionView: NSView {
+private final class KlickBrowserWindowDragRegionView: NSView {
     override var mouseDownCanMoveWindow: Bool { false }
 
     override init(frame frameRect: NSRect) {
@@ -143,9 +143,9 @@ private final class OpenClickyBrowserWindowDragRegionView: NSView {
     }
 }
 
-private struct OpenClickyBrowserWorkspaceView: View {
-    @ObservedObject private var model: OpenClickyBrowserWorkspaceModel
-    @State private var selectedSpecialist: OpenClickyBrowserSpecialist = .researcher
+private struct KlickBrowserWorkspaceView: View {
+    @ObservedObject private var model: KlickBrowserWorkspaceModel
+    @State private var selectedSpecialist: KlickBrowserSpecialist = .researcher
     @State private var composerText = ""
     @State private var chatPanelWidth: CGFloat = 430
     @State private var chatPanelWidthAtDragStart: CGFloat?
@@ -153,12 +153,12 @@ private struct OpenClickyBrowserWorkspaceView: View {
     @State private var isSplitDropTargeted = false
     @State private var isChatDropTargeted = false
     @State private var draggingTabID: UUID?
-    @AppStorage(OpenClickyDefaults.userThemeDefaultsKey) private var selectedThemeRawValue = ClickyTheme.system.rawValue
+    @AppStorage(KlickDefaults.userThemeDefaultsKey) private var selectedThemeRawValue = ClickyTheme.system.rawValue
     @AppStorage(ClickyAccentTheme.userDefaultsKey) private var selectedAccentRawValue = ClickyAccentTheme.blue.rawValue
-    @AppStorage(OpenClickyDefaults.userGlassOpacityDefaultsKey) private var glassOpacity = 0.75
-    @AppStorage(OpenClickyDefaults.userGlassFrostingDefaultsKey) private var glassFrosting = 0.20
+    @AppStorage(KlickDefaults.userGlassOpacityDefaultsKey) private var glassOpacity = 0.75
+    @AppStorage(KlickDefaults.userGlassFrostingDefaultsKey) private var glassFrosting = 0.20
 
-    init(model: OpenClickyBrowserWorkspaceModel) {
+    init(model: KlickBrowserWorkspaceModel) {
         self.model = model
     }
 
@@ -215,7 +215,7 @@ private struct OpenClickyBrowserWorkspaceView: View {
         .background(.ultraThinMaterial)
         .ignoresSafeArea(.container, edges: .top)
         .overlay(alignment: .top) {
-            OpenClickyBrowserWindowDragRegion()
+            KlickBrowserWindowDragRegion()
                 .frame(height: 8)
                 .padding(.horizontal, 44)
                 .help("Drag to move Browser Workspace")
@@ -279,9 +279,9 @@ private struct OpenClickyBrowserWorkspaceView: View {
         }
     }
 
-    private func browserPane(tabID: UUID, placement: OpenClickyBrowserPanePlacement) -> some View {
+    private func browserPane(tabID: UUID, placement: KlickBrowserPanePlacement) -> some View {
         ZStack(alignment: .topTrailing) {
-            OpenClickyWorkspaceWebView(
+            KlickWorkspaceWebView(
                 loadRequest: model.loadRequest(for: tabID),
                 onWebViewReady: { webView in model.attach(webView: webView, for: tabID) },
                 onMetadataChange: { metadata in model.apply(metadata: metadata, for: tabID) },
@@ -308,7 +308,7 @@ private struct OpenClickyBrowserWorkspaceView: View {
         .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
     }
 
-    private func splitPaneControls(tabID: UUID, placement: OpenClickyBrowserPanePlacement) -> some View {
+    private func splitPaneControls(tabID: UUID, placement: KlickBrowserPanePlacement) -> some View {
         HStack(spacing: 6) {
             Button("Focus") { model.activateTab(tabID) }
                 .font(.caption2.weight(.bold))
@@ -432,7 +432,7 @@ private struct OpenClickyBrowserWorkspaceView: View {
     }
 
     private var browserWindowCloseButton: some View {
-        Button(action: { OpenClickyBrowserWorkspaceWindowManager.shared.close() }) {
+        Button(action: { KlickBrowserWorkspaceWindowManager.shared.close() }) {
             Image(systemName: "xmark")
                 .font(.system(size: 12, weight: .bold))
                 .foregroundStyle(DS.Colors.textPrimary.opacity(0.70))
@@ -444,7 +444,7 @@ private struct OpenClickyBrowserWorkspaceView: View {
         .help("Close Browser Workspace")
     }
 
-    private func tabButton(_ tab: OpenClickyBrowserTab) -> some View {
+    private func tabButton(_ tab: KlickBrowserTab) -> some View {
         HStack(spacing: 6) {
             Button(action: { model.activateTab(tab.id) }) {
                 HStack(spacing: 6) {
@@ -483,7 +483,7 @@ private struct OpenClickyBrowserWorkspaceView: View {
         .background(RoundedRectangle(cornerRadius: 10).fill(model.activeTabID == tab.id ? DS.Colors.accent.opacity(0.18 + glassFrosting * 0.08) : glassInsetFill.opacity(0.75)))
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(model.activeTabID == tab.id ? accentBorder : glassBorder))
         .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .onDrop(of: [UTType.text.identifier], delegate: OpenClickyBrowserTabDropDelegate(destinationTabID: tab.id, draggingTabID: $draggingTabID, model: model))
+        .onDrop(of: [UTType.text.identifier], delegate: KlickBrowserTabDropDelegate(destinationTabID: tab.id, draggingTabID: $draggingTabID, model: model))
     }
 
     private var chatResizeHandle: some View {
@@ -666,7 +666,7 @@ private struct OpenClickyBrowserWorkspaceView: View {
         .overlay(RoundedRectangle(cornerRadius: 10).stroke(glassBorder))
     }
 
-    private func specialistChip(_ specialist: OpenClickyBrowserSpecialist) -> some View {
+    private func specialistChip(_ specialist: KlickBrowserSpecialist) -> some View {
         Button(action: { selectedSpecialist = specialist }) {
             HStack(spacing: 6) {
                 Image(systemName: specialist.systemImage).font(.caption2.weight(.bold))
@@ -689,7 +689,7 @@ private struct OpenClickyBrowserWorkspaceView: View {
     }
 
     private func chatBubble(role: String, text: String, isUser: Bool) -> some View {
-        OpenClickyChatMessageBubble(
+        KlickChatMessageBubble(
             role: role,
             text: text,
             isUser: isUser,
@@ -861,7 +861,7 @@ private struct OpenClickyBrowserWorkspaceView: View {
         }
     }
 
-    private func inspectorSelectionChip(_ selection: OpenClickyBrowserInspectorSelection) -> some View {
+    private func inspectorSelectionChip(_ selection: KlickBrowserInspectorSelection) -> some View {
         HStack(spacing: 6) {
             Button(action: { composerText += " @selection\(selection.order)" }) {
                 HStack(spacing: 6) {
@@ -983,7 +983,7 @@ private struct OpenClickyBrowserWorkspaceView: View {
     private var composer: some View {
         HStack(alignment: .bottom, spacing: 8) {
             VStack(alignment: .leading, spacing: 7) {
-                OpenClickyBrowserComposerEditor(text: $composerText, onSubmit: sendPrototypeMessage)
+                KlickBrowserComposerEditor(text: $composerText, onSubmit: sendPrototypeMessage)
                     .frame(minHeight: 34, maxHeight: 82)
                     .overlay(alignment: .topLeading) {
                         if composerText.isEmpty {
@@ -1112,10 +1112,10 @@ private struct OpenClickyBrowserWorkspaceView: View {
     }
 }
 
-private struct OpenClickyBrowserTabDropDelegate: DropDelegate {
+private struct KlickBrowserTabDropDelegate: DropDelegate {
     let destinationTabID: UUID
     @Binding var draggingTabID: UUID?
-    let model: OpenClickyBrowserWorkspaceModel
+    let model: KlickBrowserWorkspaceModel
 
     func dropEntered(info: DropInfo) {
         guard let draggingTabID else { return }
@@ -1128,7 +1128,7 @@ private struct OpenClickyBrowserTabDropDelegate: DropDelegate {
     }
 }
 
-private struct OpenClickyBrowserComposerEditor: NSViewRepresentable {
+private struct KlickBrowserComposerEditor: NSViewRepresentable {
     @Binding var text: String
     let onSubmit: () -> Void
 
@@ -1143,7 +1143,7 @@ private struct OpenClickyBrowserComposerEditor: NSViewRepresentable {
         scrollView.hasVerticalScroller = true
         scrollView.autohidesScrollers = true
 
-        let textView = OpenClickyBrowserComposerTextView()
+        let textView = KlickBrowserComposerTextView()
         textView.delegate = context.coordinator
         textView.onSubmit = onSubmit
         textView.string = text
@@ -1165,7 +1165,7 @@ private struct OpenClickyBrowserComposerEditor: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: NSScrollView, context: Context) {
-        guard let textView = nsView.documentView as? OpenClickyBrowserComposerTextView else { return }
+        guard let textView = nsView.documentView as? KlickBrowserComposerTextView else { return }
         textView.onSubmit = onSubmit
         if textView.string != text {
             textView.string = text
@@ -1187,7 +1187,7 @@ private struct OpenClickyBrowserComposerEditor: NSViewRepresentable {
     }
 }
 
-private final class OpenClickyBrowserComposerTextView: NSTextView {
+private final class KlickBrowserComposerTextView: NSTextView {
     var onSubmit: (() -> Void)?
 
     override func keyDown(with event: NSEvent) {
@@ -1202,7 +1202,7 @@ private final class OpenClickyBrowserComposerTextView: NSTextView {
 }
 
 @MainActor
-protocol OpenClickyBrowserWorkspaceModelProtocol: AnyObject {
+protocol KlickBrowserWorkspaceModelProtocol: AnyObject {
     func getActiveWebView() -> WKWebView?
     func captureActiveTabScreenshot() async -> Data?
     func appendAgentMessage(text: String)
@@ -1235,22 +1235,22 @@ protocol OpenClickyBrowserWorkspaceModelProtocol: AnyObject {
 }
 
 @MainActor
-private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClickyBrowserWorkspaceModelProtocol {
+private final class KlickBrowserWorkspaceModel: ObservableObject, KlickBrowserWorkspaceModelProtocol {
     private weak var delegate: BrowserWorkspaceAgentDelegate?
-    @Published private(set) var tabs: [OpenClickyBrowserTab]
+    @Published private(set) var tabs: [KlickBrowserTab]
     @Published var activeTabID: UUID
     @Published var splitTabID: UUID?
     @Published var addressText = ""
-    @Published var messages: [OpenClickyBrowserChatMessage] = []
-    @Published private(set) var chromeProfiles: [OpenClickyChromeProfile] = []
+    @Published var messages: [KlickBrowserChatMessage] = []
+    @Published private(set) var chromeProfiles: [KlickChromeProfile] = []
     @Published var selectedChromeProfileID: UUID?
     @Published var chromeCookieStatus = "Pick a Chrome profile, then import cookies into Klick's browser session."
     @Published var isImportingChromeCookies = false
     @Published private(set) var isRunningBrowserPlan = false
     @Published private(set) var linkedAgentSessionID: UUID?
     @Published private(set) var linkedAgentSummary = "Klick handles Browser Workspace chat inline and only starts Agent Mode when the prompt clearly needs longer-running work."
-    @Published private(set) var attachments: [OpenClickyBrowserAttachment] = []
-    @Published private(set) var inspectorSelections: [OpenClickyBrowserInspectorSelection] = []
+    @Published private(set) var attachments: [KlickBrowserAttachment] = []
+    @Published private(set) var inspectorSelections: [KlickBrowserInspectorSelection] = []
     @Published private(set) var isInspectorModeEnabled = false
 
     /// Transient one-liner shown above the composer while a CUA run is in
@@ -1259,23 +1259,23 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
 
     /// Conversational memory for the autonomous browser agent so users can
     /// say follow-ups like "now try Amazon too" and have prior context.
-    private var browserAgentPriorTurns: [OpenClickyBrowserAgentRunner.PriorTurn] = []
+    private var browserAgentPriorTurns: [KlickBrowserAgentRunner.PriorTurn] = []
 
     /// Live reference to the running agent so `/stop` and the Cancel button
     /// can request cooperative shutdown.
-    private var activeBrowserAgentRunner: OpenClickyBrowserAgentRunner?
+    private var activeBrowserAgentRunner: KlickBrowserAgentRunner?
 
     private var webViews: [UUID: WKWebView] = [:]
 
     init(initialURL: URL?, delegate: BrowserWorkspaceAgentDelegate) {
         self.delegate = delegate
-        let firstTab = OpenClickyBrowserTab(initialURL: initialURL)
+        let firstTab = KlickBrowserTab(initialURL: initialURL)
         self.tabs = [firstTab]
         self.activeTabID = firstTab.id
         self.addressText = firstTab.addressText
     }
 
-    var activeTab: OpenClickyBrowserTab {
+    var activeTab: KlickBrowserTab {
         tab(for: activeTabID) ?? tabs[0]
     }
 
@@ -1321,8 +1321,8 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
         tab(for: tabID)?.title ?? "Closed tab"
     }
 
-    func loadRequest(for tabID: UUID) -> OpenClickyBrowserLoadRequest {
-        tab(for: tabID)?.loadRequest ?? OpenClickyBrowserLoadRequest(html: Self.welcomeHTML)
+    func loadRequest(for tabID: UUID) -> KlickBrowserLoadRequest {
+        tab(for: tabID)?.loadRequest ?? KlickBrowserLoadRequest(html: Self.welcomeHTML)
     }
 
     func errorText(for tabID: UUID) -> String? {
@@ -1337,7 +1337,7 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
     }
 
     func addTab() {
-        let tab = OpenClickyBrowserTab(initialURL: nil)
+        let tab = KlickBrowserTab(initialURL: nil)
         tabs.append(tab)
         activateTab(tab.id)
     }
@@ -1403,7 +1403,7 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
         if tabID == activeTabID { applyInspectorMode() }
     }
 
-    func apply(metadata: OpenClickyBrowserPageMetadata, for tabID: UUID) {
+    func apply(metadata: KlickBrowserPageMetadata, for tabID: UUID) {
         updateTab(tabID) { tab in
             tab.title = metadata.title
             tab.canGoBack = metadata.canGoBack
@@ -1450,7 +1450,7 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
             tab.title = url.host ?? url.lastPathComponent
             tab.addressText = url.absoluteString
             tab.errorText = nil
-            tab.loadRequest = OpenClickyBrowserLoadRequest(url: url)
+            tab.loadRequest = KlickBrowserLoadRequest(url: url)
         }
         addressText = url.absoluteString
         return true
@@ -1462,7 +1462,7 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
         } else if activeTab.currentURL == nil {
             loadWelcomePage()
         } else if let currentURL = activeTab.currentURL {
-            updateActiveTab { $0.loadRequest = OpenClickyBrowserLoadRequest(url: currentURL) }
+            updateActiveTab { $0.loadRequest = KlickBrowserLoadRequest(url: currentURL) }
         }
     }
 
@@ -1476,7 +1476,7 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
             tab.readableText = Self.welcomeHTML
             tab.readableTextCharacterCount = Self.welcomeHTML.count
             tab.contextStatus = "Local"
-            tab.loadRequest = OpenClickyBrowserLoadRequest(html: Self.welcomeHTML)
+            tab.loadRequest = KlickBrowserLoadRequest(html: Self.welcomeHTML)
         }
         addressText = "klick://welcome"
     }
@@ -1560,7 +1560,7 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
             return
         }
         let order = payload["order"] as? Int ?? ((inspectorSelections.map(\.order).max() ?? 0) + 1)
-        let selection = OpenClickyBrowserInspectorSelection(
+        let selection = KlickBrowserInspectorSelection(
             order: order,
             selector: selector,
             tagName: payload["tagName"] as? String ?? "element",
@@ -1571,7 +1571,7 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
         inspectorSelections.append(selection)
     }
 
-    func removeInspectorSelection(_ selection: OpenClickyBrowserInspectorSelection) {
+    func removeInspectorSelection(_ selection: KlickBrowserInspectorSelection) {
         inspectorSelections.removeAll { $0.id == selection.id }
         removeInspectorSelectionHighlight(selector: selection.selector)
     }
@@ -1656,25 +1656,25 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
     func attachActiveTabScreenshot() {
         Task {
             guard let data = await captureActiveTabScreenshot() else {
-                await MainActor.run { self.messages.append(OpenClickyBrowserChatMessage(role: "Klick", text: "Klick could not capture the current browser viewport yet.", isUser: false)) }
+                await MainActor.run { self.messages.append(KlickBrowserChatMessage(role: "Klick", text: "Klick could not capture the current browser viewport yet.", isUser: false)) }
                 return
             }
             await MainActor.run {
-                self.attachments.append(OpenClickyBrowserAttachment(displayName: "Viewport screenshot", detail: "\(data.count / 1024) KB captured from the active tab", systemImage: "camera.viewfinder"))
-                self.messages.append(OpenClickyBrowserChatMessage(role: "Klick", text: "Attached the current browser viewport screenshot to this workspace chat.", isUser: false))
+                self.attachments.append(KlickBrowserAttachment(displayName: "Viewport screenshot", detail: "\(data.count / 1024) KB captured from the active tab", systemImage: "camera.viewfinder"))
+                self.messages.append(KlickBrowserChatMessage(role: "Klick", text: "Attached the current browser viewport screenshot to this workspace chat.", isUser: false))
             }
         }
     }
 
     private func addAttachment(url: URL) {
-        attachments.append(OpenClickyBrowserAttachment(displayName: url.lastPathComponent, detail: url.path, systemImage: url.isFileURL ? "doc" : "link"))
-        messages.append(OpenClickyBrowserChatMessage(role: "Klick", text: "Attached \(url.lastPathComponent).", isUser: false))
+        attachments.append(KlickBrowserAttachment(displayName: url.lastPathComponent, detail: url.path, systemImage: url.isFileURL ? "doc" : "link"))
+        messages.append(KlickBrowserChatMessage(role: "Klick", text: "Attached \(url.lastPathComponent).", isUser: false))
     }
 
     private func addAttachment(text: String) {
         let clipped = Self.truncatedContext(text, limit: 80)
-        attachments.append(OpenClickyBrowserAttachment(displayName: "Dropped text", detail: clipped, systemImage: "text.quote"))
-        messages.append(OpenClickyBrowserChatMessage(role: "Klick", text: "Attached dropped text to this workspace chat.", isUser: false))
+        attachments.append(KlickBrowserAttachment(displayName: "Dropped text", detail: clipped, systemImage: "text.quote"))
+        messages.append(KlickBrowserChatMessage(role: "Klick", text: "Attached dropped text to this workspace chat.", isUser: false))
     }
 
     private static func inspectorModeScript(enabled: Bool, nextOrder: Int, selectedSelectors: [String]) -> String {
@@ -1856,7 +1856,7 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
     }
 
     func discoverChromeProfiles() {
-        let profiles = OpenClickyChromeCookieImporter.discoverProfiles()
+        let profiles = KlickChromeCookieImporter.discoverProfiles()
         chromeProfiles = profiles
         if selectedChromeProfileID == nil || !profiles.contains(where: { $0.id == selectedChromeProfileID }) {
             selectedChromeProfileID = profiles.first?.id
@@ -1866,7 +1866,7 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
             : "Found \(profiles.count) Chrome profile\(profiles.count == 1 ? "" : "s"). Choose one and import the current site's cookies."
     }
 
-    func importChromeCookies(scope: OpenClickyChromeCookieImportScope) async {
+    func importChromeCookies(scope: KlickChromeCookieImportScope) async {
         if chromeProfiles.isEmpty { discoverChromeProfiles() }
         guard let selectedChromeProfileID, let profile = chromeProfiles.first(where: { $0.id == selectedChromeProfileID }) else {
             chromeCookieStatus = "Choose a Chrome profile first."
@@ -1881,10 +1881,10 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
 
         isImportingChromeCookies = true
         chromeCookieStatus = "Importing cookies from \(profile.displayName)…"
-        let result = await OpenClickyChromeCookieImporter.importCookies(from: profile, matchingHost: host)
+        let result = await KlickChromeCookieImporter.importCookies(from: profile, matchingHost: host)
         isImportingChromeCookies = false
         chromeCookieStatus = result.summary
-        messages.append(OpenClickyBrowserChatMessage(role: "Klick", text: result.summary, isUser: false))
+        messages.append(KlickBrowserChatMessage(role: "Klick", text: result.summary, isUser: false))
     }
 
     private func inlineBrowserReply(for prompt: String) -> String {
@@ -1984,9 +1984,9 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
         return wordCount <= 12
     }
 
-    func sendBrowserMessage(_ prompt: String, specialist: OpenClickyBrowserSpecialist) {
+    func sendBrowserMessage(_ prompt: String, specialist: KlickBrowserSpecialist) {
         refreshPageContext(for: activeTabID, trigger: "Message send")
-        messages.append(OpenClickyBrowserChatMessage(role: "You", text: prompt, isUser: true))
+        messages.append(KlickBrowserChatMessage(role: "You", text: prompt, isUser: true))
 
         if handleBrowserSlashCommand(prompt) {
             return
@@ -2000,9 +2000,9 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
         let isSingleStepPrompt = Self.looksLikeSingleStepPrompt(prompt)
 
         let directActionPrompt = Self.confirmationStrippedPrompt(prompt)
-        if isSingleStepPrompt, let directAction = OpenClickyBrowserDirectPageAction(prompt: directActionPrompt) {
+        if isSingleStepPrompt, let directAction = KlickBrowserDirectPageAction(prompt: directActionPrompt) {
             if directAction.requiresExplicitConfirmation && !Self.hasExplicitConfirmation(prompt) {
-                messages.append(OpenClickyBrowserChatMessage(
+                messages.append(KlickBrowserChatMessage(
                     role: "Klick",
                     text: "This page action could submit or activate a control. Reply with `CONFIRM: \(prompt)` if you want Klick to perform it.",
                     isUser: false
@@ -2039,7 +2039,7 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
                 browserAgentStatus = "Starting browser agent…"
                 let history = browserAgentPriorTurns
                 Task {
-                    let agent = OpenClickyBrowserAgentRunner(apiKey: apiKey, baseURL: anthropicBaseURL, modelName: effectiveModel, browserModel: self)
+                    let agent = KlickBrowserAgentRunner(apiKey: apiKey, baseURL: anthropicBaseURL, modelName: effectiveModel, browserModel: self)
                     await MainActor.run { self.activeBrowserAgentRunner = agent }
                     await agent.run(prompt: prompt, priorTurns: history)
                     await MainActor.run {
@@ -2053,7 +2053,7 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
                 // dumping page text or claiming capability we don't have.
                 let diagnostic = "I can't run the autonomous browser agent because Klick has no Anthropic API key and no Claude Agent SDK configured. Codex voice is not used here because it cannot execute the Browser Workspace tool loop and may answer from web search instead of the active tab."
                 messages.append(
-                    OpenClickyBrowserChatMessage(role: "Klick", text: diagnostic, isUser: false)
+                    KlickBrowserChatMessage(role: "Klick", text: diagnostic, isUser: false)
                 )
             }
             return
@@ -2062,7 +2062,7 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
         startLinkedAgentTask(for: prompt, specialist: specialist)
     }
 
-    private func startLinkedAgentTask(for prompt: String, specialist: OpenClickyBrowserSpecialist) {
+    private func startLinkedAgentTask(for prompt: String, specialist: KlickBrowserSpecialist) {
         let agentPrompt = browserScopedAgentPrompt(userPrompt: prompt, specialist: specialist)
         if let linkedAgentSessionID, delegate?.hasLinkedAgentSession(id: linkedAgentSessionID) == true {
             delegate?.selectCodexAgentSession(linkedAgentSessionID)
@@ -2071,7 +2071,7 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
                 source: "browser_workspace_untrusted_context"
             )
             linkedAgentSummary = "Sent follow-up to the linked Klick agent task."
-            messages.append(OpenClickyBrowserChatMessage(role: "Klick", text: "Sent that follow-up to the linked Klick Agent Mode task with the current browser origin and safety policy attached.", isUser: false))
+            messages.append(KlickBrowserChatMessage(role: "Klick", text: "Sent that follow-up to the linked Klick Agent Mode task with the current browser origin and safety policy attached.", isUser: false))
             return
         }
 
@@ -2080,12 +2080,12 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
             source: "browser_workspace_untrusted_context"
         ) else {
             linkedAgentSummary = "Could not start a Klick Agent Mode task for this page."
-            messages.append(OpenClickyBrowserChatMessage(role: "Klick", text: "I could not start an Agent Mode task for this page, so the message stayed in the workspace chat.", isUser: false))
+            messages.append(KlickBrowserChatMessage(role: "Klick", text: "I could not start an Agent Mode task for this page, so the message stayed in the workspace chat.", isUser: false))
             return
         }
         linkedAgentSessionID = session.id
         linkedAgentSummary = "Started \(session.title). Future page-chat messages continue in that same task."
-        messages.append(OpenClickyBrowserChatMessage(role: "Klick", text: "Started a linked Klick Agent Mode task for this page. Future messages in this workspace will continue that same task with fresh page context.", isUser: false))
+        messages.append(KlickBrowserChatMessage(role: "Klick", text: "Started a linked Klick Agent Mode task for this page. Future messages in this workspace will continue that same task with fresh page context.", isUser: false))
     }
 
 
@@ -2097,7 +2097,7 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
         case "/inspect", "/inspector":
             toggleInspectorMode()
             messages.append(
-                OpenClickyBrowserChatMessage(
+                KlickBrowserChatMessage(
                     role: "Klick",
                     text: isInspectorModeEnabled ? "Inspector mode is on. Click a page element, add an optional note, then save it into this chat." : "Inspector mode is off.",
                     isUser: false
@@ -2111,7 +2111,7 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
             if isRunningBrowserPlan, activeBrowserAgentRunner != nil {
                 cancelBrowserAgent()
             } else {
-                messages.append(OpenClickyBrowserChatMessage(role: "Klick", text: "Nothing is running right now.", isUser: false))
+                messages.append(KlickBrowserChatMessage(role: "Klick", text: "Nothing is running right now.", isUser: false))
             }
             return true
         default:
@@ -2125,10 +2125,10 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
         guard let runner = activeBrowserAgentRunner else { return }
         runner.cancel()
         browserAgentStatus = "Cancelling browser agent…"
-        messages.append(OpenClickyBrowserChatMessage(role: "Klick", text: "Cancelling the browser plan…", isUser: false))
+        messages.append(KlickBrowserChatMessage(role: "Klick", text: "Cancelling the browser plan…", isUser: false))
     }
 
-    // MARK: - OpenClickyBrowserWorkspaceModelProtocol (status + history)
+    // MARK: - KlickBrowserWorkspaceModelProtocol (status + history)
 
     func setBrowserAgentStatus(text: String) {
         browserAgentStatus = text
@@ -2168,17 +2168,17 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
         }
     }
 
-    private func performBrowserResearchPlan(_ plan: OpenClickyBrowserResearchPlan) {
+    private func performBrowserResearchPlan(_ plan: KlickBrowserResearchPlan) {
         guard !isRunningBrowserPlan else {
-            messages.append(OpenClickyBrowserChatMessage(role: "Klick", text: "Klick is already running a browser plan in this workspace. Let that finish, then send the next one.", isUser: false))
+            messages.append(KlickBrowserChatMessage(role: "Klick", text: "Klick is already running a browser plan in this workspace. Let that finish, then send the next one.", isUser: false))
             return
         }
 
         isRunningBrowserPlan = true
-        messages.append(OpenClickyBrowserChatMessage(role: "Klick", text: "Plan: search for “\(plan.query)”, open the first \(plan.resultCount) result\(plan.resultCount == 1 ? "" : "s") in Browser Workspace tabs, then summarize them here.", isUser: false))
+        messages.append(KlickBrowserChatMessage(role: "Klick", text: "Plan: search for “\(plan.query)”, open the first \(plan.resultCount) result\(plan.resultCount == 1 ? "" : "s") in Browser Workspace tabs, then summarize them here.", isUser: false))
 
         Task { [weak self] in
-            let outcome = await OpenClickyBrowserResearchRunner.run(plan)
+            let outcome = await KlickBrowserResearchRunner.run(plan)
             await MainActor.run {
                 guard let self else { return }
                 self.isRunningBrowserPlan = false
@@ -2187,23 +2187,23 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
         }
     }
 
-    private func applyBrowserResearchOutcome(_ outcome: OpenClickyBrowserResearchOutcome, plan: OpenClickyBrowserResearchPlan) {
+    private func applyBrowserResearchOutcome(_ outcome: KlickBrowserResearchOutcome, plan: KlickBrowserResearchPlan) {
         guard !outcome.items.isEmpty else {
-            messages.append(OpenClickyBrowserChatMessage(role: "Klick", text: outcome.failureMessage ?? "Klick could not find usable web results for “\(plan.query)” yet.", isUser: false))
+            messages.append(KlickBrowserChatMessage(role: "Klick", text: outcome.failureMessage ?? "Klick could not find usable web results for “\(plan.query)” yet.", isUser: false))
             return
         }
 
-        if let searchURL = OpenClickyBrowserResearchRunner.searchURL(for: plan.query) {
+        if let searchURL = KlickBrowserResearchRunner.searchURL(for: plan.query) {
             updateActiveTab { tab in
                 tab.currentURL = searchURL
                 tab.title = "Search: \(plan.query)"
                 tab.addressText = searchURL.absoluteString
                 tab.errorText = nil
-                tab.loadRequest = OpenClickyBrowserLoadRequest(url: searchURL)
+                tab.loadRequest = KlickBrowserLoadRequest(url: searchURL)
             }
         }
 
-        let openedTabs = outcome.items.map { OpenClickyBrowserTab(researchItem: $0) }
+        let openedTabs = outcome.items.map { KlickBrowserTab(researchItem: $0) }
         tabs.append(contentsOf: openedTabs)
         if let first = openedTabs.first {
             activateTab(first.id)
@@ -2213,27 +2213,27 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
             let title = item.title.isEmpty ? item.url.absoluteString : item.title
             return "\(index + 1). \(title)\n\(item.summary)\n\(item.url.absoluteString)"
         }.joined(separator: "\n\n")
-        messages.append(OpenClickyBrowserChatMessage(role: "Klick", text: "Opened \(outcome.items.count) result\(outcome.items.count == 1 ? "" : "s") for “\(plan.query)” in tabs and summarized them here:\n\n\(summary)", isUser: false))
+        messages.append(KlickBrowserChatMessage(role: "Klick", text: "Opened \(outcome.items.count) result\(outcome.items.count == 1 ? "" : "s") for “\(plan.query)” in tabs and summarized them here:\n\n\(summary)", isUser: false))
     }
 
-    private func performDirectPageAction(_ action: OpenClickyBrowserDirectPageAction) {
+    private func performDirectPageAction(_ action: KlickBrowserDirectPageAction) {
         if action.kind == .navigate {
             let destination = action.value ?? action.target
             if loadAddress(destination) {
-                messages.append(OpenClickyBrowserChatMessage(role: "Klick", text: "Opened \(addressText) in the active tab.", isUser: false))
+                messages.append(KlickBrowserChatMessage(role: "Klick", text: "Opened \(addressText) in the active tab.", isUser: false))
             } else {
-                messages.append(OpenClickyBrowserChatMessage(role: "Klick", text: "Klick could not understand that as a URL or local path.", isUser: false))
+                messages.append(KlickBrowserChatMessage(role: "Klick", text: "Klick could not understand that as a URL or local path.", isUser: false))
             }
             return
         }
 
         guard let webView = webViews[activeTabID] else {
-            messages.append(OpenClickyBrowserChatMessage(role: "Klick", text: "Klick could not act on the page yet because the web view is still loading.", isUser: false))
+            messages.append(KlickBrowserChatMessage(role: "Klick", text: "Klick could not act on the page yet because the web view is still loading.", isUser: false))
             return
         }
 
         guard let script = action.javascript() else {
-            messages.append(OpenClickyBrowserChatMessage(role: "Klick", text: "Klick could not prepare that page action.", isUser: false))
+            messages.append(KlickBrowserChatMessage(role: "Klick", text: "Klick could not prepare that page action.", isUser: false))
             return
         }
 
@@ -2241,14 +2241,14 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
             DispatchQueue.main.async {
                 guard let self else { return }
                 if let error {
-                    self.messages.append(OpenClickyBrowserChatMessage(role: "Klick", text: "Klick could not complete that directly on the page: \(error.localizedDescription)", isUser: false))
+                    self.messages.append(KlickBrowserChatMessage(role: "Klick", text: "Klick could not complete that directly on the page: \(error.localizedDescription)", isUser: false))
                     return
                 }
                 let payload = result as? [String: Any]
                 let ok = payload?["ok"] as? Bool ?? false
                 let summary = payload?["summary"] as? String
                 self.messages.append(
-                    OpenClickyBrowserChatMessage(
+                    KlickBrowserChatMessage(
                         role: "Klick",
                         text: summary ?? (ok ? "Done on the page." : "Klick could not find a matching page control."),
                         isUser: false
@@ -2272,7 +2272,7 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
         delegate?.selectCodexAgentSession(linkedAgentSessionID)
     }
 
-    private func browserScopedAgentPrompt(userPrompt: String, specialist: OpenClickyBrowserSpecialist) -> String {
+    private func browserScopedAgentPrompt(userPrompt: String, specialist: KlickBrowserSpecialist) -> String {
         let currentTab = activeTab
         let origin = Self.browserOriginSummary(for: currentTab.currentURL)
         return """
@@ -2305,15 +2305,15 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
         return String(trimmed.prefix(limit)) + "…"
     }
 
-    private func tab(for tabID: UUID) -> OpenClickyBrowserTab? {
+    private func tab(for tabID: UUID) -> KlickBrowserTab? {
         tabs.first { $0.id == tabID }
     }
 
-    private func updateActiveTab(_ update: (inout OpenClickyBrowserTab) -> Void) {
+    private func updateActiveTab(_ update: (inout KlickBrowserTab) -> Void) {
         updateTab(activeTabID, update)
     }
 
-    private func updateTab(_ tabID: UUID, _ update: (inout OpenClickyBrowserTab) -> Void) {
+    private func updateTab(_ tabID: UUID, _ update: (inout KlickBrowserTab) -> Void) {
         guard let index = tabs.firstIndex(where: { $0.id == tabID }) else { return }
         update(&tabs[index])
         if tabID == activeTabID {
@@ -2338,7 +2338,7 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
     }
 
     func browserAgentOpenTab(url rawURL: String?) -> (success: Bool, summary: String) {
-        let tab = OpenClickyBrowserTab(initialURL: nil)
+        let tab = KlickBrowserTab(initialURL: nil)
         tabs.append(tab)
         activateTab(tab.id)
 
@@ -2433,12 +2433,12 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
     }
 
     func appendAgentMessage(text: String) {
-        messages.append(OpenClickyBrowserChatMessage(role: "Klick", text: text, isUser: false))
+        messages.append(KlickBrowserChatMessage(role: "Klick", text: text, isUser: false))
     }
 
     func updateLastAgentMessage(text: String) {
         if !messages.isEmpty, !messages.last!.isUser {
-            messages[messages.count - 1] = OpenClickyBrowserChatMessage(role: "Klick", text: text, isUser: false)
+            messages[messages.count - 1] = KlickBrowserChatMessage(role: "Klick", text: text, isUser: false)
         } else {
             appendAgentMessage(text: text)
         }
@@ -2528,7 +2528,7 @@ private final class OpenClickyBrowserWorkspaceModel: ObservableObject, OpenClick
     """
 }
 
-private enum OpenClickyChromeCookieImportScope {
+private enum KlickChromeCookieImportScope {
     case activeSite
     // `.all` was removed: bulk-importing every Chrome cookie (banking, email,
     // SaaS) into the shared WKWebsiteDataStore — reachable by any page loaded
@@ -2536,7 +2536,7 @@ private enum OpenClickyChromeCookieImportScope {
     // active-site import remains.
 }
 
-private struct OpenClickyBrowserDirectPageAction {
+private struct KlickBrowserDirectPageAction {
     enum Kind: String {
         case click
         case type
@@ -2792,7 +2792,7 @@ private struct OpenClickyBrowserDirectPageAction {
     }
 }
 
-private struct OpenClickyBrowserResearchPlan {
+private struct KlickBrowserResearchPlan {
     let query: String
     let resultCount: Int
 
@@ -2822,50 +2822,50 @@ private struct OpenClickyBrowserResearchPlan {
     }
 }
 
-private struct OpenClickyBrowserResearchItem {
+private struct KlickBrowserResearchItem {
     let title: String
     let url: URL
     let summary: String
     let readableText: String
 }
 
-private struct OpenClickyBrowserResearchOutcome {
-    let items: [OpenClickyBrowserResearchItem]
+private struct KlickBrowserResearchOutcome {
+    let items: [KlickBrowserResearchItem]
     let failureMessage: String?
 }
 
-private enum OpenClickyBrowserResearchRunner {
+private enum KlickBrowserResearchRunner {
     static func searchURL(for query: String) -> URL? {
         var components = URLComponents(string: "https://duckduckgo.com/html/")
         components?.queryItems = [URLQueryItem(name: "q", value: query)]
         return components?.url
     }
 
-    static func run(_ plan: OpenClickyBrowserResearchPlan) async -> OpenClickyBrowserResearchOutcome {
+    static func run(_ plan: KlickBrowserResearchPlan) async -> KlickBrowserResearchOutcome {
         guard let searchURL = searchURL(for: plan.query) else {
-            return OpenClickyBrowserResearchOutcome(items: [], failureMessage: "Klick could not build a search URL for “\(plan.query)”.")
+            return KlickBrowserResearchOutcome(items: [], failureMessage: "Klick could not build a search URL for “\(plan.query)”.")
         }
 
         do {
             let searchHTML = try await fetchText(from: searchURL, limit: 900_000)
             let results = parseDuckDuckGoResults(from: searchHTML, limit: plan.resultCount)
             guard !results.isEmpty else {
-                return OpenClickyBrowserResearchOutcome(items: [], failureMessage: "Klick searched for “\(plan.query)”, but could not extract usable result links yet.")
+                return KlickBrowserResearchOutcome(items: [], failureMessage: "Klick searched for “\(plan.query)”, but could not extract usable result links yet.")
             }
 
-            var items: [OpenClickyBrowserResearchItem] = []
+            var items: [KlickBrowserResearchItem] = []
             for result in results {
                 let pageText = (try? await fetchText(from: result.url, limit: 1_200_000)) ?? ""
                 let extractedTitle = pageTitle(from: pageText)
                 let readable = readableText(from: pageText)
                 let title = extractedTitle.isEmpty ? result.title : extractedTitle
                 let summary = summaryText(from: readable, fallback: result.title)
-                items.append(OpenClickyBrowserResearchItem(title: title, url: result.url, summary: summary, readableText: readable))
+                items.append(KlickBrowserResearchItem(title: title, url: result.url, summary: summary, readableText: readable))
             }
 
-            return OpenClickyBrowserResearchOutcome(items: items, failureMessage: nil)
+            return KlickBrowserResearchOutcome(items: items, failureMessage: nil)
         } catch {
-            return OpenClickyBrowserResearchOutcome(items: [], failureMessage: "Klick could not complete that browser plan: \(error.localizedDescription)")
+            return KlickBrowserResearchOutcome(items: [], failureMessage: "Klick could not complete that browser plan: \(error.localizedDescription)")
         }
     }
 
@@ -3002,14 +3002,14 @@ private enum OpenClickyBrowserResearchRunner {
     }
 }
 
-private struct OpenClickyChromeProfile: Identifiable, Equatable {
+private struct KlickChromeProfile: Identifiable, Equatable {
     let id = UUID()
     let displayName: String
     let profilePath: URL
     let cookiesPath: URL
 }
 
-private struct OpenClickyChromeCookieImportResult {
+private struct KlickChromeCookieImportResult {
     let imported: Int
     let skipped: Int
     let failed: Int
@@ -3019,8 +3019,8 @@ private struct OpenClickyChromeCookieImportResult {
     }
 }
 
-private enum OpenClickyChromeCookieImporter {
-    static func discoverProfiles() -> [OpenClickyChromeProfile] {
+private enum KlickChromeCookieImporter {
+    static func discoverProfiles() -> [KlickChromeProfile] {
         let base = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Application Support/Google/Chrome", isDirectory: true)
         guard let profileNames = try? FileManager.default.contentsOfDirectory(atPath: base.path) else { return [] }
@@ -3040,14 +3040,14 @@ private enum OpenClickyChromeCookieImporter {
                 return nil
             }
             let displayName = localStateNames[name].map { "\($0) (\(name))" } ?? name
-            return OpenClickyChromeProfile(displayName: displayName, profilePath: profilePath, cookiesPath: cookiesPath)
+            return KlickChromeProfile(displayName: displayName, profilePath: profilePath, cookiesPath: cookiesPath)
         }
     }
 
     @MainActor
-    static func importCookies(from profile: OpenClickyChromeProfile, matchingHost host: String?) async -> OpenClickyChromeCookieImportResult {
+    static func importCookies(from profile: KlickChromeProfile, matchingHost host: String?) async -> KlickChromeCookieImportResult {
         let rows = readCookieRows(from: profile.cookiesPath, matchingHost: host)
-        guard !rows.isEmpty else { return OpenClickyChromeCookieImportResult(imported: 0, skipped: 0, failed: 0) }
+        guard !rows.isEmpty else { return KlickChromeCookieImportResult(imported: 0, skipped: 0, failed: 0) }
 
         let chromeKey = chromeSafeStorageKey()
         let cookieStore = WKWebsiteDataStore.default().httpCookieStore
@@ -3070,10 +3070,10 @@ private enum OpenClickyChromeCookieImporter {
             imported += 1
         }
 
-        return OpenClickyChromeCookieImportResult(imported: imported, skipped: skipped, failed: failed)
+        return KlickChromeCookieImportResult(imported: imported, skipped: skipped, failed: failed)
     }
 
-    private static func readCookieRows(from cookiesPath: URL, matchingHost host: String?) -> [OpenClickyChromeCookieRow] {
+    private static func readCookieRows(from cookiesPath: URL, matchingHost host: String?) -> [KlickChromeCookieRow] {
         let tempURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("OpenClickyChromeCookies-\(UUID().uuidString).sqlite")
         do {
@@ -3097,12 +3097,12 @@ private enum OpenClickyChromeCookieImporter {
         guard sqlite3_prepare_v2(db, query, -1, &statement, nil) == SQLITE_OK, let statement else { return [] }
         defer { sqlite3_finalize(statement) }
 
-        var rows: [OpenClickyChromeCookieRow] = []
+        var rows: [KlickChromeCookieRow] = []
         while sqlite3_step(statement) == SQLITE_ROW {
             let hostKey = columnString(statement, 0)
             if let host, !matches(hostKey: hostKey, activeHost: host) { continue }
             rows.append(
-                OpenClickyChromeCookieRow(
+                KlickChromeCookieRow(
                     hostKey: hostKey,
                     name: columnString(statement, 1),
                     path: columnString(statement, 2).isEmpty ? "/" : columnString(statement, 2),
@@ -3118,7 +3118,7 @@ private enum OpenClickyChromeCookieImporter {
         return rows
     }
 
-    private static func httpCookie(from row: OpenClickyChromeCookieRow, value: String) -> HTTPCookie? {
+    private static func httpCookie(from row: KlickChromeCookieRow, value: String) -> HTTPCookie? {
         var properties: [HTTPCookiePropertyKey: Any] = [
             .domain: row.hostKey,
             .path: row.path,
@@ -3138,7 +3138,7 @@ private enum OpenClickyChromeCookieImporter {
         return HTTPCookie(properties: properties)
     }
 
-    private static func cookieValue(for row: OpenClickyChromeCookieRow, chromeKey: [UInt8]?) -> String? {
+    private static func cookieValue(for row: KlickChromeCookieRow, chromeKey: [UInt8]?) -> String? {
         if !row.value.isEmpty { return row.value }
         guard let chromeKey else { return nil }
         return decryptChromeCookie(row.encryptedValue, key: chromeKey)
@@ -3285,7 +3285,7 @@ private enum OpenClickyChromeCookieImporter {
     }
 }
 
-private struct OpenClickyChromeCookieRow {
+private struct KlickChromeCookieRow {
     let hostKey: String
     let name: String
     let path: String
@@ -3297,7 +3297,7 @@ private struct OpenClickyChromeCookieRow {
     let encryptedValue: Data
 }
 
-private struct OpenClickyBrowserTab: Identifiable, Equatable {
+private struct KlickBrowserTab: Identifiable, Equatable {
     var id: UUID
     var title: String
     var addressText: String
@@ -3309,7 +3309,7 @@ private struct OpenClickyBrowserTab: Identifiable, Equatable {
     var readableText = ""
     var readableTextCharacterCount = 0
     var contextStatus = "Local"
-    var loadRequest: OpenClickyBrowserLoadRequest
+    var loadRequest: KlickBrowserLoadRequest
 
     init(initialURL: URL?) {
         self.id = UUID()
@@ -3317,18 +3317,18 @@ private struct OpenClickyBrowserTab: Identifiable, Equatable {
             self.currentURL = initialURL
             self.addressText = initialURL.absoluteString
             self.title = initialURL.host ?? initialURL.lastPathComponent
-            self.loadRequest = OpenClickyBrowserLoadRequest(url: initialURL)
+            self.loadRequest = KlickBrowserLoadRequest(url: initialURL)
         } else {
             self.currentURL = nil
             self.addressText = "klick://welcome"
             self.title = "Klick Browser Workspace"
-            self.readableText = OpenClickyBrowserWorkspaceModel.welcomeHTMLForTabs
-            self.readableTextCharacterCount = OpenClickyBrowserWorkspaceModel.welcomeHTMLCharacterCount
-            self.loadRequest = OpenClickyBrowserLoadRequest(html: OpenClickyBrowserWorkspaceModel.welcomeHTMLForTabs)
+            self.readableText = KlickBrowserWorkspaceModel.welcomeHTMLForTabs
+            self.readableTextCharacterCount = KlickBrowserWorkspaceModel.welcomeHTMLCharacterCount
+            self.loadRequest = KlickBrowserLoadRequest(html: KlickBrowserWorkspaceModel.welcomeHTMLForTabs)
         }
     }
 
-    init(researchItem: OpenClickyBrowserResearchItem) {
+    init(researchItem: KlickBrowserResearchItem) {
         self.id = UUID()
         self.currentURL = researchItem.url
         self.addressText = researchItem.url.absoluteString
@@ -3338,10 +3338,10 @@ private struct OpenClickyBrowserTab: Identifiable, Equatable {
         self.readableText = researchItem.readableText
         self.readableTextCharacterCount = researchItem.readableText.count
         self.contextStatus = researchItem.readableText.isEmpty ? "Limited" : "Active"
-        self.loadRequest = OpenClickyBrowserLoadRequest(url: researchItem.url)
+        self.loadRequest = KlickBrowserLoadRequest(url: researchItem.url)
     }
 
-    func duplicateForSplit() -> OpenClickyBrowserTab {
+    func duplicateForSplit() -> KlickBrowserTab {
         var copy = self
         copy.errorText = nil
         copy.canGoBack = false
@@ -3353,12 +3353,12 @@ private struct OpenClickyBrowserTab: Identifiable, Equatable {
     }
 }
 
-private extension OpenClickyBrowserWorkspaceModel {
+private extension KlickBrowserWorkspaceModel {
     nonisolated static var welcomeHTMLForTabs: String { welcomeHTML }
     nonisolated static var welcomeHTMLCharacterCount: Int { welcomeHTML.count }
 }
 
-private enum OpenClickyBrowserPanePlacement {
+private enum KlickBrowserPanePlacement {
     case single
     case primary
     case secondary
@@ -3372,21 +3372,21 @@ private enum OpenClickyBrowserPanePlacement {
     }
 }
 
-private struct OpenClickyBrowserChatMessage: Identifiable, Equatable {
+private struct KlickBrowserChatMessage: Identifiable, Equatable {
     let id = UUID()
     let role: String
     let text: String
     let isUser: Bool
 }
 
-private struct OpenClickyBrowserAttachment: Identifiable, Equatable {
+private struct KlickBrowserAttachment: Identifiable, Equatable {
     let id = UUID()
     let displayName: String
     let detail: String
     let systemImage: String
 }
 
-private struct OpenClickyBrowserInspectorSelection: Identifiable, Equatable {
+private struct KlickBrowserInspectorSelection: Identifiable, Equatable {
     let id = UUID()
     let order: Int
     let selector: String
@@ -3405,7 +3405,7 @@ private struct OpenClickyBrowserInspectorSelection: Identifiable, Equatable {
     }
 }
 
-private struct OpenClickyBrowserLoadRequest: Equatable {
+private struct KlickBrowserLoadRequest: Equatable {
     let id = UUID()
     let url: URL?
     let html: String?
@@ -3421,14 +3421,14 @@ private struct OpenClickyBrowserLoadRequest: Equatable {
     }
 }
 
-private struct OpenClickyBrowserPageMetadata {
+private struct KlickBrowserPageMetadata {
     let title: String
     let url: URL?
     let canGoBack: Bool
     let canGoForward: Bool
 }
 
-private enum OpenClickyBrowserUserAgent {
+private enum KlickBrowserUserAgent {
     // Some sites down-level embedded WebKit views when they see an app-specific
     // user agent. Present the Browser Workspace as a normal desktop Safari
     // session so it receives the full desktop experience.
@@ -3439,10 +3439,10 @@ private enum OpenClickyBrowserUserAgent {
     }
 }
 
-private struct OpenClickyWorkspaceWebView: NSViewRepresentable {
-    let loadRequest: OpenClickyBrowserLoadRequest
+private struct KlickWorkspaceWebView: NSViewRepresentable {
+    let loadRequest: KlickBrowserLoadRequest
     let onWebViewReady: (WKWebView) -> Void
-    let onMetadataChange: (OpenClickyBrowserPageMetadata) -> Void
+    let onMetadataChange: (KlickBrowserPageMetadata) -> Void
     let onInspectorSelection: ([String: Any]) -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -3461,7 +3461,7 @@ private struct OpenClickyWorkspaceWebView: NSViewRepresentable {
         let proxy = WeakScriptMessageDelegate(coordinator: context.coordinator)
         configuration.userContentController.add(proxy, name: "openClickyInspector")
         let webView = WKWebView(frame: .zero, configuration: configuration)
-        OpenClickyBrowserUserAgent.apply(to: webView)
+        KlickBrowserUserAgent.apply(to: webView)
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
         webView.allowsBackForwardNavigationGestures = true
@@ -3485,10 +3485,10 @@ private struct OpenClickyWorkspaceWebView: NSViewRepresentable {
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
         var loadedRequestID: UUID?
-        var onMetadataChange: (OpenClickyBrowserPageMetadata) -> Void
+        var onMetadataChange: (KlickBrowserPageMetadata) -> Void
         var onInspectorSelection: ([String: Any]) -> Void
 
-        init(onMetadataChange: @escaping (OpenClickyBrowserPageMetadata) -> Void, onInspectorSelection: @escaping ([String: Any]) -> Void) {
+        init(onMetadataChange: @escaping (KlickBrowserPageMetadata) -> Void, onInspectorSelection: @escaping ([String: Any]) -> Void) {
             self.onMetadataChange = onMetadataChange
             self.onInspectorSelection = onInspectorSelection
         }
@@ -3532,7 +3532,7 @@ private struct OpenClickyWorkspaceWebView: NSViewRepresentable {
                 let title = (result as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
                 DispatchQueue.main.async {
                     self?.onMetadataChange(
-                        OpenClickyBrowserPageMetadata(
+                        KlickBrowserPageMetadata(
                             title: title?.isEmpty == false ? title! : "Untitled page",
                             url: webView?.url,
                             canGoBack: webView?.canGoBack ?? false,
@@ -3549,14 +3549,14 @@ private struct OpenClickyWorkspaceWebView: NSViewRepresentable {
 /// does not strongly retain the Coordinator (and through it the model). The
 /// controller holds this proxy strongly; the proxy holds the coordinator weakly.
 private final class WeakScriptMessageDelegate: NSObject, WKScriptMessageHandler {
-    weak var coordinator: OpenClickyWorkspaceWebView.Coordinator?
-    init(coordinator: OpenClickyWorkspaceWebView.Coordinator) { self.coordinator = coordinator }
+    weak var coordinator: KlickWorkspaceWebView.Coordinator?
+    init(coordinator: KlickWorkspaceWebView.Coordinator) { self.coordinator = coordinator }
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         coordinator?.userContentController(userContentController, didReceive: message)
     }
 }
 
-private enum OpenClickyBrowserSpecialist: String, CaseIterable, Identifiable {
+private enum KlickBrowserSpecialist: String, CaseIterable, Identifiable {
     case researcher = "Researcher"
     case analyst = "Analyst"
     case writer = "Writer"

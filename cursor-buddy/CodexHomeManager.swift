@@ -45,8 +45,8 @@ final class CodexHomeManager {
         applicationSupportDirectory: URL? = nil,
         workerBaseURL: URL = ClickyCodexBackend.configuredWorkerBaseURL(),
         model: String = ClickyCodexBackend.resolvedModelID(
-            for: OpenClickyModelCatalog.codexActionsModel(
-                withID: UserDefaults.standard.string(forKey: "clickyCodexModel") ?? OpenClickyModelCatalog.defaultCodexActionsModelID
+            for: KlickModelCatalog.codexActionsModel(
+                withID: UserDefaults.standard.string(forKey: "clickyCodexModel") ?? KlickModelCatalog.defaultCodexActionsModelID
             ).id
         ),
         reasoningEffort: String = UserDefaults.standard.string(forKey: "clickyCodexReasoningEffort") ?? "medium"
@@ -212,7 +212,7 @@ final class CodexHomeManager {
         try fileManager.createDirectory(at: learnedSkillsDirectory, withIntermediateDirectories: true)
         try fileManager.createDirectory(at: archivesDirectory, withIntermediateDirectories: true)
         try fileManager.createDirectory(at: persistentMemoryArchivesDirectory, withIntermediateDirectories: true)
-        OpenClickyMessageLogStore.shared.ensureAgentReviewCommentsFile()
+        KlickMessageLogStore.shared.ensureAgentReviewCommentsFile()
         try ensurePersistentMemoryFile()
 
         // The SOUL file belongs to the user; seed once, never overwrite.
@@ -256,7 +256,7 @@ final class CodexHomeManager {
             try copyReplacingItem(at: agentsSource, to: home.appendingPathComponent("AGENTS.md", isDirectory: false))
         }
 
-        // Inline SOUL.md into AGENTS.md / OpenClickyModelInstructions.md and
+        // Inline SOUL.md into AGENTS.md / KlickModelInstructions.md and
         // rewrite the "Read `SOUL.md`" pointers so agents stop trying to open
         // SOUL.md from cwd (which doesn't contain it) on every task.
         try inlinePersonaIntoHomeInstructions(home: home, soulFile: soul, modelInstructionsFile: modelInstructions)
@@ -762,7 +762,7 @@ final class CodexHomeManager {
         bundledWikiSeedDirectory: URL
     ) throws {
         let sessionsDirectory = home.appendingPathComponent("sessions", isDirectory: true)
-        let logs = OpenClickyMessageLogStore.shared
+        let logs = KlickMessageLogStore.shared
         let runtimeMap = """
         # Klick Runtime Map
 
@@ -797,7 +797,7 @@ final class CodexHomeManager {
 
         ## Widgets
 
-        - Widget snapshot: \(OpenClickyWidgetStateStore.snapshotURL.path)
+        - Widget snapshot: \(KlickWidgetStateStore.snapshotURL.path)
         - App group identifier: \(AppBundleConfiguration.appGroupIdentifier)
 
         ## Operating Rules
@@ -820,7 +820,7 @@ final class CodexHomeManager {
     /// Inlines SOUL.md content into AGENTS.md as a persona section and rewrites
     /// every "Read `SOUL.md`" instruction in the home-level prompts so the
     /// agent stops issuing a doomed `read SOUL.md` against cwd at task start.
-    /// Runs after the AGENTS.md / OpenClickyModelInstructions.md copies in
+    /// Runs after the AGENTS.md / KlickModelInstructions.md copies in
     /// `prepare()` and is idempotent — fresh copies are post-processed each
     /// launch, and the persona section is only appended when missing.
     private func inlinePersonaIntoHomeInstructions(home: URL, soulFile: URL, modelInstructionsFile: URL) throws {

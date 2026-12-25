@@ -1791,7 +1791,7 @@ final class LocalMLXAudioServerController: ObservableObject {
 
     /// Removes old mlx-audio log files from ~/Library/Logs/Clicky/audio.
     @discardableResult
-    nonisolated static func pruneOldAudioLogs(olderThanDays days: Int = OpenClickyMessageLogStore.defaultRetentionDays, fileManager: FileManager = .default, now: Date = Date()) -> Int {
+    nonisolated static func pruneOldAudioLogs(olderThanDays days: Int = KlickMessageLogStore.defaultRetentionDays, fileManager: FileManager = .default, now: Date = Date()) -> Int {
         let directory = logDirectoryURL(fileManager: fileManager)
         let files = (try? fileManager.contentsOfDirectory(
             at: directory,

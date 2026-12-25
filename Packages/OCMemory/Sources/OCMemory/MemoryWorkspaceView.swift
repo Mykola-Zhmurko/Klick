@@ -22,7 +22,7 @@ public final class WikiViewerPanelManager {
             updatePanel(index: index, sourceRootURL: sourceRootURL, onCreateMemory: onCreateMemory)
         }
 
-        OpenClickyWindowLevels.applyPanelDialogLevel(to: panel)
+        KlickWindowLevels.applyPanelDialogLevel(to: panel)
         panel?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
@@ -32,7 +32,7 @@ public final class WikiViewerPanelManager {
         sourceRootURL: URL?,
         onCreateMemory: CreateMemoryHandler?
     ) {
-        guard let hostingView: NSHostingView<ClickyMemoryWindowView> = OpenClickyLiquidGlassWindowSurface.hostingView(in: panel) else {
+        guard let hostingView: NSHostingView<ClickyMemoryWindowView> = KlickLiquidGlassWindowSurface.hostingView(in: panel) else {
             return
         }
 
@@ -64,14 +64,14 @@ public final class WikiViewerPanelManager {
         window.titlebarAppearsTransparent = true
         window.backgroundColor = NSColor.clear
         window.isReleasedWhenClosed = false
-        OpenClickyWindowLevels.applyPanelDialogLevel(to: window)
+        KlickWindowLevels.applyPanelDialogLevel(to: window)
         window.collectionBehavior.insert(.moveToActiveSpace)
         window.collectionBehavior.insert(.fullScreenAuxiliary)
         window.center()
         window.setContentSize(NSSize(width: 1180, height: 860))
         window.minSize = NSSize(width: 760, height: 520)
         window.contentMinSize = NSSize(width: 760, height: 520)
-        OpenClickyLiquidGlassWindowSurface.install(
+        KlickLiquidGlassWindowSurface.install(
             hostingView: hostingView,
             in: window,
             frame: NSRect(origin: .zero, size: NSSize(width: 1180, height: 860)),

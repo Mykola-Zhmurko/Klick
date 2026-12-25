@@ -33,7 +33,7 @@ extension CompanionManager {
         /// Which screen the coordinate refers to (1-based), or nil to default to cursor screen.
         let screenNumber: Int?
         /// Optional temporary visual overlay parsed from a voice-lane draw/highlight tag.
-        let visualOverlay: OpenClickyVisualGuidanceOverlay?
+        let visualOverlay: KlickVisualGuidanceOverlay?
         /// Optional accessibility element reference parsed from a [REF:...] tag (e.g. "r12").
         let elementRef: String?
 
@@ -42,7 +42,7 @@ extension CompanionManager {
             coordinate: CGPoint?,
             elementLabel: String?,
             screenNumber: Int?,
-            visualOverlay: OpenClickyVisualGuidanceOverlay?,
+            visualOverlay: KlickVisualGuidanceOverlay?,
             elementRef: String? = nil
         ) {
             self.spokenText = spokenText
@@ -243,7 +243,7 @@ extension CompanionManager {
         let spokenText = String(responseText[..<tagRange.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
         let label = guidanceLabel(from: responseText, match: match, index: 5)
         let screenNumber = guidanceScreenNumber(from: responseText, match: match, index: 6)
-        let overlay = OpenClickyVisualGuidanceOverlay.rectangle(
+        let overlay = KlickVisualGuidanceOverlay.rectangle(
             rect: CGRect(x: x, y: y, width: width, height: height),
             caption: label
         )
@@ -278,7 +278,7 @@ extension CompanionManager {
         let spokenText = String(responseText[..<tagRange.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
         let label = guidanceLabel(from: responseText, match: match, index: 2)
         let screenNumber = guidanceScreenNumber(from: responseText, match: match, index: 3)
-        let overlay = OpenClickyVisualGuidanceOverlay.scribble(points: points, caption: label)
+        let overlay = KlickVisualGuidanceOverlay.scribble(points: points, caption: label)
 
         return PointingParseResult(
             spokenText: spokenText,
