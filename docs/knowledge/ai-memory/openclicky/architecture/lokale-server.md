@@ -15,7 +15,7 @@ Klick runs up to two local Python servers (both appear as `python3.12` in Activi
 - **Python venv:** `~/clicky-audio/.venv/bin/python` (override key: `openClickyLocalAudioPythonPath`).
 - **Logs:** `~/Library/Logs/Clicky/audio/mlx-audio-*.log` (14-day retention).
 - **STT Model:** `mlx-community/parakeet-tdt-0.6b-v3` (~1.2 GB RAM, 25 European languages). Preflight (`runPreflightChecks`) requires STT model in `~/.cache/huggingface/hub/models--<org>--<repo>`. Sets `HF_HUB_OFFLINE=1` & `HF_HUB_DISABLE_TELEMETRY=1` in child env.
-- **Piper TTS (replaces Qwen3-TTS):** `LocalMLXAudioTTSClient.requestSpeechWAV` calls `requestSpeechWAVWithPiper(text:)` via `~/piper/.venv/bin/piper --model ~/piper/voices/<voice>.onnx --output_file <tmp.wav>` in `Task.detached` (~0.05 GB RAM; voices: `de_DE-thorsten-medium`, `ru_RU-irina-medium`, `en_US-lessac-medium`). Leaves `mlx_audio` at ~1.3 GB instead of ~4.5 GB with Qwen3-TTS.
+- **Piper TTS (replaces Qwen3-TTS):** `LocalMLXAudioTTSClient.requestSpeechWAV` calls `requestSpeechWAVWithPiper(text:)` via `~/piper/.venv/bin/piper --model ~/piper/voices/<voice>.onnx --output_file <tmp.wav>` in `Task.detached` (~0.05 GB RAM; voices: `de_DE-thorsten-high`, `ru_RU-irina-medium`, `en_US-lessac-medium`). Leaves `mlx_audio` at ~1.3 GB instead of ~4.5 GB with Qwen3-TTS.
 
 ## RAM Behavior & Mutual Exclusion
 - **Mutual exclusion:** Starting `mlx_lm` kills `mlx_audio`, and starting `mlx_audio` kills `mlx_lm`. Both sides must share `LocalMLXAudioServerController.shared`.

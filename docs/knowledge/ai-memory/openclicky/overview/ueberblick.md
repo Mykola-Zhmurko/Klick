@@ -19,4 +19,4 @@ Klick is a native macOS 14.2+ (Apple Silicon) menu-bar AI assistant (`LSUIElemen
   - `OCAutomation` (macOS 10.15)
   - `OCAudioCore` (macOS 10.15)
   - `OCComputerUseCore` (macOS 10.15)
-- **Other folders:** `AppResources/Klick/` (agent instructions, skills, wiki seed, `SOUL.md`), `KlickWidgets/`, `docs/`, `scripts/`, `skills/system/`.
+- **Other folders:** `AppResources/Klick/` (agent instructions, skills, wiki seed, `SOUL.md`; früher `AppResources/OpenClicky/`), `KlickWidgets/` (Widget-Erweiterung; früher `OpenClickyWidgets/`), `docs/`, `scripts/`, `skills/system/`.
