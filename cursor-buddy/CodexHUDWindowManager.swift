@@ -534,20 +534,14 @@ struct CodexHUDView: View {
         if session.isTurnActiveForChatQueue {
             return session.latestActivityDisplaySummary ?? session.latestActivitySummary ?? "Working on the current task"
         }
-        if session.canResumeAfterRelaunch {
-            return "Needs resuming after relaunch"
-        }
         return "Agent HUD and task chat"
     }
 
     private var sessionStatusLabel: String {
-        session.canResumeAfterRelaunch ? "Resume" : session.status.label
+        session.status.label
     }
 
     private var sessionStatusColor: Color {
-        if session.canResumeAfterRelaunch {
-            return DS.Colors.warning
-        }
         switch session.status {
         case .starting, .running: return DS.Colors.accentText
         case .ready: return DS.Colors.success
@@ -575,9 +569,6 @@ struct CodexHUDView: View {
                             close: {
                                 if isAgentSessionRunning(agentSession) {
                                     pendingStopAgentSessionID = agentSession.id
-                                } else if agentSession.canResumeAfterRelaunch {
-                                    companionManager.selectCodexAgentSession(agentSession.id)
-                                    agentSession.resumeInterruptedTaskAfterRelaunch()
                                 } else {
                                     companionManager.archiveSession(agentSession.id)
                                 }
@@ -1564,25 +1555,21 @@ private struct HUDFloatingAgentButton: View {
 
     private var closeTitle: String {
         if isRunning { return "Stop running task" }
-        if session.canResumeAfterRelaunch { return "Resume task" }
         return "Archive agent session"
     }
 
     private var closeIcon: String {
         if isRunning { return "stop.circle.fill" }
-        if session.canResumeAfterRelaunch { return "play.circle.fill" }
         return "archivebox"
     }
 
     private var closeAccessibilityLabel: String {
         if isRunning { return "Stop running task \(session.title)" }
-        if session.canResumeAfterRelaunch { return "Resume task \(session.title)" }
         return "Archive \(session.title)"
     }
 
     private var hoverControlIcon: String {
         if isRunning { return "stop.fill" }
-        if session.canResumeAfterRelaunch { return "play.fill" }
         return "archivebox.fill"
     }
 
@@ -1697,9 +1684,6 @@ private struct HUDFloatingAgentButton: View {
     }
 
     private var statusColor: Color {
-        if session.canResumeAfterRelaunch {
-            return DS.Colors.warning
-        }
         switch session.status {
         case .starting, .running:
             return DS.Colors.warning
@@ -1713,7 +1697,7 @@ private struct HUDFloatingAgentButton: View {
     }
 
     private var statusLabel: String {
-        session.canResumeAfterRelaunch ? "Resume" : session.status.label
+        session.status.label
     }
 }
 

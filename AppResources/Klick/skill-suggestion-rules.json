@@ -1,9 +1,10 @@
 {
+  "rulesVersion": 2,
   "defaultSuggestions": [
     {
       "id": "openclicky-source-change",
       "title": "Klick source-change workflow",
-      "detail": "Default installed workflow for focused Klick repo edits, dirty-worktree safety, narrow patches, and lightweight verification.",
+      "detail": "Built-in workflow for small, focused changes to the Klick code, without touching unfinished work.",
       "source": "installed",
       "installPrompt": "Use the installed openclicky-source-change skill for the next Klick repo patch.",
       "chipTitle": "Patch repo",
@@ -12,7 +13,7 @@
     {
       "id": "openclicky-overlay-ui",
       "title": "Klick overlay UI workflow",
-      "detail": "Default installed workflow for HUD, panel, notch, caption, parked-agent, resizing, and Connect-tab UI issues.",
+      "detail": "Built-in workflow for layout problems in Klick\u2019s own windows: panel, notch, captions, resizing and the Connect tab.",
       "source": "installed",
       "installPrompt": "Use the installed openclicky-overlay-ui skill to audit and fix the next Klick panel or HUD layout issue.",
       "chipTitle": "Fix UI",
@@ -21,7 +22,7 @@
     {
       "id": "openclicky-voice-routing",
       "title": "Klick voice routing workflow",
-      "detail": "Default installed workflow for Realtime, transcription, task-title speech, completion summaries, and spoken-status behavior.",
+      "detail": "Built-in workflow for Klick\u2019s voice: listening, speaking and spoken status messages.",
       "source": "installed",
       "installPrompt": "Use the installed openclicky-voice-routing skill to debug the next voice or Realtime routing issue.",
       "chipTitle": "Debug voice",
@@ -30,7 +31,7 @@
     {
       "id": "openclicky-log-learning",
       "title": "Klick log-learning workflow",
-      "detail": "Default maintenance workflow for bounded log review, durable learnings, review notes, and archive-first updates.",
+      "detail": "Built-in workflow for reviewing Klick\u2019s logs and saving what was learned.",
       "source": "installed",
       "installPrompt": "Run Klick's bounded conversation-log learning pass and make only evidence-backed durable updates.",
       "chipTitle": "Review logs",
@@ -125,7 +126,7 @@
         {
           "id": "active-figma-workflow-help",
           "title": "Figma workflow help",
-          "detail": "Ask Klick for app-aware next-step help using the Figma concepts and workflows imported from the old fork.",
+          "detail": "Ask Klick for next-step help in the active Figma window.",
           "source": "app",
           "installPrompt": "Use the active Figma window plus Klick's app skill context to suggest the best next workflow step and explain the relevant concept briefly.",
           "chipTitle": "Figma help",
@@ -152,7 +153,7 @@
         {
           "id": "active-blender-workflow-help",
           "title": "Blender workflow help",
-          "detail": "Ask Klick for app-aware next-step help using the Blender concepts and workflows imported from the old fork.",
+          "detail": "Ask Klick for next-step help in the active Blender window.",
           "source": "app",
           "installPrompt": "Use the active Blender window plus Klick's app skill context to suggest the best next workflow step and explain the relevant concept briefly.",
           "chipTitle": "Blender help",
@@ -180,7 +181,7 @@
         {
           "id": "active-vscode-workflow-help",
           "title": "VS Code workflow help",
-          "detail": "Ask Klick for app-aware next-step help using the VS Code concepts and workflows imported from the old fork.",
+          "detail": "Ask Klick for next-step help in the active VS Code window.",
           "source": "app",
           "installPrompt": "Use the active VS Code window plus Klick's app skill context to suggest the best next workflow step and explain the relevant concept briefly.",
           "chipTitle": "VS Code help",
@@ -207,7 +208,7 @@
         {
           "id": "active-excel-workflow-help",
           "title": "Microsoft Excel workflow help",
-          "detail": "Ask Klick for app-aware next-step help using the Microsoft Excel concepts and workflows imported from the old fork.",
+          "detail": "Ask Klick for next-step help in the active Microsoft Excel window.",
           "source": "app",
           "installPrompt": "Use the active Microsoft Excel window plus Klick's app skill context to suggest the best next workflow step and explain the relevant concept briefly.",
           "chipTitle": "Microsoft Excel help",
@@ -235,7 +236,7 @@
         {
           "id": "active-final-cut-workflow-help",
           "title": "Final Cut Pro workflow help",
-          "detail": "Ask Klick for app-aware next-step help using the Final Cut Pro concepts and workflows imported from the old fork.",
+          "detail": "Ask Klick for next-step help in the active Final Cut Pro window.",
           "source": "app",
           "installPrompt": "Use the active Final Cut Pro window plus Klick's app skill context to suggest the best next workflow step and explain the relevant concept briefly.",
           "chipTitle": "Final Cut Pro help",
@@ -262,7 +263,7 @@
         {
           "id": "active-notion-workflow-help",
           "title": "Notion workflow help",
-          "detail": "Ask Klick for app-aware next-step help using the Notion concepts and workflows imported from the old fork.",
+          "detail": "Ask Klick for next-step help in the active Notion window.",
           "source": "app",
           "installPrompt": "Use the active Notion window plus Klick's app skill context to suggest the best next workflow step and explain the relevant concept briefly.",
           "chipTitle": "Notion help",
@@ -289,7 +290,7 @@
         {
           "id": "active-xcode-workflow-help",
           "title": "Xcode workflow help",
-          "detail": "Ask Klick for app-aware next-step help using the Xcode concepts and workflows imported from the old fork.",
+          "detail": "Ask Klick for next-step help in the active Xcode window.",
           "source": "app",
           "installPrompt": "Use the active Xcode window plus Klick's app skill context to suggest the best next workflow step and explain the relevant concept briefly.",
           "chipTitle": "Xcode help",
@@ -316,7 +317,7 @@
         {
           "id": "active-terminal-workflow-help",
           "title": "Terminal workflow help",
-          "detail": "Ask Klick for app-aware next-step help using the Terminal concepts and workflows imported from the old fork.",
+          "detail": "Ask Klick for next-step help in the active Terminal window.",
           "source": "app",
           "installPrompt": "Use the active Terminal window plus Klick's app skill context to suggest the best next workflow step and explain the relevant concept briefly.",
           "chipTitle": "Terminal help",
@@ -343,7 +344,7 @@
         {
           "id": "active-shopify-workflow-help",
           "title": "Shopify workflow help",
-          "detail": "Ask Klick for app-aware next-step help using the Shopify concepts and workflows imported from the old fork.",
+          "detail": "Ask Klick for next-step help in the active Shopify window.",
           "source": "app",
           "installPrompt": "Use the active Shopify window plus Klick's app skill context to suggest the best next workflow step and explain the relevant concept briefly.",
           "chipTitle": "Shopify help",
@@ -371,7 +372,7 @@
         {
           "id": "active-premiere-pro-workflow-help",
           "title": "Adobe Premiere Pro workflow help",
-          "detail": "Ask Klick for app-aware next-step help using the Adobe Premiere Pro concepts and workflows imported from the old fork.",
+          "detail": "Ask Klick for next-step help in the active Adobe Premiere Pro window.",
           "source": "app",
           "installPrompt": "Use the active Adobe Premiere Pro window plus Klick's app skill context to suggest the best next workflow step and explain the relevant concept briefly.",
           "chipTitle": "Adobe Premiere Pro help",
@@ -393,7 +394,7 @@
         {
           "id": "active-dev-focused-patch",
           "title": "Focused code patch",
-          "detail": "Klick can turn the active developer app into a narrow Agent Mode implementation task with dirty-worktree safety and lightweight checks.",
+          "detail": "Klick can turn the active developer app into a small agent task, checking uncommitted changes first and testing the result.",
           "source": "app",
           "installPrompt": "Use the active developer app context to make a narrow code patch. Check git status first and verify with lightweight checks.",
           "chipTitle": "Patch current issue",

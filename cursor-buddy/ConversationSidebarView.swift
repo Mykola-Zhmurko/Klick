@@ -226,11 +226,6 @@ struct ConversationSidebarView: View {
   private var list: some View {
     ScrollView {
       LazyVStack(alignment: .leading, spacing: 1) {
-        let recentConversations = Array(companion.conversationHistory.suffix(20).reversed())
-        ForEach(recentConversations, id: \.id) { exchange in
-          voiceRow(exchange)
-        }
-
         ForEach(activeSessions) { session in
           row(session: session, isArchived: false)
         }

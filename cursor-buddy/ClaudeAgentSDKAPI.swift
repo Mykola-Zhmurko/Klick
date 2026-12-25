@@ -782,11 +782,7 @@ final class ClaudeAgentSDKAPI {
     nonisolated private func terminateBridgeProcess(_ process: Process?) {
         guard let process, process.isRunning else { return }
         let pid = process.processIdentifier
-        process.terminate()
-        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 1.0) {
-            guard process.isRunning else { return }
-            kill(pid, SIGKILL)
-        }
+        CodexProcessManager.terminateProcessTree(pid: pid, graceSeconds: 0.5)
     }
 
     private static func executableURL(atPath path: String, fileManager: FileManager) -> URL? {

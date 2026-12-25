@@ -237,6 +237,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
     @Published private(set) var status: CodexAgentSessionStatus = .stopped
     @Published private(set) var entries: [CodexTranscriptEntry] = []
     @Published private(set) var activeThreadID: String?
+    private var activeTurnID: String?
     @Published private(set) var lastErrorMessage: String?
     @Published private(set) var latestResponseCard: ClickyResponseCard?
     @Published private(set) var stopReason: String?
@@ -245,7 +246,6 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
     @Published private(set) var progressStage: CodexAgentProgressStage = .idle
     @Published private(set) var activityStatusLines: [String] = []
     @Published private(set) var queuedFollowUpPrompts: [String] = []
-    @Published private(set) var wasRestoredAfterRelaunch = false
     @Published var model: String = OpenClickyModelCatalog.codexActionsModel(
         withID: UserDefaults.standard.string(forKey: "clickyCodexModel") ?? OpenClickyModelCatalog.defaultCodexActionsModelID
     ).id
@@ -310,10 +310,6 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
     var statusSummaryLine: String {
         let taskTitle = spokenTaskTitle
         let latestActivity = latestActivitySummary
-
-        if canResumeAfterRelaunch {
-            return "\(taskTitle) needs resuming after relaunch."
-        }
 
         switch status {
         case .stopped:
@@ -382,10 +378,6 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
     }
 
     var isFinishedForArchive: Bool {
-        if canResumeAfterRelaunch {
-            return false
-        }
-
         if progressStage == .completed {
             return true
         }
@@ -395,10 +387,6 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
         }
 
         return hasFinishedAgentResponse
-    }
-
-    var canResumeAfterRelaunch: Bool {
-        wasRestoredAfterRelaunch && lastSubmittedPrompt != nil && !isTurnActiveForChatQueue
     }
 
     var isRelaunchResumeCandidate: Bool {
@@ -487,21 +475,6 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
         status = archivedEntries.isEmpty ? .stopped : .ready
     }
 
-    func restoreInterruptedRelaunchState(entries restoredEntries: [CodexTranscriptEntry], activeThreadID restoredThreadID: String?, lastSubmittedPrompt restoredPrompt: String?, canResume: Bool = true) {
-        stop(reason: "restored_after_relaunch")
-        entries = restoredEntries
-        activeThreadID = restoredThreadID
-        lastSubmittedPrompt = restoredPrompt
-        latestResponseCard = nil
-        queuedFollowUpPrompts.removeAll()
-        activityStatusLines = ["Restored after relaunch"]
-        progressStage = (!canResume && hasFinishedAgentResponse) ? .completed : .idle
-        lastErrorMessage = nil
-        stopReason = "restored_after_relaunch"
-        wasRestoredAfterRelaunch = canResume && !Self.isContextOnlyPrompt(restoredPrompt ?? "")
-        status = restoredEntries.isEmpty ? .stopped : .ready
-    }
-
     func rename(to newTitle: String) {
         let trimmed = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
@@ -511,6 +484,22 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
 
     func restoreUserRenamedTitle(_ renamed: Bool) {
         wasRenamedByUser = renamed
+    }
+
+    /// Titles the session from the first user turn of a voice/home chat
+    /// without marking it as user-renamed. No-op once the session already has
+    /// entries or a user-set title.
+    func applyAutoTitleIfUntitled(_ candidate: String) {
+        guard !wasRenamedByUser, entries.isEmpty else { return }
+        let trimmed = Self.shortTitle(from: candidate)
+        guard !trimmed.isEmpty else { return }
+        title = trimmed
+    }
+
+    /// Appends a transcript entry directly (used by the voice/home-chat path
+    /// so voice-only conversations render as ordinary chat transcripts).
+    func appendTranscriptEntry(_ entry: CodexTranscriptEntry) {
+        entries.append(entry)
     }
 
     private static func isContextOnlyPrompt(_ prompt: String) -> Bool {
@@ -526,27 +515,22 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
             || normalized == "use current screen as context"
     }
 
-    func resumeInterruptedTaskAfterRelaunch() {
-        guard let originalPrompt = lastSubmittedPrompt?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !originalPrompt.isEmpty else { return }
-
-        let recentContext = entries.suffix(8).map { entry in
-            "\(entry.role.rawValue): \(Self.spokenSnippet(from: entry.text, maxLength: 900))"
-        }.joined(separator: "\n\n")
-        wasRestoredAfterRelaunch = false
-        activeThreadID = nil
-        contextUsage = nil
-        submitPromptFromUI("""
-        Resume this Klick Agent Mode task after an app relaunch.
-
-        Original user request:
-        \(originalPrompt)
-
-        Recent visible transcript before relaunch:
-        \(recentContext.isEmpty ? "No transcript was captured before relaunch." : recentContext)
-
-        Continue from the last unfinished step. Re-check files and current state before editing, preserve unrelated work, and finish the task if it is still needed.
-        """)
+    /// Appends an app-generated message on the assistant side so the chat
+    /// where the task was given shows that it did not finish before the app
+    /// was closed. It is rendered like an ordinary AI reply.
+    func appendInterruptedTaskNoticeAfterRelaunch() {
+        let text = "This task was interrupted because Klick was closed before I could finish it. Send it again to continue where I left off."
+        let entry = CodexTranscriptEntry(role: .assistant, text: text)
+        entries.append(entry)
+        OpenClickyConversationArchive.shared.append(
+            id: entry.id,
+            role: .assistant,
+            text: text,
+            source: .agentTask,
+            conversationID: id.uuidString,
+            createdAt: entry.createdAt
+        )
+        progressStage = .completed
     }
 
     func submitPromptFromUI(_ prompt: String, screenContext: CodexAgentScreenContext? = nil) {
@@ -743,9 +727,13 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
         pendingAssistantDeltaFlushTask = nil
         pendingAssistantDeltas.removeAll()
         stopReason = reason
+        if let threadID = activeThreadID, let turnID = activeTurnID, processManager.isRunning {
+            processManager.sendTurnInterrupt(threadID: threadID, turnID: turnID)
+        }
         processManager.stop()
         hasInitializedProcess = false
         activeThreadID = nil
+        activeTurnID = nil
         contextUsage = nil
         currentAssistantEntryID = nil
         currentLeasePaths = []
@@ -794,7 +782,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
             let effectiveModel = resolvedModel
             let effectiveReasoningEffort = homeManager.validatedReasoningEffort(forModel: effectiveModel)
             try requireCurrentRun(generation)
-            _ = try await processManager.sendRequest(method: "turn/start", params: [
+            let turnStart = try await processManager.sendRequest(method: "turn/start", params: [
                 "threadId": activeThreadID,
                 "input": [[
                     "type": "text",
@@ -811,6 +799,11 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
                     "sandbox_mode": executionSandboxMode
                 ]
             ])
+            try requireCurrentRun(generation)
+            if let turn = CodexJSON.dictionary(turnStart["turn"]),
+               let turnID = CodexJSON.string(turn["id"]) {
+                activeTurnID = turnID
+            }
         } catch is CancellationError {
             return
         } catch {
@@ -1108,6 +1101,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
     }
 
     private func handleNotification(_ notification: [String: Any]) {
+        guard status != .stopped else { return }
         guard let method = CodexJSON.string(notification["method"]) else { return }
         let params = CodexJSON.dictionary(notification["params"]) ?? [:]
 
@@ -1120,6 +1114,10 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
                 progressStage = .idle
             }
         case "turn/started":
+            if let turn = CodexJSON.dictionary(params["turn"]),
+               let turnID = CodexJSON.string(turn["id"]) {
+                activeTurnID = turnID
+            }
             status = .running
             progressStage = .starting
         case "item/agentMessage/delta":
@@ -1160,6 +1158,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
                 text: summary
             )
         case "turn/completed":
+            activeTurnID = nil
             flushPendingAssistantDeltas()
             currentAssistantEntryID = nil
             status = .ready

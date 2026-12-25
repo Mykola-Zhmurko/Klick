@@ -392,9 +392,8 @@ final class CompanionAppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDel
         }
 
         let closedWindowCount = closeAndHideVisibleWindows()
-        sender.hide(nil)
         activationPolicyController.scheduleRecompute(reason: "⌘Q, no window left")
-        print("[OpenClicky][Quit] Window-close only (⌘Q / standard terminate intercepted in applicationShouldTerminate): closed/hid \(closedWindowCount) visible window(s) and hid app; returning .terminateCancel (OpenClicky, menu-bar item, hotkeys, and local mlx-audio server remain running).")
+        print("[OpenClicky][Quit] Window-close only (⌘Q / standard terminate intercepted in applicationShouldTerminate): closed/hid \(closedWindowCount) visible window(s) and kept the status pill visible; returning .terminateCancel (OpenClicky, menu-bar item, hotkeys, and local mlx-audio server remain running).")
         return .terminateCancel
     }
 

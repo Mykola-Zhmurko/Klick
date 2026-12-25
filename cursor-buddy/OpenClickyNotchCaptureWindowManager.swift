@@ -73,6 +73,7 @@ final class OpenClickyNotchCaptureWindowManager {
     private var currentVoicePhase: OpenClickyNotchVoicePhase = .idle
     private var currentAudioPowerLevel: CGFloat = 0
     private var isUsingDynamicNotchKitStatusSurface = false
+    private var isStatusSurfaceSuppressedByChat = false
     private var anchorScreenOverride: NSScreen?
     private var keepAnchorForNextMainPanelOpen = false
     private var foregroundAppActivationObserver: NSObjectProtocol?
@@ -535,6 +536,14 @@ final class OpenClickyNotchCaptureWindowManager {
         anchorScreenOverride = nil
     }
 
+    /// Cmd+Q only closes Klick's windows (the app keeps running in the menu bar).
+    /// The status pill must stay on screen like on every other close path.
+    func closeMainPanelKeepingStatusSurface() {
+        hideMainPanel(restoresStatusSurface: true)
+        stopContextAffordanceObservation()
+        setStatusSurfaceSuppressedByChat(false, source: "main_panel_closed_cmd_q")
+    }
+
     private func hideMainPanel(restoresStatusSurface: Bool = true) {
         if let mainPanel, mainPanel.isVisible, !isMainPanelFullScreen, !mainPanel.styleMask.contains(.fullScreen) {
             mainPanelUserPreferredSize = constrainedMainPanelSize(mainPanel.frame.size)
@@ -587,7 +596,67 @@ final class OpenClickyNotchCaptureWindowManager {
 
     private func restoreStatusSurfaceAfterMainPanelClosed() {
         guard mainPanel?.isVisible != true else { return }
+        presentStatusSurfaceForCurrentMode()
+    }
 
+    /// Windows that belong to the persistent status pill; the guided tour must
+    /// never hide them while it is paused.
+    var statusSurfaceWindows: [NSWindow] {
+        var windows: [NSWindow] = []
+        if let panel { windows.append(panel) }
+        if let notchWindow = dynamicNotchKitBridge.notchWindow { windows.append(notchWindow) }
+        return windows
+    }
+
+    private func isStatusSurfaceOnScreen() -> Bool {
+        if isUsingDynamicNotchKitStatusSurface {
+            guard let window = dynamicNotchKitBridge.notchWindow, window.isVisible else { return false }
+            guard let expected = preferredPhysicalNotchStatusScreen() else { return true }
+            return window.screen?.displayID == expected.displayID
+        }
+        return panel?.isVisible == true
+    }
+
+    /// Re-presents the status pill when it should be visible but its window is
+    /// gone, hidden or on the wrong screen.
+    func ensureStatusSurfaceVisibleIfExpected() {
+        guard activeMode == .collapsedText || activeMode == .voice else { return }
+        guard persistentSubmitText != nil else { return }
+        // Suppression (chat workspace only) is the single source of truth; the pill is expected in Settings even while the main panel is visible.
+        guard !isStatusSurfaceSuppressedByChat else { return }
+        guard !isStatusSurfaceOnScreen() else { return }
+        OpenClickyMessageLogStore.shared.append(
+            lane: "status_surface",
+            direction: "internal",
+            event: "status_surface.represented",
+            fields: ["source": "ensure", "dynamicNotchKit": isUsingDynamicNotchKitStatusSurface]
+        )
+        presentStatusSurfaceForCurrentMode()
+    }
+
+    func setStatusSurfaceSuppressedByChat(_ suppressed: Bool, source: String) {
+        let changed = isStatusSurfaceSuppressedByChat != suppressed
+        isStatusSurfaceSuppressedByChat = suppressed
+        if suppressed {
+            if changed || isStatusSurfaceOnScreen() {
+                panel?.orderOut(nil)
+                hideDynamicNotchKitStatusSurface()
+                stopCollapsedStatusClickObservation()
+            }
+        } else if changed {
+            presentStatusSurfaceForCurrentMode()
+        }
+        guard changed else { return }
+        print("[OpenClicky][StatusSurface] pill suppressed=\(suppressed) source=\(source)")
+        OpenClickyMessageLogStore.shared.append(
+            lane: "status_surface",
+            direction: "internal",
+            event: "status_surface.suppression",
+            fields: ["suppressed": suppressed, "source": source]
+        )
+    }
+
+    private func presentStatusSurfaceForCurrentMode() {
         switch activeMode {
         case .collapsedText:
             guard let submitText = persistentSubmitText else { return }
@@ -706,6 +775,7 @@ final class OpenClickyNotchCaptureWindowManager {
         isMainPanelSettlingOpen = true
         panel?.orderOut(nil)
         hideDynamicNotchKitStatusSurface()
+        isStatusSurfaceSuppressedByChat = true
         if keepAnchorForNextMainPanelOpen {
             keepAnchorForNextMainPanelOpen = false
         } else {
@@ -1419,7 +1489,7 @@ final class OpenClickyNotchCaptureWindowManager {
     /// top screen edge, so hovering it must not expand anything.
     private func openCollapsedStatusSurfaceIfClickLanded(in clickWindow: NSWindow?) {
         guard activeMode == .collapsedText || activeMode == .voice else { return }
-        guard mainPanel?.isVisible != true else { return }
+        guard mainPanel?.isVisible != true || !isStatusSurfaceSuppressedByChat else { return }
         // Clicks inside OpenClicky's own regular windows (settings, agent panel,
         // browser) must not expand the notch.
         if let clickWindow, clickWindow !== panel, clickWindow.styleMask.contains(.titled) {
@@ -1786,9 +1856,9 @@ final class OpenClickyNotchCaptureWindowManager {
             dynamicNotchKitBridge.updateForegroundApp(icon: foregroundAppIcon, name: foregroundAppName)
         }
         resizePillToCurrentAppName()
-        if activeMode == .collapsedText, mainPanel?.isVisible != true, panel?.isVisible != true, !isUsingDynamicNotchKitStatusSurface {
+        if activeMode == .collapsedText, mainPanel?.isVisible != true {
             guard CompanionAppDelegate.shared?.isKlickTourPaused != true else { return }
-            restoreStatusSurfaceAfterMainPanelClosed()
+            ensureStatusSurfaceVisibleIfExpected()
         }
     }
 

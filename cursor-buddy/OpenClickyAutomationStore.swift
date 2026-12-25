@@ -344,24 +344,43 @@ private struct OpenClickySkillSuggestionRule: Codable, Equatable {
 }
 
 private struct OpenClickySkillSuggestionRegistry: Codable, Equatable {
+  var rulesVersion: Int?
   var defaultSuggestions: [OpenClickySkillDiscoverySuggestion]
   var appRules: [OpenClickySkillSuggestionRule]
 
   static func load(from url: URL) -> OpenClickySkillSuggestionRegistry {
     ensureUserConfigExists(at: url)
 
-    if let data = try? Data(contentsOf: url),
-       let decoded = try? JSONDecoder().decode(OpenClickySkillSuggestionRegistry.self, from: data) {
-      return decoded
-    }
-
+    let userRegistry = decodeRegistry(at: url)
     if let bundledURL = bundledConfigURL,
-       let data = try? Data(contentsOf: bundledURL),
-       let decoded = try? JSONDecoder().decode(OpenClickySkillSuggestionRegistry.self, from: data) {
-      return decoded
+       let bundledData = try? Data(contentsOf: bundledURL),
+       let bundled = try? JSONDecoder().decode(OpenClickySkillSuggestionRegistry.self, from: bundledData) {
+      if userRegistry == nil || userRegistry?.rulesVersion != bundled.rulesVersion {
+        reseedUserConfig(at: url, with: bundledData)
+        return bundled
+      }
     }
-
+    if let userRegistry {
+      return userRegistry
+    }
     return fallback
+  }
+
+  private static func decodeRegistry(at url: URL) -> OpenClickySkillSuggestionRegistry? {
+    guard let data = try? Data(contentsOf: url),
+          let decoded = try? JSONDecoder().decode(OpenClickySkillSuggestionRegistry.self, from: data) else {
+      return nil
+    }
+    return decoded
+  }
+
+  private static func reseedUserConfig(at url: URL, with bundledData: Data) {
+    do {
+      try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try bundledData.write(to: url, options: [.atomic])
+    } catch {
+      print("skill suggestion registry refresh failed: \(error)")
+    }
   }
 
   func suggestions(for context: OpenClickySkillDiscoveryStore.ApplicationContext?, slug: (String) -> String) -> [OpenClickySkillDiscoverySuggestion] {
@@ -383,7 +402,7 @@ private struct OpenClickySkillSuggestionRegistry: Codable, Equatable {
       OpenClickySkillDiscoverySuggestion(
         id: "active-\(slug(context.name))-screen-context",
         title: "\(context.name) screen context",
-        detail: "Klick can use the active \(context.name) window as visual context and suggest the safest available automation route.",
+        detail: "Klick looks at the active \(context.name) window and suggests how to automate it.",
         source: "app",
         installPrompt: "Use Klick's screen context for the active \(context.name) window and suggest the best available skill, MCP, or agent workflow.",
         chipTitle: "\(context.name) context",

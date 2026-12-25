@@ -8,6 +8,8 @@ import Darwin
 import Foundation
 import ObjectiveC
 import ScreenCaptureKit
+import Vision
+import ImageIO
 
 /// Native CUA-style computer use embedded in OpenClicky.
 ///
@@ -105,6 +107,30 @@ final class OpenClickyNativeComputerUseController: ObservableObject {
         guard isEnabled else { throw OpenClickyComputerUseError.disabled }
         OpenClickyApplicationUsageLogStore.shared.recordFrontmostApplication(source: "native_cua_click")
         try OpenClickyComputerUseMouseInput.leftClick(at: point)
+    }
+
+    func doubleClick(at point: CGPoint) throws {
+        guard isEnabled else { throw OpenClickyComputerUseError.disabled }
+        OpenClickyApplicationUsageLogStore.shared.recordFrontmostApplication(source: "native_cua_click")
+        try OpenClickyComputerUseMouseInput.doubleClick(at: point)
+    }
+
+    func rightClick(at point: CGPoint) throws {
+        guard isEnabled else { throw OpenClickyComputerUseError.disabled }
+        OpenClickyApplicationUsageLogStore.shared.recordFrontmostApplication(source: "native_cua_click")
+        try OpenClickyComputerUseMouseInput.rightClick(at: point)
+    }
+
+    func scroll(at point: CGPoint, deltaY: Int32, deltaX: Int32 = 0) throws {
+        guard isEnabled else { throw OpenClickyComputerUseError.disabled }
+        OpenClickyApplicationUsageLogStore.shared.recordFrontmostApplication(source: "native_cua_scroll")
+        try OpenClickyComputerUseMouseInput.scroll(at: point, deltaY: deltaY, deltaX: deltaX)
+    }
+
+    func drag(from start: CGPoint, to end: CGPoint, durationMilliseconds: Int = 300) throws {
+        guard isEnabled else { throw OpenClickyComputerUseError.disabled }
+        OpenClickyApplicationUsageLogStore.shared.recordFrontmostApplication(source: "native_cua_drag")
+        try OpenClickyComputerUseMouseInput.drag(from: start, to: end, durationMilliseconds: durationMilliseconds)
     }
 
     private static func makeStatus(
@@ -1187,18 +1213,114 @@ enum OpenClickyComputerUseMouseInput {
         // into its frame, and convert. If no screen exists at all, we throw.
         let clampedPoint = Self.clampToNearestScreen(point)
         let quartzPoint = try Self.quartzPoint(fromAppKitPoint: clampedPoint)
-        if OpenClickyPostEventAccessProbe.isMacOS27_3OrLater,
-           !OpenClickyPostEventAccessProbe.isGranted,
-           let ownerPid = windowOwnerPid(atQuartzPoint: quartzPoint),
-           ownerPid != getpid(),
-           OpenClickyPostEventAccessProbe.controlAccess(forPid: ownerPid) == .denied {
-            throw OpenClickyComputerUseError.postEventAccessDenied
-        }
+        try ensureCanPostMouseEvent(atQuartzPoint: quartzPoint)
         activateAppUnderPointIfNeeded(atQuartzPoint: quartzPoint)
         try postMouseEvent(type: .mouseMoved, at: quartzPoint)
         try postMouseEvent(type: .leftMouseDown, at: quartzPoint)
         usleep(35_000)
         try postMouseEvent(type: .leftMouseUp, at: quartzPoint)
+    }
+
+    static func rightClick(at point: CGPoint) throws {
+        let clampedPoint = Self.clampToNearestScreen(point)
+        let quartzPoint = try Self.quartzPoint(fromAppKitPoint: clampedPoint)
+        try ensureCanPostMouseEvent(atQuartzPoint: quartzPoint)
+        activateAppUnderPointIfNeeded(atQuartzPoint: quartzPoint)
+        try postMouseEvent(type: .mouseMoved, at: quartzPoint)
+        try postMouseEvent(type: .rightMouseDown, at: quartzPoint, mouseButton: .right)
+        usleep(35_000)
+        try postMouseEvent(type: .rightMouseUp, at: quartzPoint, mouseButton: .right)
+    }
+
+    static func doubleClick(at point: CGPoint) throws {
+        let clampedPoint = Self.clampToNearestScreen(point)
+        let quartzPoint = try Self.quartzPoint(fromAppKitPoint: clampedPoint)
+        try ensureCanPostMouseEvent(atQuartzPoint: quartzPoint)
+        activateAppUnderPointIfNeeded(atQuartzPoint: quartzPoint)
+        try postMouseEvent(type: .mouseMoved, at: quartzPoint)
+        try postMouseEvent(type: .leftMouseDown, at: quartzPoint)
+        usleep(20_000)
+        try postMouseEvent(type: .leftMouseUp, at: quartzPoint)
+        usleep(40_000)
+        guard let secondDown = CGEvent(
+            mouseEventSource: nil,
+            mouseType: .leftMouseDown,
+            mouseCursorPosition: quartzPoint,
+            mouseButton: .left
+        ) else {
+            throw OpenClickyComputerUseError.eventCreationFailed("mouse \(CGEventType.leftMouseDown.rawValue) at \(Int(quartzPoint.x)),\(Int(quartzPoint.y))")
+        }
+        secondDown.setIntegerValueField(.mouseEventClickState, value: 2)
+        secondDown.post(tap: .cghidEventTap)
+        usleep(20_000)
+        guard let secondUp = CGEvent(
+            mouseEventSource: nil,
+            mouseType: .leftMouseUp,
+            mouseCursorPosition: quartzPoint,
+            mouseButton: .left
+        ) else {
+            throw OpenClickyComputerUseError.eventCreationFailed("mouse \(CGEventType.leftMouseUp.rawValue) at \(Int(quartzPoint.x)),\(Int(quartzPoint.y))")
+        }
+        secondUp.setIntegerValueField(.mouseEventClickState, value: 2)
+        secondUp.post(tap: .cghidEventTap)
+    }
+
+    static func drag(from start: CGPoint, to end: CGPoint, durationMilliseconds: Int = 300) throws {
+        let clampedStart = Self.clampToNearestScreen(start)
+        let clampedEnd = Self.clampToNearestScreen(end)
+        let quartzStart = try Self.quartzPoint(fromAppKitPoint: clampedStart)
+        let quartzEnd = try Self.quartzPoint(fromAppKitPoint: clampedEnd)
+        try ensureCanPostMouseEvent(atQuartzPoint: quartzStart)
+        activateAppUnderPointIfNeeded(atQuartzPoint: quartzStart)
+        try postMouseEvent(type: .mouseMoved, at: quartzStart)
+        try postMouseEvent(type: .leftMouseDown, at: quartzStart)
+
+        let steps = 12
+        let clampedDuration = max(80, min(2000, durationMilliseconds))
+        let stepDelayMs = max(5, clampedDuration / steps)
+        for step in 1...steps {
+            let progress = CGFloat(step) / CGFloat(steps)
+            let interpolated = CGPoint(
+                x: quartzStart.x + (quartzEnd.x - quartzStart.x) * progress,
+                y: quartzStart.y + (quartzEnd.y - quartzStart.y) * progress
+            )
+            usleep(UInt32(stepDelayMs) * 1_000)
+            try postMouseEvent(type: .leftMouseDragged, at: interpolated)
+        }
+
+        try postMouseEvent(type: .leftMouseUp, at: quartzEnd)
+    }
+
+    static func scroll(at point: CGPoint, deltaY: Int32, deltaX: Int32 = 0) throws {
+        let clampedPoint = Self.clampToNearestScreen(point)
+        let quartzPoint = try Self.quartzPoint(fromAppKitPoint: clampedPoint)
+        try ensureCanPostMouseEvent(atQuartzPoint: quartzPoint)
+        try postMouseEvent(type: .mouseMoved, at: quartzPoint)
+
+        let clampedDeltaY = max(-2000, min(2000, deltaY))
+        let clampedDeltaX = max(-2000, min(2000, deltaX))
+        guard let event = CGEvent(
+            scrollWheelEvent2Source: nil,
+            units: .pixel,
+            wheelCount: 2,
+            wheel1: clampedDeltaY,
+            wheel2: clampedDeltaX,
+            wheel3: 0
+        ) else {
+            throw OpenClickyComputerUseError.eventCreationFailed("scroll at \(Int(quartzPoint.x)),\(Int(quartzPoint.y))")
+        }
+        event.location = quartzPoint
+        event.post(tap: .cghidEventTap)
+    }
+
+    private static func ensureCanPostMouseEvent(atQuartzPoint point: CGPoint) throws {
+        if OpenClickyPostEventAccessProbe.isMacOS27_3OrLater,
+           !OpenClickyPostEventAccessProbe.isGranted,
+           let ownerPid = windowOwnerPid(atQuartzPoint: point),
+           ownerPid != getpid(),
+           OpenClickyPostEventAccessProbe.controlAccess(forPid: ownerPid) == .denied {
+            throw OpenClickyComputerUseError.postEventAccessDenied
+        }
     }
 
     private static func activateAppUnderPointIfNeeded(atQuartzPoint point: CGPoint) {
@@ -1284,12 +1406,12 @@ enum OpenClickyComputerUseMouseInput {
         )
     }
 
-    private static func postMouseEvent(type: CGEventType, at point: CGPoint) throws {
+    private static func postMouseEvent(type: CGEventType, at point: CGPoint, mouseButton: CGMouseButton = .left) throws {
         guard let event = CGEvent(
             mouseEventSource: nil,
             mouseType: type,
             mouseCursorPosition: point,
-            mouseButton: .left
+            mouseButton: mouseButton
         ) else {
             throw OpenClickyComputerUseError.eventCreationFailed("mouse \(type.rawValue) at \(Int(point.x)),\(Int(point.y))")
         }
@@ -1373,14 +1495,181 @@ enum OpenClickyAccessibilitySnapshot {
         let title: String
         let frame: CGRect
         let element: AXUIElement
+        let isInWebContent: Bool
+        let isTabElement: Bool
     }
 
     struct Snapshot {
         let elements: [Element]
         let promptText: String
+        let contentSignature: String
+        let webContentSignature: String
     }
 
-    private static let maxPromptLines = 200
+    struct ContentSettleResult {
+        let changed: Bool
+        let waitedMs: Int
+        let polls: Int
+    }
+
+    static let defaultMaxPromptLines = 200
+
+    private static let chromiumBrowserBundleIdentifiers: Set<String> = [
+        "com.google.chrome",
+        "com.google.chrome.canary",
+        "com.google.chrome.beta",
+        "com.google.chrome.dev",
+        "org.chromium.chromium",
+        "com.brave.browser",
+        "com.brave.browser.beta",
+        "com.brave.browser.nightly",
+        "com.microsoft.edgemac",
+        "com.microsoft.edgemac.beta",
+        "com.microsoft.edgemac.dev",
+        "com.microsoft.edgemac.canary",
+        "com.vivaldi.vivaldi",
+        "com.vivaldi.vivaldi.snapshot",
+        "com.operasoftware.opera",
+        "com.operasoftware.operagx",
+        "com.operasoftware.operabeta"
+    ]
+
+    private static func deterministicSignature(for elements: [Element]) -> String {
+        guard !elements.isEmpty else { return "" }
+        var hash: UInt64 = 14695981039346656037
+        let prime: UInt64 = 1099511628211
+        for element in elements {
+            let line = "\(element.role)|\(element.title)|\(Int(element.frame.origin.x.rounded())),\(Int(element.frame.origin.y.rounded())),\(Int(element.frame.width.rounded())),\(Int(element.frame.height.rounded()))\n"
+            for byte in line.utf8 {
+                hash ^= UInt64(byte)
+                hash &*= prime
+            }
+        }
+        return String(format: "%016llx", hash)
+    }
+
+    static func isChromiumBasedBrowser(pid: pid_t) -> Bool {
+        guard pid > 0, let app = NSRunningApplication(processIdentifier: pid) else {
+            return false
+        }
+        if let bundleID = app.bundleIdentifier?.lowercased() {
+            if chromiumBrowserBundleIdentifiers.contains(bundleID) {
+                return true
+            }
+            if bundleID.contains("egolite") || bundleID.contains("ego.lite") {
+                return true
+            }
+        }
+        if let localizedName = app.localizedName?.lowercased() {
+            if localizedName.contains("ego(lite)") || localizedName.contains("ego lite") || localizedName.contains("egolite") {
+                return true
+            }
+        }
+        if let bundleURL = app.bundleURL {
+            let frameworksURL = bundleURL.appendingPathComponent("Contents/Frameworks", isDirectory: true)
+            let cefPath = frameworksURL.appendingPathComponent("Chromium Embedded Framework.framework").path
+            if FileManager.default.fileExists(atPath: cefPath) {
+                return true
+            }
+            let electronPath = frameworksURL.appendingPathComponent("Electron Framework.framework").path
+            if FileManager.default.fileExists(atPath: electronPath) {
+                return true
+            }
+        }
+        return false
+    }
+
+    static func isTabSwitchShortcut(key: String, modifiers: [String]) -> Bool {
+        let normalizedKey = key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !normalizedKey.isEmpty else { return false }
+        var hasCommand = false
+        var hasControl = false
+        var hasShift = false
+        var hasOption = false
+        for rawModifier in modifiers {
+            switch rawModifier.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+            case "command", "cmd":
+                hasCommand = true
+            case "control", "ctrl":
+                hasControl = true
+            case "shift":
+                hasShift = true
+            case "option", "alt":
+                hasOption = true
+            default:
+                break
+            }
+        }
+        if hasControl && !hasCommand && !hasOption && normalizedKey == "tab" {
+            return true
+        }
+        if hasCommand && !hasControl && !hasOption && !hasShift {
+            if normalizedKey == "t" || normalizedKey == "w" {
+                return true
+            }
+            if normalizedKey.count == 1, let first = normalizedKey.first, first >= "1" && first <= "9" {
+                return true
+            }
+        }
+        if hasCommand && !hasControl && (hasShift != hasOption) && (normalizedKey == "[" || normalizedKey == "]") {
+            return true
+        }
+        return false
+    }
+
+    static func waitForWebContentToChangeAndSettle(
+        forPid pid: pid_t,
+        targetWindowFrame: CGRect?,
+        previousWebSignature: String,
+        previousContentSignature: String,
+        maxWaitMilliseconds: Int = 2500,
+        quietMilliseconds: Int = 250,
+        pollMilliseconds: Int = 80
+    ) async -> ContentSettleResult {
+        let startTime = CFAbsoluteTimeGetCurrent()
+        let maxWaitSeconds = Double(max(0, maxWaitMilliseconds)) / 1000.0
+        let quietSeconds = Double(max(0, quietMilliseconds)) / 1000.0
+        let pollMs = max(20, pollMilliseconds)
+        let deadline = startTime + maxWaitSeconds
+        let compareWeb = !previousWebSignature.isEmpty
+        let baseline = compareWeb ? previousWebSignature : previousContentSignature
+
+        var changed = false
+        var latestSignature = baseline
+        var lastChangeTime: CFAbsoluteTime?
+        var polls = 0
+
+        while CFAbsoluteTimeGetCurrent() < deadline {
+            try? await Task.sleep(nanoseconds: UInt64(pollMs) * 1_000_000)
+            polls += 1
+            let now = CFAbsoluteTimeGetCurrent()
+            var pollHadSignature = false
+
+            if let snapshot = build(forPid: pid, maxElements: 80, targetWindowFrame: targetWindowFrame) {
+                let currentSignature = compareWeb ? snapshot.webContentSignature : snapshot.contentSignature
+                if !currentSignature.isEmpty {
+                    pollHadSignature = true
+                    if !changed {
+                        if currentSignature != baseline {
+                            changed = true
+                            latestSignature = currentSignature
+                            lastChangeTime = now
+                        }
+                    } else if currentSignature != latestSignature {
+                        latestSignature = currentSignature
+                        lastChangeTime = now
+                    }
+                }
+            }
+
+            if changed, pollHadSignature, let lastChangeTime, (now - lastChangeTime) >= quietSeconds {
+                break
+            }
+        }
+
+        let waitedMs = Int(((CFAbsoluteTimeGetCurrent() - startTime) * 1000.0).rounded())
+        return ContentSettleResult(changed: changed, waitedMs: waitedMs, polls: polls)
+    }
 
     static func appKitFrame(from bounds: OpenClickyComputerUseWindowBounds) -> CGRect {
         CGRect(
@@ -1391,8 +1680,14 @@ enum OpenClickyAccessibilitySnapshot {
         )
     }
 
-    static func build(forPid pid: pid_t, maxDepth: Int = 12, maxElements: Int = 200, targetWindowFrame: CGRect? = nil) -> Snapshot? {
-        guard AXIsProcessTrusted(), pid > 0, maxDepth >= 0, maxElements > 0 else {
+    static func build(
+        forPid pid: pid_t,
+        maxDepth: Int = 12,
+        maxElements: Int = 200,
+        maxPromptLines: Int = OpenClickyAccessibilitySnapshot.defaultMaxPromptLines,
+        targetWindowFrame: CGRect? = nil
+    ) -> Snapshot? {
+        guard AXIsProcessTrusted(), pid > 0, maxDepth >= 0, maxElements > 0, maxPromptLines > 0 else {
             return nil
         }
 
@@ -1416,20 +1711,24 @@ enum OpenClickyAccessibilitySnapshot {
         let elementLimit = min(maxElements, maxPromptLines)
         let maxVisitedNodes = max(elementLimit * 15, 2000)
 
-        var queue: [(element: AXUIElement, depth: Int)] = windows.map { ($0, 0) }
+        var queue: [(element: AXUIElement, depth: Int, inWebContent: Bool, inTabGroup: Bool)] = windows.map { ($0, 0, false, false) }
         var head = 0
         var visited = 0
         var elements: [Element] = []
         elements.reserveCapacity(min(elementLimit, 64))
 
         while head < queue.count, elements.count < elementLimit, visited < maxVisitedNodes {
-            let (current, depth) = queue[head]
+            let (current, depth, inheritedInWebContent, inheritedInTabGroup) = queue[head]
             head += 1
             visited += 1
 
-            if let role = axString(current, attribute: kAXRoleAttribute as String)?
-                .trimmingCharacters(in: .whitespacesAndNewlines),
-               !role.isEmpty,
+            let role = axString(current, attribute: kAXRoleAttribute as String)?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let isInWebContent = inheritedInWebContent || role == "AXWebArea"
+            let isInTabGroup = inheritedInTabGroup || role == "AXTabGroup"
+            let isTabElement = inheritedInTabGroup || role == "AXTab" || role == "AXTabGroup"
+
+            if !role.isEmpty,
                let frame = axFrameInAppKitCoordinates(current),
                let title = axLabel(current) {
                 let ref = "r\(elements.count + 1)"
@@ -1439,14 +1738,16 @@ enum OpenClickyAccessibilitySnapshot {
                         role: role,
                         title: title,
                         frame: frame,
-                        element: current
+                        element: current,
+                        isInWebContent: isInWebContent,
+                        isTabElement: isTabElement
                     )
                 )
             }
 
             if depth < maxDepth, elements.count < elementLimit {
                 for child in axChildren(current) {
-                    queue.append((child, depth + 1))
+                    queue.append((child, depth + 1, isInWebContent, isInTabGroup))
                 }
             }
         }
@@ -1458,7 +1759,16 @@ enum OpenClickyAccessibilitySnapshot {
             .map(formatPromptLine(for:))
             .joined(separator: "\n")
 
-        return Snapshot(elements: elements, promptText: promptText)
+        let contentSignature = deterministicSignature(for: elements)
+        let webElements = elements.filter { $0.isInWebContent }
+        let webContentSignature = webElements.isEmpty ? "" : deterministicSignature(for: webElements)
+
+        return Snapshot(
+            elements: elements,
+            promptText: promptText,
+            contentSignature: contentSignature,
+            webContentSignature: webContentSignature
+        )
     }
 
     static func click(ref: String, in snapshot: Snapshot) -> String? {
@@ -1481,6 +1791,65 @@ enum OpenClickyAccessibilitySnapshot {
         }
     }
 
+    static func doubleClick(ref: String, in snapshot: Snapshot) -> String? {
+        guard AXIsProcessTrusted() else { return nil }
+        let normalizedRef = ref.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let target = snapshot.elements.first(where: { $0.ref == normalizedRef }) else {
+            return nil
+        }
+        let center = CGPoint(x: target.frame.midX, y: target.frame.midY)
+        do {
+            try OpenClickyComputerUseMouseInput.doubleClick(at: center)
+            return "frameDoubleClick"
+        } catch {
+            return nil
+        }
+    }
+
+    static func rightClick(ref: String, in snapshot: Snapshot) -> String? {
+        guard AXIsProcessTrusted() else { return nil }
+        let normalizedRef = ref.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let target = snapshot.elements.first(where: { $0.ref == normalizedRef }) else {
+            return nil
+        }
+        let center = CGPoint(x: target.frame.midX, y: target.frame.midY)
+        do {
+            try OpenClickyComputerUseMouseInput.rightClick(at: center)
+            return "frameRightClick"
+        } catch {
+            return nil
+        }
+    }
+
+    static func focusElement(ref: String, in snapshot: Snapshot) -> String? {
+        guard AXIsProcessTrusted() else { return nil }
+        let normalizedRef = ref.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let target = snapshot.elements.first(where: { $0.ref == normalizedRef }) else {
+            return nil
+        }
+        if AXUIElementSetAttributeValue(target.element, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success {
+            return "axFocus"
+        }
+        return nil
+    }
+
+    @discardableResult
+    static func activateApp(pid: pid_t, timeoutMilliseconds: Int = 900) -> Bool {
+        guard pid > 0 else { return false }
+        if NSWorkspace.shared.frontmostApplication?.processIdentifier == pid {
+            return true
+        }
+        _ = NSRunningApplication(processIdentifier: pid)?.activate(options: [.activateIgnoringOtherApps])
+        let deadline = CFAbsoluteTimeGetCurrent() + Double(max(0, timeoutMilliseconds)) / 1000.0
+        while CFAbsoluteTimeGetCurrent() < deadline {
+            usleep(50_000)
+            if NSWorkspace.shared.frontmostApplication?.processIdentifier == pid {
+                return true
+            }
+        }
+        return NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+    }
+
     static let textInputRoles: Set<String> = [
         "AXTextField", "AXTextArea", "AXSearchField", "AXComboBox", "AXSecureTextField"
     ]
@@ -1492,7 +1861,14 @@ enum OpenClickyAccessibilitySnapshot {
         let method: String
     }
 
-    static func focusedElementRole(forPid pid: pid_t) -> String? {
+    struct TextInsertResult {
+        let method: String
+        let verified: Bool
+        let role: String
+        let focusMethod: String
+    }
+
+    private static func focusedElement(forPid pid: pid_t) -> AXUIElement? {
         guard AXIsProcessTrusted(), pid > 0 else { return nil }
         let appElement = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(appElement, 0.5)
@@ -1501,8 +1877,179 @@ enum OpenClickyAccessibilitySnapshot {
         guard result == .success,
               let focusedValue,
               CFGetTypeID(focusedValue) == AXUIElementGetTypeID() else { return nil }
-        return axString(focusedValue as! AXUIElement, attribute: kAXRoleAttribute as String)?
+        return (focusedValue as! AXUIElement)
+    }
+
+    static func focusedElementRole(forPid pid: pid_t) -> String? {
+        guard let element = focusedElement(forPid: pid) else { return nil }
+        return axString(element, attribute: kAXRoleAttribute as String)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func insertText(_ text: String, forPid pid: pid_t, targetWindowFrame: CGRect?, hintedText: String?) -> TextInsertResult {
+        guard pid > 0 else {
+            return TextInsertResult(method: "none", verified: false, role: "", focusMethod: "none")
+        }
+
+        var element = focusedElement(forPid: pid)
+        var role = element.flatMap {
+            axString($0, attribute: kAXRoleAttribute as String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        } ?? ""
+        var focusMethod = "already_focused"
+
+        if element == nil || !textInputRoles.contains(role) {
+            let focusResult = focusTextInputIfNeeded(
+                forPid: pid,
+                targetWindowFrame: targetWindowFrame,
+                hintedText: hintedText
+            )
+            focusMethod = focusResult?.method ?? "none"
+            element = focusedElement(forPid: pid)
+            role = element.flatMap {
+                axString($0, attribute: kAXRoleAttribute as String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            } ?? ""
+        }
+
+        if let focused = element, textInputRoles.contains(role) {
+            let selectedTextResult = AXUIElementSetAttributeValue(
+                focused,
+                kAXSelectedTextAttribute as CFString,
+                text as CFString
+            )
+            usleep(120_000)
+            let selectedVerified = (role == "AXSecureTextField" && selectedTextResult == .success)
+                || verifyInsertedText(text, in: focused)
+            if selectedVerified {
+                return TextInsertResult(
+                    method: "ax_selected_text",
+                    verified: true,
+                    role: role,
+                    focusMethod: focusMethod
+                )
+            }
+
+            let existingValue = axString(focused, attribute: kAXValueAttribute as String) ?? ""
+            let nsExisting = existingValue as NSString
+            var selectedRange = CFRange(location: 0, length: 0)
+            var hasValidRange = false
+            var rangeRef: CFTypeRef?
+            if AXUIElementCopyAttributeValue(focused, kAXSelectedTextRangeAttribute as CFString, &rangeRef) == .success,
+               let rangeRef,
+               CFGetTypeID(rangeRef) == AXValueGetTypeID() {
+                let axRangeValue = rangeRef as! AXValue
+                if AXValueGetValue(axRangeValue, .cfRange, &selectedRange),
+                   selectedRange.location >= 0,
+                   selectedRange.length >= 0,
+                   selectedRange.location + selectedRange.length <= nsExisting.length {
+                    hasValidRange = true
+                }
+            }
+            let newValue: String
+            if hasValidRange {
+                let prefix = nsExisting.substring(to: selectedRange.location)
+                let suffix = nsExisting.substring(from: selectedRange.location + selectedRange.length)
+                newValue = prefix + text + suffix
+            } else {
+                newValue = existingValue + text
+            }
+
+            let valueSetResult = AXUIElementSetAttributeValue(
+                focused,
+                kAXValueAttribute as CFString,
+                newValue as CFString
+            )
+            usleep(120_000)
+            let valueVerified = (role == "AXSecureTextField" && valueSetResult == .success)
+                || verifyInsertedText(text, in: focused)
+            if valueVerified {
+                return TextInsertResult(
+                    method: "ax_value",
+                    verified: true,
+                    role: role,
+                    focusMethod: focusMethod
+                )
+            }
+        }
+
+        guard activateApp(pid: pid) else { return TextInsertResult(method: "none", verified: false, role: role, focusMethod: focusMethod) }
+        var cgEventPosted = false
+        do {
+            try OpenClickyComputerUseKeyboardInput.typeCharacters(text, delayMilliseconds: 8, toPid: nil)
+            cgEventPosted = true
+        } catch {
+            cgEventPosted = false
+        }
+
+        if cgEventPosted {
+            usleep(200_000)
+            let refreshedElement = focusedElement(forPid: pid)
+            let refreshedRole = refreshedElement.flatMap {
+                axString($0, attribute: kAXRoleAttribute as String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            } ?? role
+            let verified = verifyInsertedText(text, in: refreshedElement)
+            return TextInsertResult(
+                method: "cg_event",
+                verified: verified,
+                role: refreshedRole,
+                focusMethod: focusMethod
+            )
+        }
+
+        return TextInsertResult(method: "none", verified: false, role: role, focusMethod: focusMethod)
+    }
+
+    private static func normalizedForTextVerification(_ value: String) -> String {
+        value.components(separatedBy: .whitespacesAndNewlines).joined()
+    }
+
+    private static func verifyInsertedText(_ text: String, in element: AXUIElement?) -> Bool {
+        guard let element,
+              let currentValue = axString(element, attribute: kAXValueAttribute as String) else {
+            return false
+        }
+        let expected = normalizedForTextVerification(text)
+        if expected.isEmpty {
+            return currentValue.contains(text)
+        }
+        return normalizedForTextVerification(currentValue).contains(expected)
+    }
+
+    static func tabCount(forPid pid: pid_t) -> Int? {
+        guard AXIsProcessTrusted(), pid > 0 else { return nil }
+        let appElement = AXUIElementCreateApplication(pid)
+        let windows = axWindows(appElement)
+        guard !windows.isEmpty else { return nil }
+
+        let maxVisitedNodes = 4000
+        var queue: [AXUIElement] = windows
+        var head = 0
+        var visited = 0
+        var maxTabCount: Int?
+
+        while head < queue.count, visited < maxVisitedNodes {
+            let current = queue[head]
+            head += 1
+            visited += 1
+
+            let children = axChildren(current)
+            if let role = axString(current, attribute: kAXRoleAttribute as String)?
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+               role == "AXTabGroup",
+               !children.isEmpty {
+                let count = children.count
+                if let existing = maxTabCount {
+                    if count > existing { maxTabCount = count }
+                } else {
+                    maxTabCount = count
+                }
+            }
+
+            for child in children {
+                queue.append(child)
+            }
+        }
+
+        return maxTabCount
     }
 
     static func focusTextInputIfNeeded(forPid pid: pid_t, targetWindowFrame: CGRect?, hintedText: String?) -> TextInputFocusResult? {
@@ -1783,5 +2330,356 @@ enum OpenClickyAccessibilitySnapshot {
             return collapsed
         }
         return String(collapsed.prefix(maxLength - 1)) + "..."
+    }
+}
+
+private func openClickyAccessibilityObserverCallback(
+    _ observer: AXObserver,
+    _ element: AXUIElement,
+    _ notification: CFString,
+    _ refcon: UnsafeMutableRawPointer?
+) {
+    guard let refcon else { return }
+    let monitor = Unmanaged<OpenClickyAccessibilityEventMonitor>.fromOpaque(refcon).takeUnretainedValue()
+    let name = notification as String
+    Task { @MainActor in
+        monitor.noteChange(notification: name)
+    }
+}
+
+/// Subscribes to accessibility notifications of the target app so the agent
+/// loop notices UI changes immediately instead of polling.
+@MainActor
+final class OpenClickyAccessibilityEventMonitor {
+    static let shared = OpenClickyAccessibilityEventMonitor()
+
+    private static let notifications: [String] = [
+        kAXFocusedUIElementChangedNotification,
+        kAXFocusedWindowChangedNotification,
+        kAXMainWindowChangedNotification,
+        kAXWindowCreatedNotification,
+        kAXWindowMovedNotification,
+        kAXWindowResizedNotification,
+        kAXWindowMiniaturizedNotification,
+        kAXWindowDeminiaturizedNotification,
+        kAXTitleChangedNotification,
+        kAXLayoutChangedNotification,
+        kAXValueChangedNotification,
+        kAXSelectedTextChangedNotification,
+        kAXSelectedChildrenChangedNotification,
+        kAXRowCountChangedNotification,
+        kAXUIElementDestroyedNotification,
+        kAXMenuOpenedNotification,
+        kAXMenuClosedNotification
+    ]
+
+    private var observer: AXObserver?
+    private var observedPid: pid_t = 0
+    private var changeCountValue = 0
+    private var pendingLogCount = 0
+    private var lastLoggedNotification = ""
+    private var logWorkItem: DispatchWorkItem?
+
+    var isObserving: Bool { observer != nil }
+    var observedProcessIdentifier: pid_t { observedPid }
+    var changeCount: Int { changeCountValue }
+
+    func start(pid: pid_t) {
+        guard pid > 0 else { return }
+        if observer != nil, observedPid == pid { return }
+        stop()
+
+        var newObserver: AXObserver?
+        let createResult = AXObserverCreate(pid, { observer, element, notification, refcon in
+            openClickyAccessibilityObserverCallback(observer, element, notification, refcon)
+        }, &newObserver)
+        guard createResult == .success, let newObserver else {
+            OpenClickyMessageLogStore.shared.append(
+                lane: "computer-use",
+                direction: "error",
+                event: "ax_events.observer_failed",
+                fields: ["pid": Int(pid), "code": Int(createResult.rawValue)]
+            )
+            return
+        }
+
+        let appElement = AXUIElementCreateApplication(pid)
+        let refcon = Unmanaged.passUnretained(self).toOpaque()
+        var registered = 0
+        for notification in Self.notifications {
+            if AXObserverAddNotification(newObserver, appElement, notification as CFString, refcon) == .success {
+                registered += 1
+            }
+        }
+        CFRunLoopAddSource(
+            CFRunLoopGetMain(),
+            AXObserverGetRunLoopSource(newObserver),
+            CFRunLoopMode.commonModes
+        )
+        observer = newObserver
+        observedPid = pid
+        changeCountValue = 0
+        OpenClickyMessageLogStore.shared.append(
+            lane: "computer-use",
+            direction: "internal",
+            event: "ax_events.observer_started",
+            fields: ["pid": Int(pid), "registered": registered]
+        )
+    }
+
+    func stop() {
+        logWorkItem?.cancel()
+        logWorkItem = nil
+        if let observer {
+            CFRunLoopRemoveSource(
+                CFRunLoopGetMain(),
+                AXObserverGetRunLoopSource(observer),
+                CFRunLoopMode.commonModes
+            )
+        }
+        observer = nil
+        observedPid = 0
+    }
+
+    func noteChange(notification: String) {
+        changeCountValue += 1
+        pendingLogCount += 1
+        lastLoggedNotification = notification
+        logWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            let last = self.lastLoggedNotification
+            let events = self.pendingLogCount
+            let total = self.changeCountValue
+            self.pendingLogCount = 0
+            OpenClickyMessageLogStore.shared.append(
+                lane: "computer-use",
+                direction: "internal",
+                event: "ax_events.change",
+                fields: ["notification": last, "events": events, "changeCount": total]
+            )
+        }
+        logWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08, execute: item)
+    }
+
+    /// Waits until the observed app reports an accessibility change (up to
+    /// maxWaitMilliseconds), then waits until no further change arrives for
+    /// quietMilliseconds. Returns true when at least one change was seen.
+    @discardableResult
+    func waitForUIChange(maxWaitMilliseconds: Int = 400, quietMilliseconds: Int = 120) async -> Bool {
+        let startedAt = CFAbsoluteTimeGetCurrent()
+        let deadline = startedAt + Double(max(0, maxWaitMilliseconds)) / 1000.0
+        let initialCount = changeCountValue
+        var changed = false
+        while CFAbsoluteTimeGetCurrent() < deadline {
+            if changeCountValue != initialCount {
+                changed = true
+                break
+            }
+            try? await Task.sleep(nanoseconds: 15_000_000)
+        }
+        if changed {
+            let settleDeadline = CFAbsoluteTimeGetCurrent() + 0.35
+            var lastSeen = changeCountValue
+            var lastChangeAt = CFAbsoluteTimeGetCurrent()
+            while CFAbsoluteTimeGetCurrent() < settleDeadline {
+                if changeCountValue != lastSeen {
+                    lastSeen = changeCountValue
+                    lastChangeAt = CFAbsoluteTimeGetCurrent()
+                }
+                if CFAbsoluteTimeGetCurrent() - lastChangeAt >= Double(max(0, quietMilliseconds)) / 1000.0 {
+                    break
+                }
+                try? await Task.sleep(nanoseconds: 15_000_000)
+            }
+        }
+        let waitedMs = Int((CFAbsoluteTimeGetCurrent() - startedAt) * 1000.0)
+        OpenClickyMessageLogStore.shared.append(
+            lane: "computer-use",
+            direction: "internal",
+            event: "ax_events.wait",
+            fields: ["changed": changed, "waitedMs": waitedMs]
+        )
+        return changed
+    }
+}
+
+/// Vision OCR fallback for windows whose accessibility tree is missing or too
+/// small (canvas-rendered or non-native UI).
+enum OpenClickyAccessibilityVisionFallback {
+    struct Element {
+        let ref: String
+        let text: String
+        let frame: CGRect
+    }
+
+    struct Result {
+        let elements: [Element]
+        let promptText: String
+    }
+
+    static let minimumAccessibilityElementCount = 6
+
+    @MainActor
+    static func build(for window: OpenClickyComputerUseWindowInfo, maxElements: Int = 40) async -> Result? {
+        guard let capture = try? await OpenClickyComputerUseWindowCaptureUtility.capture(window: window) else {
+            return nil
+        }
+        guard let source = CGImageSourceCreateWithData(capture.imageData as CFData, nil),
+              let cgImage = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+            return nil
+        }
+
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = true
+        request.automaticallyDetectsLanguage = true
+
+        let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+        do {
+            try handler.perform([request])
+        } catch {
+            return nil
+        }
+        guard let observations = request.results, !observations.isEmpty else {
+            return nil
+        }
+
+        let windowFrame = OpenClickyAccessibilitySnapshot.appKitFrame(from: window.bounds)
+        guard windowFrame.width > 0, windowFrame.height > 0 else {
+            return nil
+        }
+
+        let sorted = observations.sorted { lhs, rhs in
+            if lhs.boundingBox.maxY != rhs.boundingBox.maxY {
+                return lhs.boundingBox.maxY > rhs.boundingBox.maxY
+            }
+            return lhs.boundingBox.minX < rhs.boundingBox.minX
+        }
+
+        var elements: [Element] = []
+        var lines: [String] = []
+        for observation in sorted {
+            guard elements.count < maxElements else { break }
+            guard let candidate = observation.topCandidates(1).first else { continue }
+            let text = candidate.string.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else { continue }
+
+            let box = observation.boundingBox
+            let frame = CGRect(
+                x: windowFrame.minX + box.minX * windowFrame.width,
+                y: windowFrame.minY + (1 - box.maxY) * windowFrame.height,
+                width: box.width * windowFrame.width,
+                height: box.height * windowFrame.height
+            )
+            guard frame.width >= 4, frame.height >= 4 else { continue }
+
+            let ref = "v\(elements.count + 1)"
+            let collapsed = text
+                .components(separatedBy: .whitespacesAndNewlines)
+                .filter { !$0.isEmpty }
+                .joined(separator: " ")
+                .replacingOccurrences(of: "\"", with: "'")
+            let compactText = collapsed.count > 80 ? String(collapsed.prefix(79)) + "..." : collapsed
+            elements.append(Element(ref: ref, text: compactText, frame: frame))
+            lines.append(
+                "\(ref) ocr \"\(compactText)\" @ \(Int(frame.origin.x.rounded())),\(Int(frame.origin.y.rounded())) \(Int(frame.width.rounded()))x\(Int(frame.height.rounded()))"
+            )
+        }
+
+        guard !elements.isEmpty else { return nil }
+        return Result(elements: elements, promptText: lines.joined(separator: "\n"))
+    }
+}
+
+enum OpenClickyAccessibilityMenu {
+    static func pressMenuItem(forPid pid: pid_t, titles: [String]) -> String? {
+        guard AXIsProcessTrusted(), pid > 0, !titles.isEmpty else { return nil }
+        let normalizedTitles = titles.map(normalizeTitle)
+        guard normalizedTitles.allSatisfy({ !$0.isEmpty }) else { return nil }
+
+        let appElement = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(appElement, 0.5)
+        var menuBarRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(appElement, kAXMenuBarAttribute as CFString, &menuBarRef) == .success,
+              let menuBarRef,
+              CFGetTypeID(menuBarRef) == AXUIElementGetTypeID() else {
+            return nil
+        }
+
+        let menuBar = menuBarRef as! AXUIElement
+        let maxDepth = 6
+        let maxVisitedNodes = 2000
+        var visited = 0
+
+        func search(_ node: AXUIElement, titleIndex: Int, depth: Int) -> Bool {
+            guard visited < maxVisitedNodes, depth <= maxDepth, titleIndex < normalizedTitles.count else {
+                return false
+            }
+            visited += 1
+
+            let children = axChildren(node)
+            let role = axString(node, attribute: kAXRoleAttribute as String)?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let nodeTitle = axString(node, attribute: kAXTitleAttribute as String)
+                .map(normalizeTitle) ?? ""
+
+            if nodeTitle == normalizedTitles[titleIndex] {
+                if titleIndex == normalizedTitles.count - 1 {
+                    if role == "AXMenuItem" || role == "AXMenuBarItem" || children.isEmpty {
+                        if AXUIElementPerformAction(node, kAXPressAction as CFString) == .success {
+                            return true
+                        }
+                    }
+                } else {
+                    for child in children {
+                        if search(child, titleIndex: titleIndex + 1, depth: depth + 1) {
+                            return true
+                        }
+                    }
+                }
+            } else if role == "AXMenu" || role == "AXMenuBar" {
+                for child in children {
+                    if search(child, titleIndex: titleIndex, depth: depth + 1) {
+                        return true
+                    }
+                }
+            }
+
+            return false
+        }
+
+        for child in axChildren(menuBar) {
+            if search(child, titleIndex: 0, depth: 0) {
+                return titles.joined(separator: " > ")
+            }
+        }
+        return nil
+    }
+
+    private static func normalizeTitle(_ value: String) -> String {
+        value
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .precomposedStringWithCanonicalMapping
+            .lowercased()
+    }
+
+    private static func axChildren(_ element: AXUIElement) -> [AXUIElement] {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &value) == .success,
+              let array = value as? [AXUIElement] else {
+            return []
+        }
+        return array
+    }
+
+    private static func axString(_ element: AXUIElement, attribute: String) -> String? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success,
+              let string = value as? String else {
+            return nil
+        }
+        return string
     }
 }

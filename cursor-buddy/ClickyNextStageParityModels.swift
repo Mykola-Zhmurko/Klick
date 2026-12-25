@@ -446,6 +446,22 @@ final class OpenClickyContextUsageStore: ObservableObject {
     private init() {}
 }
 
+/// Change notifier for context windows discovered from `GET /v1/models`.
+/// The values live in the discovery cache; views observe this store so the
+/// meter re-renders once discovery lands.
+@MainActor
+final class OpenClickyModelWindowStore: ObservableObject {
+    static let shared = OpenClickyModelWindowStore()
+
+    @Published private(set) var revision = 0
+
+    private init() {}
+
+    func refresh() {
+        revision &+= 1
+    }
+}
+
 /// One voice / quick-ask exchange from `CompanionManager.conversationHistory`.
 /// `conversationID` is the UUID string of the agent session that was active
 /// when the exchange was archived, so the sidebar can open that conversation.

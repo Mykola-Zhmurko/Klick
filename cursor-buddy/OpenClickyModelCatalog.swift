@@ -280,4 +280,16 @@ nonisolated enum OpenClickyModelCatalog {
         if resolved.hasPrefix("gpt-5") { return 400_000 }
         return 128_000
     }
+
+    /// Real context window of the model that actually answers: the endpoint's
+    /// discovered `/v1/models` value when present, else the catalog heuristic.
+    /// Reads the in-memory discovery cache only; never performs network I/O.
+    static func resolvedContextWindowTokens(forModelID modelID: String) -> Int {
+        let resolvedModelID = OpenAIEndpointResolver.resolve(modelID: normalizedModelID(modelID)).modelID
+        if let discovered = OpenClickyReasoningEffortDiscovery.cachedContextWindowTokens(modelID: resolvedModelID),
+           discovered > 0 {
+            return discovered
+        }
+        return contextWindowTokens(forModelID: resolvedModelID)
+    }
 }

@@ -83,7 +83,7 @@ private enum OpenClickySettingsValidationError: Error {
     case invalidAgentBaseURL
 }
 
-private struct OpenClickySettingsSearchEntry: Identifiable {
+struct OpenClickySettingsSearchEntry: Identifiable {
     let id: String
     let title: String
     let section: OpenClickySettingsSection
@@ -99,6 +99,199 @@ private struct OpenClickySettingsSearchEntry: Identifiable {
         self.title = title
         self.section = section
         self.keywords = keywords
+    }
+}
+
+enum OpenClickySettingsSearchIndex {
+    static let entries: [OpenClickySettingsSearchEntry] = [
+        OpenClickySettingsSearchEntry(
+            title: "Voice route",
+            section: .basic,
+            keywords: ["voice", "speech", "talk", "stt", "tts", "audio", "route", "microphone", "provider"]
+        ),
+        OpenClickySettingsSearchEntry(
+            title: "Voice controls",
+            section: .basic,
+            keywords: ["voice", "speech", "talk", "push to talk", "wake word", "hotkey", "shortcut", "captions", "volume", "tutorial"]
+        ),
+        OpenClickySettingsSearchEntry(
+            title: "Companion",
+            section: .basic,
+            keywords: ["companion", "cursor", "buddy", "show klick"]
+        ),
+        OpenClickySettingsSearchEntry(
+            title: "Computer use backend",
+            section: .basic,
+            keywords: ["computer use", "cua", "backend", "automation", "control"]
+        ),
+        OpenClickySettingsSearchEntry(
+            title: "Native CUA Swift",
+            section: .basic,
+            keywords: ["computer use", "cua", "native", "swift", "window", "keyboard", "focused target"]
+        ),
+        OpenClickySettingsSearchEntry(
+            title: "Actions",
+            section: .basic,
+            id: "settings-group-actions-computer-use",
+            keywords: ["computer use", "cua", "actions", "refresh", "focused target", "accessibility", "screen recording"]
+        ),
+        OpenClickySettingsSearchEntry(
+            title: "Automation access",
+            section: .basic,
+            keywords: ["automation", "access", "permission", "system events", "scripting", "computer use"]
+        ),
+        OpenClickySettingsSearchEntry(
+            title: "Theme & glass",
+            section: .appearance,
+            keywords: ["glass", "transparency", "opacity", "frosting"]
+        ),
+        OpenClickySettingsSearchEntry(
+            title: "Typography",
+            section: .appearance,
+            keywords: ["typography", "font", "size", "text", "bold", "interface"]
+        ),
+        OpenClickySettingsSearchEntry(
+            title: "Cursor appearance",
+            section: .appearance,
+            keywords: ["cursor", "buddy", "pet", "openpets", "avatar", "accent", "color", "colour"]
+        ),
+        OpenClickySettingsSearchEntry(
+            title: "Main model",
+            section: .models,
+            keywords: ["main", "model", "cloud", "endpoint", "local", "mlx", "mlx_lm", "openai", "deepseek", "llm", "answer", "response"]
+        ),
+        OpenClickySettingsSearchEntry(
+            title: "Cloud endpoint",
+            section: .models,
+            keywords: ["cloud", "endpoint", "api key", "key", "custom model", "base url", "openai", "deepseek", "provider", "model"]
+        ),
+        OpenClickySettingsSearchEntry(
+            title: "Local endpoint",
+            section: .models,
+            keywords: ["local", "endpoint", "ollama", "mlx", "base url", "model", "no api key"]
+        ),
+        OpenClickySettingsSearchEntry(
+            title: "Reasoning effort",
+            section: .models,
+            keywords: ["reasoning", "effort", "thinking", "minimal", "low", "medium", "high", "xhigh", "model"]
+        ),
+        OpenClickySettingsSearchEntry(
+            title: "Voice — speak (TTS)",
+            section: .models,
+            keywords: ["voice", "tts", "speak", "speech", "audio", "playback", "local", "lokal", "ollama", "service", "mlx", "sample", "model"]
+        ),
+        OpenClickySettingsSearchEntry(
+            title: "Voice — listen (STT)",
+            section: .models,
+            keywords: ["voice", "stt", "listen", "listening", "transcription", "dictation", "microphone", "speech", "local", "lokal", "ollama", "service", "mlx", "model"]
+        ),
+        OpenClickySettingsSearchEntry(
+            title: "Harness required",
+            section: .agents,
+            keywords: ["harness", "claude code", "codex", "agents", "api"]
+        ),
+        OpenClickySettingsSearchEntry(
+            title: "Agent Mode",
+            section: .agents,
+            keywords: ["agent", "codex", "working directory", "folder", "model", "endpoint"]
+        ),
+        OpenClickySettingsSearchEntry(
+            title: "Agent dock position",
+            section: .agents,
+            keywords: ["agent", "dock", "position", "parking", "calibration", "screen"]
+        ),
+        OpenClickySettingsSearchEntry(
+            title: "Core permissions",
+            section: .system,
+            keywords: ["permission", "access", "accessibility", "screen recording", "microphone", "camera", "full disk", "privacy", "tcc"]
+        ),
+        OpenClickySettingsSearchEntry(
+            title: "Desktop notifications",
+            section: .system,
+            keywords: ["notification", "notifications", "banner", "bell", "alert", "task-complete"]
+        ),
+        OpenClickySettingsSearchEntry(
+            title: "Permission actions",
+            section: .system,
+            id: "settings-group-actions-permissions",
+            keywords: ["permission", "actions", "refresh", "check", "system events", "automation", "access"]
+        ),
+        OpenClickySettingsSearchEntry(
+            title: "Google Workspace",
+            section: .integrations,
+            keywords: ["google", "workspace", "gmail", "drive", "calendar", "gog", "gogcli", "oauth", "actions", "refresh", "setup"]
+        ),
+        OpenClickySettingsSearchEntry(
+            title: "MCP servers",
+            section: .integrations,
+            keywords: ["mcp", "server", "composio", "github", "cuadriver", "docs", "config.toml", "actions", "sync", "refresh", "setup"]
+        ),
+        OpenClickySettingsSearchEntry(
+            title: "Persona & memory",
+            section: .system,
+            keywords: ["soul", "persona", "personality", "soul.md", "rules", "prompt", "memory", "remember", "skills", "knowledge", "persistent", "browser", "archive", "tools"]
+        ),
+        OpenClickySettingsSearchEntry(
+            title: "Logs",
+            section: .system,
+            keywords: ["logs", "log file", "folder", "diagnostics"]
+        ),
+        OpenClickySettingsSearchEntry(
+            title: "Support",
+            section: .system,
+            keywords: ["support", "update", "feedback", "github", "issues", "help", "bug"]
+        ),
+        OpenClickySettingsSearchEntry(
+            title: "App",
+            section: .system,
+            keywords: ["app", "about", "quit", "exit", "klick"]
+        )
+    ]
+
+    private static var visibleEntries: [OpenClickySettingsSearchEntry] {
+        entries.filter { entry in
+            if !OpenClickyHarnessAccess.showsHarnessSettings,
+               entry.section == .agents || entry.title == "MCP servers" {
+                return false
+            }
+            return true
+        }
+    }
+
+    static var allTitles: [(section: OpenClickySettingsSection, title: String)] {
+        visibleEntries.map { (section: $0.section, title: $0.title) }
+    }
+
+    static func bestMatch(for query: String) -> OpenClickySettingsSearchEntry? {
+        let words = fold(query)
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { !$0.isEmpty }
+        guard !words.isEmpty else { return nil }
+
+        var bestEntry: OpenClickySettingsSearchEntry?
+        var bestScore = 0
+
+        for entry in visibleEntries {
+            let foldedTitle = fold(entry.title)
+            let foldedKeywords = entry.keywords.map { fold($0) }
+            var score = 0
+            for word in words {
+                if foldedTitle.contains(word) {
+                    score += 3
+                } else if foldedKeywords.contains(where: { $0.contains(word) }) {
+                    score += 1
+                }
+            }
+            if score > bestScore {
+                bestScore = score
+                bestEntry = entry
+            }
+        }
+        return bestScore > 0 ? bestEntry : nil
+    }
+
+    private static func fold(_ text: String) -> String {
+        text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current).lowercased()
     }
 }
 
@@ -276,150 +469,9 @@ struct OpenClickySettingsView: View {
     ]
     private static let notificationSettingsURL = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension")!
     private static let localAudioCustomEntrySentinel = "__openclicky_custom_local_audio_entry__"
-    private static let settingsSearchIndex: [OpenClickySettingsSearchEntry] = [
-        OpenClickySettingsSearchEntry(
-            title: "Voice route",
-            section: .basic,
-            keywords: ["voice", "speech", "talk", "stt", "tts", "audio", "route", "microphone", "provider"]
-        ),
-        OpenClickySettingsSearchEntry(
-            title: "Voice controls",
-            section: .basic,
-            keywords: ["voice", "speech", "talk", "push to talk", "wake word", "hotkey", "shortcut", "captions", "volume", "tutorial"]
-        ),
-        OpenClickySettingsSearchEntry(
-            title: "Companion",
-            section: .basic,
-            keywords: ["companion", "cursor", "buddy", "show klick"]
-        ),
-        OpenClickySettingsSearchEntry(
-            title: "Computer use backend",
-            section: .basic,
-            keywords: ["computer use", "cua", "backend", "automation", "control"]
-        ),
-        OpenClickySettingsSearchEntry(
-            title: "Native CUA Swift",
-            section: .basic,
-            keywords: ["computer use", "cua", "native", "swift", "window", "keyboard", "focused target"]
-        ),
-        OpenClickySettingsSearchEntry(
-            title: "Actions",
-            section: .basic,
-            id: "settings-group-actions-computer-use",
-            keywords: ["computer use", "cua", "actions", "refresh", "focused target", "accessibility", "screen recording"]
-        ),
-        OpenClickySettingsSearchEntry(
-            title: "Automation access",
-            section: .basic,
-            keywords: ["automation", "access", "permission", "system events", "scripting", "computer use"]
-        ),
-        OpenClickySettingsSearchEntry(
-            title: "Theme & glass",
-            section: .appearance,
-            keywords: ["glass", "transparency", "opacity", "frosting"]
-        ),
-        OpenClickySettingsSearchEntry(
-            title: "Typography",
-            section: .appearance,
-            keywords: ["typography", "font", "size", "text", "bold", "interface"]
-        ),
-        OpenClickySettingsSearchEntry(
-            title: "Cursor appearance",
-            section: .appearance,
-            keywords: ["cursor", "buddy", "pet", "openpets", "avatar", "accent", "color", "colour"]
-        ),
-        OpenClickySettingsSearchEntry(
-            title: "Main model",
-            section: .models,
-            keywords: ["main", "model", "cloud", "endpoint", "local", "mlx", "mlx_lm", "openai", "deepseek", "llm", "answer", "response"]
-        ),
-        OpenClickySettingsSearchEntry(
-            title: "Cloud endpoint",
-            section: .models,
-            keywords: ["cloud", "endpoint", "api key", "key", "custom model", "base url", "openai", "deepseek", "provider", "model"]
-        ),
-        OpenClickySettingsSearchEntry(
-            title: "Local endpoint",
-            section: .models,
-            keywords: ["local", "endpoint", "ollama", "mlx", "base url", "model", "no api key"]
-        ),
-        OpenClickySettingsSearchEntry(
-            title: "Reasoning effort",
-            section: .models,
-            keywords: ["reasoning", "effort", "thinking", "minimal", "low", "medium", "high", "xhigh", "model"]
-        ),
-        OpenClickySettingsSearchEntry(
-            title: "Voice — speak (TTS)",
-            section: .models,
-            keywords: ["voice", "tts", "speak", "speech", "audio", "playback", "local", "lokal", "ollama", "service", "mlx", "sample", "model"]
-        ),
-        OpenClickySettingsSearchEntry(
-            title: "Voice — listen (STT)",
-            section: .models,
-            keywords: ["voice", "stt", "listen", "listening", "transcription", "dictation", "microphone", "speech", "local", "lokal", "ollama", "service", "mlx", "model"]
-        ),
-        OpenClickySettingsSearchEntry(
-            title: "Harness required",
-            section: .agents,
-            keywords: ["harness", "claude code", "codex", "agents", "api"]
-        ),
-        OpenClickySettingsSearchEntry(
-            title: "Agent Mode",
-            section: .agents,
-            keywords: ["agent", "codex", "working directory", "folder", "model", "endpoint"]
-        ),
-        OpenClickySettingsSearchEntry(
-            title: "Agent dock position",
-            section: .agents,
-            keywords: ["agent", "dock", "position", "parking", "calibration", "screen"]
-        ),
-        OpenClickySettingsSearchEntry(
-            title: "Core permissions",
-            section: .system,
-            keywords: ["permission", "access", "accessibility", "screen recording", "microphone", "camera", "full disk", "privacy", "tcc"]
-        ),
-        OpenClickySettingsSearchEntry(
-            title: "Desktop notifications",
-            section: .system,
-            keywords: ["notification", "notifications", "banner", "bell", "alert", "task-complete"]
-        ),
-        OpenClickySettingsSearchEntry(
-            title: "Permission actions",
-            section: .system,
-            id: "settings-group-actions-permissions",
-            keywords: ["permission", "actions", "refresh", "check", "system events", "automation", "access"]
-        ),
-        OpenClickySettingsSearchEntry(
-            title: "Google Workspace",
-            section: .integrations,
-            keywords: ["google", "workspace", "gmail", "drive", "calendar", "gog", "gogcli", "oauth", "actions", "refresh", "setup"]
-        ),
-        OpenClickySettingsSearchEntry(
-            title: "MCP servers",
-            section: .integrations,
-            keywords: ["mcp", "server", "composio", "github", "cuadriver", "docs", "config.toml", "actions", "sync", "refresh", "setup"]
-        ),
-        OpenClickySettingsSearchEntry(
-            title: "Persona & memory",
-            section: .system,
-            keywords: ["soul", "persona", "personality", "soul.md", "rules", "prompt", "memory", "remember", "skills", "knowledge", "persistent", "browser", "archive", "tools"]
-        ),
-        OpenClickySettingsSearchEntry(
-            title: "Logs",
-            section: .system,
-            keywords: ["logs", "log file", "folder", "diagnostics"]
-        ),
-        OpenClickySettingsSearchEntry(
-            title: "Support",
-            section: .system,
-            keywords: ["support", "update", "feedback", "github", "issues", "help", "bug"]
-        ),
-        OpenClickySettingsSearchEntry(
-            title: "App",
-            section: .system,
-            keywords: ["app", "about", "quit", "exit", "klick"]
-        )
-    ]
+    private static var settingsSearchIndex: [OpenClickySettingsSearchEntry] {
+        OpenClickySettingsSearchIndex.entries
+    }
 
     init(companionManager: CompanionManager, initialSection: OpenClickySettingsSection = .basic, initialGroupID: String? = nil) {
         self._selectedSection = State(initialValue: (initialSection == .agents && !OpenClickyHarnessAccess.showsHarnessSettings) ? .basic : initialSection)

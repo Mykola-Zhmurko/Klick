@@ -397,7 +397,7 @@ final class LocalMLXAudioTranscriptionProvider: BuddyTranscriptionProvider {
 }
 
 private final class LocalMLXAudioTranscriptionSession: BuddyStreamingTranscriptionSession {
-    let finalTranscriptFallbackDelaySeconds: TimeInterval = 20.0
+    let finalTranscriptFallbackDelaySeconds: TimeInterval
 
     private static let targetSampleRate = 16_000
 
@@ -440,6 +440,8 @@ private final class LocalMLXAudioTranscriptionSession: BuddyStreamingTranscripti
         self.onTranscriptUpdate = onTranscriptUpdate
         self.onFinalTranscriptReady = onFinalTranscriptReady
         self.onError = onError
+        // A cloud model over /v1/responses needs 6–20 s; 20 s cut real answers off.
+        self.finalTranscriptFallbackDelaySeconds = transcribeViaResponsesAudioInput ? 45.0 : 20.0
 
         let configuration = URLSessionConfiguration.default
         configuration.timeoutIntervalForRequest = 60
@@ -591,6 +593,14 @@ private final class LocalMLXAudioTranscriptionSession: BuddyStreamingTranscripti
         )
     }
 
+    /// Language from the Mac's own settings (System Settings → General →
+    /// Language & Region) — handed to the cloud model as the transcription hint.
+    nonisolated private static func macSystemLanguageDescription() -> String {
+        let code = Locale.autoupdatingCurrent.language.languageCode?.identifier ?? "en"
+        let englishName = Locale(identifier: "en_US").localizedString(forLanguageCode: code) ?? code
+        return "\(englishName) (\(code))"
+    }
+
     nonisolated private static func responsesURL(baseURL: URL) -> URL {
         var trimmed = baseURL.absoluteString
         while trimmed.hasSuffix("/") {
@@ -641,7 +651,7 @@ private final class LocalMLXAudioTranscriptionSession: BuddyStreamingTranscripti
 
         let inputTextPart: [String: Any] = [
             "type": "input_text",
-            "text": "Transcribe this audio recording verbatim in the spoken language. The speaker may use German, Russian, Ukrainian, or English; UI command words like \"klicke\", \"Reiter\", and \"Einstellungen\" are common. Reply with only the transcript text."
+            "text": "Transcribe this audio recording verbatim in the spoken language. The Mac system language is \(macSystemLanguageDescription()). The speaker may use German, Russian, Ukrainian, or English; UI command words like \"klicke\", \"Reiter\", and \"Einstellungen\" are common. Reply with only the transcript text."
         ]
         let inputAudioPart: [String: Any] = [
             "type": "input_audio",
@@ -799,7 +809,7 @@ private final class LocalMLXAudioTranscriptionSession: BuddyStreamingTranscripti
 
         let textPart: [String: Any] = [
             "type": "text",
-            "text": "Transcribe this audio recording verbatim. Reply with only the transcript text."
+            "text": "Transcribe this audio recording verbatim. The Mac system language is \(macSystemLanguageDescription()). Reply with only the transcript text."
         ]
         let inputAudioPart: [String: Any] = [
             "type": "input_audio",

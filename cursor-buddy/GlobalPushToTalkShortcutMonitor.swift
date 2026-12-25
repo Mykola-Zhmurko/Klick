@@ -19,10 +19,16 @@ final class GlobalPushToTalkShortcutMonitor: ObservableObject {
 
     @Published private(set) var isActivationShortcutEnabled = true
 
+    private let tapLock = NSLock()
     private var globalEventTap: CFMachPort?
     private var globalEventTapRunLoopSource: CFRunLoopSource?
+    private var eventTapThread: Thread?
+    private var eventTapRunLoop: CFRunLoop?
+    private var tapIsActivationShortcutEnabled = true
     private var globalEventMonitor: Any?
     private var localEventMonitor: Any?
+    // Confined to the dedicated event tap thread (or main thread when NSEvent fallback is active).
+    private var tapIsShortcutCurrentlyPressed = false
     private var isShiftCurrentlyPressed = false
     private var isShiftTapStandaloneCandidate = false
     private var currentShiftTapPressDate: Date?
@@ -30,8 +36,8 @@ final class GlobalPushToTalkShortcutMonitor: ObservableObject {
     private var isEscapeCurrentlyPressed = false
     private let maximumShiftDoubleTapInterval: TimeInterval = 0.24
     private let maximumStandaloneShiftTapHoldDuration: TimeInterval = 0.18
-    /// Mutated exclusively from the CGEvent tap callback (on `CFRunLoopGetMain()`)
-    /// or the AppKit NSEvent monitor fallback (on the main thread).
+    /// Written exclusively on the main thread (mirrored from the tap thread or
+    /// updated directly by the AppKit NSEvent monitor fallback).
     /// Published so the overlay can hide immediately on key release without
     /// waiting for the async dictation state pipeline to catch up.
     @Published private(set) var isShortcutCurrentlyPressed = false
@@ -69,12 +75,24 @@ final class GlobalPushToTalkShortcutMonitor: ObservableObject {
     }
 
     deinit {
-        if let globalEventTapRunLoopSource {
-            CFRunLoopRemoveSource(CFRunLoopGetMain(), globalEventTapRunLoopSource, .commonModes)
+        let (tap, source, runLoop): (CFMachPort?, CFRunLoopSource?, CFRunLoop?) = withTapLock {
+            let captured = (globalEventTap, globalEventTapRunLoopSource, eventTapRunLoop)
+            globalEventTap = nil
+            globalEventTapRunLoopSource = nil
+            eventTapRunLoop = nil
+            eventTapThread = nil
+            return captured
         }
 
-        if let globalEventTap {
-            CFMachPortInvalidate(globalEventTap)
+        if let runLoop {
+            if let source {
+                CFRunLoopRemoveSource(runLoop, source, .commonModes)
+            }
+            CFRunLoopStop(runLoop)
+        }
+
+        if let tap {
+            CFMachPortInvalidate(tap)
         }
 
         if let globalEventMonitor {
@@ -86,12 +104,19 @@ final class GlobalPushToTalkShortcutMonitor: ObservableObject {
         }
     }
 
+    private func withTapLock<T>(_ body: () -> T) -> T {
+        tapLock.lock()
+        defer { tapLock.unlock() }
+        return body()
+    }
+
     func start() {
         // If the event tap or NSEvent fallback is already running, don't restart it.
         // Restarting resets isShortcutCurrentlyPressed, which would kill
         // the waveform overlay mid-press when the permission poller calls
         // refreshAllPermissions -> start() every few seconds.
-        guard globalEventTap == nil, globalEventMonitor == nil, localEventMonitor == nil else {
+        let hasActiveTap = withTapLock { globalEventTap != nil || eventTapThread != nil }
+        guard !hasActiveTap, globalEventMonitor == nil, localEventMonitor == nil else {
             return
         }
 
@@ -127,36 +152,113 @@ final class GlobalPushToTalkShortcutMonitor: ObservableObject {
             return
         }
 
-        guard let globalEventTapRunLoopSource = CFMachPortCreateRunLoopSource(
-            kCFAllocatorDefault,
-            globalEventTap,
-            0
-        ) else {
-            CFMachPortInvalidate(globalEventTap)
-            installNSEventFallbackMonitors()
+        let enabledSnapshot = isActivationShortcutEnabled
+        let thread = Thread { [weak self] in
+            guard let self else { return }
+            self.runEventTapThread(for: globalEventTap)
+        }
+        thread.name = "com.jkneen.openclicky.event-tap"
+        thread.qualityOfService = .userInteractive
+
+        withTapLock {
+            self.tapIsActivationShortcutEnabled = enabledSnapshot
+            self.globalEventTap = globalEventTap
+            self.eventTapThread = thread
+        }
+
+        thread.start()
+    }
+
+    private func runEventTapThread(for tap: CFMachPort) {
+        guard let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0) else {
+            withTapLock {
+                if self.globalEventTap === tap {
+                    self.globalEventTap = nil
+                    self.eventTapThread = nil
+                }
+            }
+            CFMachPortInvalidate(tap)
+            DispatchQueue.main.async { [weak self] in
+                self?.installNSEventFallbackMonitors()
+            }
             return
         }
 
-        self.globalEventTap = globalEventTap
-        self.globalEventTapRunLoopSource = globalEventTapRunLoopSource
+        guard let currentRunLoop = CFRunLoopGetCurrent() else {
+            withTapLock {
+                if self.globalEventTap === tap {
+                    self.globalEventTap = nil
+                    self.eventTapThread = nil
+                }
+            }
+            CFMachPortInvalidate(tap)
+            return
+        }
+        let shouldRun: Bool = withTapLock {
+            guard self.globalEventTap === tap else { return false }
+            self.globalEventTapRunLoopSource = source
+            self.eventTapRunLoop = currentRunLoop
+            return true
+        }
 
-        CFRunLoopAddSource(CFRunLoopGetMain(), globalEventTapRunLoopSource, .commonModes)
-        CGEvent.tapEnable(tap: globalEventTap, enable: true)
+        guard shouldRun else {
+            CFMachPortInvalidate(tap)
+            return
+        }
+
+        resetTapThreadState()
+        CFRunLoopAddSource(currentRunLoop, source, .commonModes)
+        CGEvent.tapEnable(tap: tap, enable: true)
+        CFRunLoopRun()
+
+        CFRunLoopRemoveSource(currentRunLoop, source, .commonModes)
+        withTapLock {
+            if self.eventTapRunLoop === currentRunLoop {
+                self.eventTapRunLoop = nil
+            }
+            if self.globalEventTapRunLoopSource === source {
+                self.globalEventTapRunLoopSource = nil
+            }
+            if self.eventTapThread === Thread.current {
+                self.eventTapThread = nil
+            }
+        }
     }
 
     func stop() {
-        isShortcutCurrentlyPressed = false
-        isEscapeCurrentlyPressed = false
-        resetStandaloneShiftTapState(clearPreviousTap: true)
-
-        if let globalEventTapRunLoopSource {
-            CFRunLoopRemoveSource(CFRunLoopGetMain(), globalEventTapRunLoopSource, .commonModes)
-            self.globalEventTapRunLoopSource = nil
+        let (tap, source, runLoop): (CFMachPort?, CFRunLoopSource?, CFRunLoop?) = withTapLock {
+            let captured = (globalEventTap, globalEventTapRunLoopSource, eventTapRunLoop)
+            globalEventTap = nil
+            globalEventTapRunLoopSource = nil
+            eventTapRunLoop = nil
+            eventTapThread = nil
+            return captured
         }
 
-        if let globalEventTap {
-            CFMachPortInvalidate(globalEventTap)
-            self.globalEventTap = nil
+        if let runLoop {
+            CFRunLoopPerformBlock(runLoop, CFRunLoopMode.commonModes.rawValue) { [weak self] in
+                self?.resetTapThreadState()
+            }
+            if let source {
+                CFRunLoopRemoveSource(runLoop, source, .commonModes)
+            }
+            if let tap {
+                CFMachPortInvalidate(tap)
+            }
+            CFRunLoopStop(runLoop)
+        } else {
+            if let tap {
+                CFMachPortInvalidate(tap)
+            }
+            resetTapThreadState()
+        }
+
+        if Thread.isMainThread {
+            isShortcutCurrentlyPressed = false
+        } else {
+            DispatchQueue.main.async { [weak self] in
+                self?.isShortcutCurrentlyPressed = false
+            }
         }
 
         if let globalEventMonitor {
@@ -193,9 +295,30 @@ final class GlobalPushToTalkShortcutMonitor: ObservableObject {
         guard isActivationShortcutEnabled != enabled else { return }
 
         isActivationShortcutEnabled = enabled
-        if !enabled && isShortcutCurrentlyPressed {
+        let runLoop: CFRunLoop? = withTapLock {
+            tapIsActivationShortcutEnabled = enabled
+            return eventTapRunLoop
+        }
+
+        guard !enabled else { return }
+
+        if let runLoop {
+            CFRunLoopPerformBlock(runLoop, CFRunLoopMode.commonModes.rawValue) { [weak self] in
+                guard let self else { return }
+                let wasPressed = self.tapIsShortcutCurrentlyPressed
+                self.setShortcutPressedState(false)
+                if wasPressed {
+                    self.publishShortcutTransition(.released)
+                }
+            }
+            CFRunLoopWakeUp(runLoop)
             isShortcutCurrentlyPressed = false
-            publishShortcutTransition(.released)
+        } else {
+            let wasPressed = tapIsShortcutCurrentlyPressed
+            setShortcutPressedState(false)
+            if wasPressed {
+                publishShortcutTransition(.released)
+            }
         }
     }
 
@@ -204,9 +327,16 @@ final class GlobalPushToTalkShortcutMonitor: ObservableObject {
         event: CGEvent
     ) -> Unmanaged<CGEvent>? {
         if eventType == .tapDisabledByTimeout || eventType == .tapDisabledByUserInput {
-            if let globalEventTap {
-                CGEvent.tapEnable(tap: globalEventTap, enable: true)
+            let tap: CFMachPort? = withTapLock { globalEventTap }
+            if let tap {
+                CGEvent.tapEnable(tap: tap, enable: true)
             }
+            let wasShortcutPressed = tapIsShortcutCurrentlyPressed
+            resetTapThreadState()
+            if wasShortcutPressed {
+                publishShortcutTransition(.released)
+            }
+            print("[OpenClicky] Global push-to-talk: event tap re-enabled after disable")
             return Unmanaged.passUnretained(event)
         }
 
@@ -219,7 +349,7 @@ final class GlobalPushToTalkShortcutMonitor: ObservableObject {
             for: eventType,
             keyCode: eventKeyCode,
             modifierFlagsRawValue: event.flags.rawValue,
-            wasShortcutPreviouslyPressed: isShortcutCurrentlyPressed
+            wasShortcutPreviouslyPressed: tapIsShortcutCurrentlyPressed
         )
         let modifierFlags = NSEvent.ModifierFlags(rawValue: UInt(event.flags.rawValue))
             .intersection(.deviceIndependentFlagsMask)
@@ -239,7 +369,7 @@ final class GlobalPushToTalkShortcutMonitor: ObservableObject {
 
         let shortcutTransition = BuddyPushToTalkShortcut.shortcutTransition(
             for: event,
-            wasShortcutPreviouslyPressed: isShortcutCurrentlyPressed
+            wasShortcutPreviouslyPressed: tapIsShortcutCurrentlyPressed
         )
 
         processMonitoredEvent(
@@ -258,7 +388,8 @@ final class GlobalPushToTalkShortcutMonitor: ObservableObject {
     ) {
         handleEscapeKeyIfNeeded(eventType: eventType, keyCode: keyCode)
 
-        guard isActivationShortcutEnabled else {
+        let shortcutEnabled = withTapLock { tapIsActivationShortcutEnabled }
+        guard shortcutEnabled else {
             handleStandaloneShiftTapIfNeeded(eventType: eventType, modifierFlags: modifierFlags)
             return
         }
@@ -267,12 +398,29 @@ final class GlobalPushToTalkShortcutMonitor: ObservableObject {
         case .none:
             handleStandaloneShiftTapIfNeeded(eventType: eventType, modifierFlags: modifierFlags)
         case .pressed:
-            isShortcutCurrentlyPressed = true
+            setShortcutPressedState(true)
             publishShortcutTransition(.pressed)
         case .released:
-            isShortcutCurrentlyPressed = false
+            setShortcutPressedState(false)
             publishShortcutTransition(.released)
         }
+    }
+
+    private func setShortcutPressedState(_ pressed: Bool) {
+        tapIsShortcutCurrentlyPressed = pressed
+        if Thread.isMainThread {
+            isShortcutCurrentlyPressed = pressed
+        } else {
+            DispatchQueue.main.async { [weak self] in
+                self?.isShortcutCurrentlyPressed = pressed
+            }
+        }
+    }
+
+    private func resetTapThreadState() {
+        setShortcutPressedState(false)
+        isEscapeCurrentlyPressed = false
+        resetStandaloneShiftTapState(clearPreviousTap: true)
     }
 
     private func handleEscapeKeyIfNeeded(eventType: MonitoredEventType, keyCode: UInt16) {

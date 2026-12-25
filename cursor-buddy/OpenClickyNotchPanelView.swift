@@ -352,7 +352,7 @@ struct OpenClickyNotchPanelView: View {
         return [
             OpenClickyNotchConnectionRow(
                 title: "Voice",
-                detail: "\(companionManager.buddyDictationManager.transcriptionProviderDisplayName) → \(companionManager.selectedTTSProvider.displayName) · \(speechModelLabel)",
+                detail: "Hears: \(companionManager.buddyDictationManager.transcriptionProviderDisplayName) · Speaks: \(companionManager.selectedTTSProvider.displayName) · \(speechModelLabel)",
                 state: companionManager.hasMicrophonePermission ? .ready : .needsAttention,
                 systemImageName: "waveform.circle.fill",
                 settingsSectionRawValue: companionManager.hasMicrophonePermission ? "basic" : "system",
@@ -376,15 +376,15 @@ struct OpenClickyNotchPanelView: View {
             ),
             OpenClickyNotchConnectionRow(
                 title: "Automations",
-                detail: "\(enabledAutomationCount) enabled · \(automationStore.automations.count) total local schedules",
+                detail: "\(enabledAutomationCount) of \(automationStore.automations.count) schedules on",
                 state: enabledAutomationCount > 0 ? .ready : .available,
                 systemImageName: "clock.arrow.circlepath",
                 settingsSectionRawValue: "agents",
                 settingsGroupID: "settings-group-Scheduled prompts"
             ),
             OpenClickyNotchConnectionRow(
-                title: "Skill Discovery",
-                detail: "\(skillDiscoveryStore.suggestions.count) suggestions · scans local skills and targeted online sources",
+                title: "Skill discovery",
+                detail: "\(skillDiscoveryStore.suggestions.count) skill suggestions · checks this Mac and selected websites",
                 state: automationStore.skillDiscoveryAutomation?.enabled == true ? .ready : .available,
                 systemImageName: "wand.and.stars.inverse",
                 settingsSectionRawValue: "agents",
@@ -622,7 +622,7 @@ enum OpenClickyNotchConnectionState: Equatable {
     var title: String {
         switch self {
         case .ready: return "Ready"
-        case .available: return "Local"
+        case .available: return "Off"
         case .needsAttention: return "Needs setup"
         }
     }

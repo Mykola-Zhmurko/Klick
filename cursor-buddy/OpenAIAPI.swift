@@ -7,9 +7,7 @@ import Foundation
 
 /// OpenAI API helper for screen-aware responses through the Responses API.
 class OpenAIAPI {
-    private static let answerRequestTimeout: TimeInterval = 20
-    /// A streamed answer stops after this many seconds; what already arrived is kept.
-    private static let answerStreamDeadline: TimeInterval = 20
+    private static let answerRequestTimeout: TimeInterval = 3600 // effectively no time limit
 
     private var apiKey: String?
     var model: String
@@ -38,7 +36,7 @@ class OpenAIAPI {
 
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = Self.answerRequestTimeout
-        config.timeoutIntervalForResource = 300
+        config.timeoutIntervalForResource = 3600
         config.waitsForConnectivity = true
         config.urlCache = nil
         config.httpCookieStorage = nil
@@ -310,20 +308,6 @@ class OpenAIAPI {
         var reportedOutputTokens = 0
 
         for try await line in byteStream.lines {
-            if Date().timeIntervalSince(startTime) > Self.answerStreamDeadline,
-               !accumulatedResponseText.isEmpty {
-                OpenClickyMessageLogStore.shared.append(
-                    lane: "voice",
-                    direction: "incoming",
-                    event: "openai.streaming.deadline_reached",
-                    fields: [
-                        "model": resolvedModel,
-                        "partialLength": accumulatedResponseText.count,
-                        "deadlineSeconds": Int(Self.answerStreamDeadline)
-                    ]
-                )
-                break
-            }
             guard line.hasPrefix("data:") else { continue }
             var jsonString = String(line.dropFirst(5))
             if jsonString.hasPrefix(" ") {

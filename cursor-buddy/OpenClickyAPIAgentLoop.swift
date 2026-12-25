@@ -81,9 +81,12 @@ final class OpenClickyAPIAgentLoop {
 
     private(set) var isRunning = false
     private var cancelRequested = false
+    private var activeTurnTask: Task<(assistantText: String, toolCalls: [OpenClickyAPIAgentToolCall]), Error>?
 
     func cancel() {
         cancelRequested = true
+        activeTurnTask?.cancel()
+        activeTurnTask = nil
     }
 
     func run(
@@ -92,10 +95,14 @@ final class OpenClickyAPIAgentLoop {
         api: OpenClickyAPIAgentLoopAPI,
         tools: [OpenClickyAPIAgentTool]
     ) async -> Outcome {
+        if cancelRequested { return .cancelled }
         if isRunning { return .failed("a Klick agent run is already active") }
         isRunning = true
-        cancelRequested = false
-        defer { isRunning = false }
+        defer {
+            activeTurnTask?.cancel()
+            activeTurnTask = nil
+            isRunning = false
+        }
 
         var turns: [ConversationTurn] = [.user(instruction)]
         var handlers: [String: OpenClickyAPIAgentTool] = [:]
@@ -129,14 +136,45 @@ final class OpenClickyAPIAgentLoop {
 
             let (assistantText, toolCalls): (String, [OpenClickyAPIAgentToolCall])
             do {
-                (assistantText, toolCalls) = try await Self.requestTurn(
-                    api: api,
-                    systemPrompt: systemPrompt,
-                    turns: turns,
-                    tools: tools,
-                    step: step
+                let currentTurns = turns
+                let turnTask = Task {
+                    try await Self.requestTurn(
+                        api: api,
+                        systemPrompt: systemPrompt,
+                        turns: currentTurns,
+                        tools: tools,
+                        step: step
+                    )
+                }
+                activeTurnTask = turnTask
+                defer { activeTurnTask = nil }
+                (assistantText, toolCalls) = try await turnTask.value
+            } catch is CancellationError {
+                OpenClickyMessageLogStore.shared.append(
+                    lane: "agent",
+                    direction: "internal",
+                    event: "api_agent_loop.cancelled",
+                    fields: ["step": step]
                 )
+                return .cancelled
+            } catch let urlError as URLError where urlError.code == .cancelled {
+                OpenClickyMessageLogStore.shared.append(
+                    lane: "agent",
+                    direction: "internal",
+                    event: "api_agent_loop.cancelled",
+                    fields: ["step": step]
+                )
+                return .cancelled
             } catch {
+                if cancelRequested {
+                    OpenClickyMessageLogStore.shared.append(
+                        lane: "agent",
+                        direction: "internal",
+                        event: "api_agent_loop.cancelled",
+                        fields: ["step": step]
+                    )
+                    return .cancelled
+                }
                 OpenClickyMessageLogStore.shared.append(
                     lane: "agent",
                     direction: "error",
@@ -144,6 +182,16 @@ final class OpenClickyAPIAgentLoop {
                     fields: ["step": step, "error": error.localizedDescription]
                 )
                 return .failed(error.localizedDescription)
+            }
+
+            if cancelRequested {
+                OpenClickyMessageLogStore.shared.append(
+                    lane: "agent",
+                    direction: "internal",
+                    event: "api_agent_loop.cancelled",
+                    fields: ["step": step]
+                )
+                return .cancelled
             }
 
             if toolCalls.isEmpty {
@@ -204,6 +252,15 @@ final class OpenClickyAPIAgentLoop {
                         "resultPreview": String(result.text.prefix(300))
                     ]
                 )
+                if cancelRequested {
+                    OpenClickyMessageLogStore.shared.append(
+                        lane: "agent",
+                        direction: "internal",
+                        event: "api_agent_loop.cancelled",
+                        fields: ["step": step]
+                    )
+                    return .cancelled
+                }
                 stepToolResults.append(
                     ToolResultItem(callID: toolCall.id, text: result.text, isError: result.isError)
                 )

@@ -91,6 +91,7 @@ final class OpenClickyWakeWordManager: NSObject, ObservableObject {
     private var hasInstalledInputTap = false
     private var sessionID = UUID()
     private var restartTask: Task<Void, Never>?
+    private var carryOverTranscript = ""
 
     func start() async {
         guard !isListening, !isStarting else { return }
@@ -100,6 +101,7 @@ final class OpenClickyWakeWordManager: NSObject, ObservableObject {
         isStarting = true
         lastErrorMessage = nil
         latestTranscript = ""
+        carryOverTranscript = ""
         let nextSessionID = UUID()
         sessionID = nextSessionID
 
@@ -157,6 +159,7 @@ final class OpenClickyWakeWordManager: NSObject, ObservableObject {
     func stop(reason: String = "stopped") {
         restartTask?.cancel()
         restartTask = nil
+        carryOverTranscript = ""
         let hadActiveSession = isListening || isStarting || recognitionTask != nil || (audioEngine?.isRunning ?? false)
         // Invalidate an in-flight async permission/start sequence before
         // changing the visible state. Without this, granting a permission
@@ -185,6 +188,11 @@ final class OpenClickyWakeWordManager: NSObject, ObservableObject {
         recognitionRequest.requiresOnDeviceRecognition = true
         recognitionRequest.addsPunctuation = false
         recognitionRequest.taskHint = .search
+        var contextualStrings: [String] = []
+        for candidate in [wakePhrase, Self.defaultWakePhrase, "Klick"] where !contextualStrings.contains(candidate) {
+            contextualStrings.append(candidate)
+        }
+        recognitionRequest.contextualStrings = contextualStrings
         self.recognitionRequest = recognitionRequest
 
         recognitionTask = speechRecognizer.recognitionTask(with: recognitionRequest) { [weak self] result, error in
@@ -222,8 +230,11 @@ final class OpenClickyWakeWordManager: NSObject, ObservableObject {
         if let result {
             let transcript = result.bestTranscription.formattedString
             latestTranscript = transcript
-            if Self.transcript(transcript, containsWakePhrase: wakePhrase) {
-                handleWakeDetected(transcript)
+            let combinedTranscript = carryOverTranscript.isEmpty
+                ? transcript
+                : carryOverTranscript + " " + transcript
+            if Self.transcript(combinedTranscript, containsWakePhrase: wakePhrase) {
+                handleWakeDetected(combinedTranscript)
                 return
             }
         }
@@ -239,8 +250,14 @@ final class OpenClickyWakeWordManager: NSObject, ObservableObject {
                     fields: ["error": message]
                 )
             }
+            let rawCarrySource = result?.bestTranscription.formattedString
+            let carrySource = (rawCarrySource?.isEmpty == false ? rawCarrySource! : latestTranscript)
+            carryOverTranscript = String(carrySource.suffix(60))
             scheduleRecognitionRestart(afterMilliseconds: 500, sessionID: sessionID)
         } else if result?.isFinal == true {
+            let rawCarrySource = result?.bestTranscription.formattedString
+            let carrySource = (rawCarrySource?.isEmpty == false ? rawCarrySource! : latestTranscript)
+            carryOverTranscript = String(carrySource.suffix(60))
             scheduleRecognitionRestart(afterMilliseconds: 200, sessionID: sessionID)
         }
     }
@@ -284,6 +301,7 @@ final class OpenClickyWakeWordManager: NSObject, ObservableObject {
         // listener before handing control back to the app.
         sessionID = UUID()
         isListening = false
+        carryOverTranscript = ""
         tearDownRecognition(cancelTask: true)
         OpenClickyMessageLogStore.shared.append(
             lane: "voice",
@@ -319,7 +337,7 @@ final class OpenClickyWakeWordManager: NSObject, ObservableObject {
     }
 
     private static func makeBestAvailableSpeechRecognizer() -> SFSpeechRecognizer? {
-        let preferredLocales = [Locale.autoupdatingCurrent, Locale(identifier: "en-US")]
+        let preferredLocales = [Locale(identifier: "en-US"), Locale.autoupdatingCurrent]
         for locale in preferredLocales {
             if let speechRecognizer = SFSpeechRecognizer(locale: locale), speechRecognizer.supportsOnDeviceRecognition {
                 return speechRecognizer
@@ -350,16 +368,90 @@ final class OpenClickyWakeWordManager: NSObject, ObservableObject {
         }
 
         if phraseNorm == normalizedForMatching(defaultWakePhrase) {
-            return transcriptNorm.contains("hey clicky")
+            if transcriptNorm.contains("hey clicky")
                 || transcriptNorm.contains("hay clicky")
                 || transcriptNorm.contains("hey cliquey")
                 || transcriptNorm.contains("hay cliquey")
                 || transcriptNorm.contains("hay klick")
                 || transcriptNorm.contains("hey click")
                 || transcriptNorm.contains("hay click")
+                || transcriptNorm.contains("hei klick")
+                || transcriptNorm.contains("hey klik") {
+                return true
+            }
+        }
+
+        guard phraseNorm.count >= 8 else { return false }
+
+        let phraseTokens = phraseNorm.split(separator: " ").map(String.init)
+        let transcriptTokens = transcriptNorm.split(separator: " ").map(String.init)
+        guard !phraseTokens.isEmpty, !transcriptTokens.isEmpty else { return false }
+
+        let phraseCompact = phraseTokens.joined()
+        let minWindowSize = max(1, phraseTokens.count - 1)
+        let maxWindowSize = phraseTokens.count + 1
+
+        for windowSize in minWindowSize...maxWindowSize where windowSize <= transcriptTokens.count {
+            for start in 0...(transcriptTokens.count - windowSize) {
+                let window = Array(transcriptTokens[start..<(start + windowSize)])
+
+                if windowSize == phraseTokens.count {
+                    var allMatchWithCloseRule = true
+                    var relaxedCount = 0
+                    var nonExactCount = 0
+
+                    for (pTok, tTok) in zip(phraseTokens, window) {
+                        if pTok == tTok {
+                            continue
+                        }
+                        nonExactCount += 1
+                        let dist = levenshteinDistance(pTok, tTok)
+                        if !(pTok.count >= 4 && dist <= 1) {
+                            allMatchWithCloseRule = false
+                        }
+                        if pTok.count >= 6 && dist <= 2 {
+                            relaxedCount += 1
+                        }
+                    }
+
+                    if allMatchWithCloseRule || (nonExactCount == 1 && relaxedCount == 1) {
+                        return true
+                    }
+                }
+
+                let windowCompact = window.joined()
+                if abs(windowCompact.count - phraseCompact.count) <= 2,
+                   levenshteinDistance(windowCompact, phraseCompact) <= 2 {
+                    return true
+                }
+            }
         }
 
         return false
+    }
+
+    private static func levenshteinDistance(_ lhs: String, _ rhs: String) -> Int {
+        let a = Array(lhs)
+        let b = Array(rhs)
+        if a.isEmpty { return b.count }
+        if b.isEmpty { return a.count }
+
+        var previous = Array(0...b.count)
+        var current = Array(repeating: 0, count: b.count + 1)
+
+        for i in 1...a.count {
+            current[0] = i
+            for j in 1...b.count {
+                let cost = a[i - 1] == b[j - 1] ? 0 : 1
+                current[j] = min(
+                    previous[j] + 1,
+                    current[j - 1] + 1,
+                    previous[j - 1] + cost
+                )
+            }
+            swap(&previous, &current)
+        }
+        return previous[b.count]
     }
 
     private func requestMicrophonePermission() async -> Bool {

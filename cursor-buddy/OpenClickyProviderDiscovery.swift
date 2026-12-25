@@ -200,6 +200,7 @@ nonisolated enum OpenClickyReasoningEffortDiscovery {
     private final class CacheBox: @unchecked Sendable {
         private let lock = NSLock()
         private var entries: [String: HTTPReasoningDiscoveryOutcome] = [:]
+        private var contextWindows: [String: Int] = [:]
 
         func value(forKey key: String) -> HTTPReasoningDiscoveryOutcome? {
             lock.lock()
@@ -213,10 +214,23 @@ nonisolated enum OpenClickyReasoningEffortDiscovery {
             entries[key] = value
         }
 
+        func contextWindow(forKey key: String) -> Int? {
+            lock.lock()
+            defer { lock.unlock() }
+            return contextWindows[key]
+        }
+
+        func setContextWindow(_ tokens: Int, forKey key: String) {
+            lock.lock()
+            defer { lock.unlock() }
+            contextWindows[key] = tokens
+        }
+
         func removeAll() {
             lock.lock()
             defer { lock.unlock() }
             entries.removeAll()
+            contextWindows.removeAll()
         }
     }
 
@@ -242,6 +256,19 @@ nonisolated enum OpenClickyReasoningEffortDiscovery {
         let trimmedModel = modelID.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedModel.isEmpty else { return nil }
         return httpCache.value(forKey: cacheKey(baseURL: baseURL, modelID: trimmedModel))
+    }
+
+    static func cachedContextWindowTokens(baseURL: URL, modelID: String) -> Int? {
+        let trimmedModel = modelID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedModel.isEmpty else { return nil }
+        return httpCache.contextWindow(forKey: cacheKey(baseURL: baseURL, modelID: trimmedModel))
+    }
+
+    static func cachedContextWindowTokens(modelID: String) -> Int? {
+        cachedContextWindowTokens(
+            baseURL: OpenAIEndpointResolver.effectiveBaseURL(workerBaseURL: ClickyCodexBackend.configuredWorkerBaseURL()),
+            modelID: modelID
+        )
     }
 
     static func clearHTTPDiscoveryCache() {
@@ -330,10 +357,96 @@ nonisolated enum OpenClickyReasoningEffortDiscovery {
                 ? .serverAnsweredWithoutLevels
                 : .levels(catalog.levels, defaultLevel: catalog.defaultLevel)
             httpCache.setValue(outcome, forKey: key)
+            if let window = parseContextWindowTokens(fromModelsPayload: data, modelID: trimmedModelID), window > 0 {
+                httpCache.setContextWindow(window, forKey: key)
+                await MainActor.run { OpenClickyModelWindowStore.shared.refresh() }
+            }
             return outcome
         } catch {
             return .serverUnreachable(error.localizedDescription)
         }
+    }
+
+    /// Fetches the model's context window from `GET {baseURL}/models` on the
+    /// shared discovery fetch and returns the cached value. Never blocks a chat
+    /// request: callers are startup / settings / endpoint-change moments only.
+    static func discoverHTTPContextWindow(
+        baseURL: URL,
+        modelID: String,
+        apiKey: String?,
+        forceRefresh: Bool = false
+    ) async -> Int? {
+        _ = await discoverHTTPReasoningEfforts(
+            baseURL: baseURL,
+            modelID: modelID,
+            apiKey: apiKey,
+            forceRefresh: forceRefresh
+        )
+        return cachedContextWindowTokens(baseURL: baseURL, modelID: modelID)
+    }
+
+    /// Parses the context window (tokens) of `modelID` from a `/v1/models` payload.
+    static func parseContextWindowTokens(fromModelsPayload data: Data, modelID: String) -> Int? {
+        let trimmedModelID = modelID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedModelID.isEmpty,
+              let json = try? JSONSerialization.jsonObject(with: data) else {
+            return nil
+        }
+
+        let entries: [[String: Any]]
+        if let dict = json as? [String: Any], let dataArray = dict["data"] as? [[String: Any]] {
+            entries = dataArray
+        } else if let dict = json as? [String: Any], let modelsArray = dict["models"] as? [[String: Any]] {
+            entries = modelsArray
+        } else if let array = json as? [[String: Any]] {
+            entries = array
+        } else {
+            return nil
+        }
+
+        func entryID(_ entry: [String: Any]) -> String? {
+            guard let raw = entry["id"] as? String else { return nil }
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }
+
+        let matched = entries.first(where: { entryID($0) == trimmedModelID })
+            ?? entries.first(where: { entryID($0)?.caseInsensitiveCompare(trimmedModelID) == .orderedSame })
+        guard let matched else { return nil }
+
+        func positiveInt(_ value: Any?) -> Int? {
+            if let number = value as? NSNumber {
+                if CFGetTypeID(number) == CFBooleanGetTypeID() { return nil }
+                let doubleValue = number.doubleValue
+                guard doubleValue.isFinite, doubleValue >= 1, doubleValue < Double(Int.max) else { return nil }
+                return Int(doubleValue)
+            }
+            if let string = value as? String {
+                let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
+                if let intValue = Int(trimmed), intValue > 0 { return intValue }
+                if let doubleValue = Double(trimmed), doubleValue.isFinite, doubleValue >= 1, doubleValue < Double(Int.max) {
+                    return Int(doubleValue)
+                }
+            }
+            return nil
+        }
+
+        let topLevelKeys = [
+            "context_length", "context_window", "contextWindow", "max_context_length",
+            "max_model_len", "max_input_tokens", "input_token_limit"
+        ]
+        for key in topLevelKeys {
+            if let tokens = positiveInt(matched[key]) { return tokens }
+        }
+        if let provider = matched["top_provider"] as? [String: Any],
+           let tokens = positiveInt(provider["context_length"]) {
+            return tokens
+        }
+        if let meta = matched["meta"] as? [String: Any],
+           let tokens = positiveInt(meta["n_ctx_train"]) {
+            return tokens
+        }
+        return nil
     }
 
     /// Parses reasoning-effort levels and optional default level for `modelID` from a `/v1/models` payload.

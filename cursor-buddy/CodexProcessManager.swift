@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 nonisolated final class CodexProcessManager: @unchecked Sendable {
@@ -266,25 +267,130 @@ nonisolated final class CodexProcessManager: @unchecked Sendable {
         }
     }
 
+    func sendTurnInterrupt(threadID: String, turnID: String) {
+        let params: [String: Any] = [
+            "threadId": threadID,
+            "turnId": turnID
+        ]
+        let sentRequestID: Int? = stateQueue.sync {
+            guard process?.isRunning == true, inputPipe != nil else { return nil }
+            let requestID = nextRequestID
+            nextRequestID += 1
+            let request = CodexRPCRequest(id: requestID, method: "turn/interrupt", params: params)
+            guard let line = try? request.encodedLine() else { return nil }
+            writeLine(line)
+            return requestID
+        }
+        if let sentRequestID {
+            OpenClickyMessageLogStore.shared.append(
+                lane: "agent",
+                direction: "outgoing",
+                event: "codex.rpc.request",
+                fields: Self.summarizedRequestFieldsForLog(
+                    id: sentRequestID,
+                    method: "turn/interrupt",
+                    params: params
+                )
+            )
+        }
+    }
+
     func stop() {
         // H5: serialize teardown with start()/writeLine on stateQueue so a
         // concurrent writeLine cannot read a half-torn inputPipe.
-        let stoppedProcess: Process? = stateQueue.sync {
+        let pidToTerminate: pid_t? = stateQueue.sync {
             outputPipe?.fileHandleForReading.readabilityHandler = nil
             errorPipe?.fileHandleForReading.readabilityHandler = nil
             inputPipe?.fileHandleForWriting.closeFile()
-            let stopped = process
-            if process?.isRunning == true {
-                process?.terminate()
+            let pid: pid_t?
+            if let runningProcess = process, runningProcess.isRunning {
+                pid = runningProcess.processIdentifier
+            } else {
+                pid = nil
             }
             process = nil
             inputPipe = nil
             outputPipe = nil
             errorPipe = nil
-            return stopped
+            return pid
         }
-        _ = stoppedProcess
+        if let pidToTerminate, pidToTerminate > 0 {
+            Self.terminateProcessTree(pid: pidToTerminate, graceSeconds: 0.5)
+        }
         failAllPendingRequests(message: "Codex app-server stopped.")
+    }
+
+    nonisolated static func terminateProcessTree(pid: pid_t, graceSeconds: Double) {
+        let selfPID = getpid()
+        guard pid > 0, pid != selfPID else { return }
+
+        DispatchQueue.global(qos: .userInitiated).async {
+            let descendants = collectDescendantPIDs(of: pid)
+            var targets: [pid_t] = []
+            var seen: Set<pid_t> = []
+            for candidate in [pid] + descendants {
+                guard candidate > 0, candidate != selfPID, seen.insert(candidate).inserted else { continue }
+                targets.append(candidate)
+            }
+            guard !targets.isEmpty else { return }
+
+            let targetPIDs = targets
+            for targetPID in targetPIDs {
+                _ = Darwin.kill(targetPID, SIGTERM)
+            }
+
+            let delay = max(0, graceSeconds)
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + delay) {
+                for targetPID in targetPIDs where Darwin.kill(targetPID, 0) == 0 {
+                    _ = Darwin.kill(targetPID, SIGKILL)
+                }
+            }
+        }
+    }
+
+    private nonisolated static func collectDescendantPIDs(of rootPID: pid_t) -> [pid_t] {
+        let process = Process()
+        let outputPipe = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/bin/ps")
+        process.arguments = ["-axo", "pid=,ppid="]
+        process.standardOutput = outputPipe
+        process.standardError = FileHandle.nullDevice
+
+        do {
+            try process.run()
+        } catch {
+            return []
+        }
+
+        let data = outputPipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+
+        guard let output = String(data: data, encoding: .utf8) else { return [] }
+
+        var childrenByParent: [pid_t: [pid_t]] = [:]
+        for line in output.split(whereSeparator: \.isNewline) {
+            let columns = line.split(whereSeparator: \.isWhitespace)
+            guard columns.count >= 2,
+                  let childPID = pid_t(columns[0]),
+                  let parentPID = pid_t(columns[1]) else {
+                continue
+            }
+            childrenByParent[parentPID, default: []].append(childPID)
+        }
+
+        var descendants: [pid_t] = []
+        var visited: Set<pid_t> = [rootPID]
+        var queue: [pid_t] = [rootPID]
+        var index = 0
+        while index < queue.count {
+            let current = queue[index]
+            index += 1
+            for child in childrenByParent[current] ?? [] where visited.insert(child).inserted {
+                descendants.append(child)
+                queue.append(child)
+            }
+        }
+        return descendants
     }
 
     deinit {

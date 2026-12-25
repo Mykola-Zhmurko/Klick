@@ -184,6 +184,16 @@ enum OpenClickyInputFocusReturn {
         app.activate(options: [.activateIgnoringOtherApps])
         returnApp = nil
         print("[OpenClicky][Input] returned focus to previous app (\(target.name))")
+        OpenClickyMessageLogStore.shared.append(
+            lane: "input",
+            direction: "internal",
+            event: "input.focus_returned_to_previous_app",
+            fields: [
+                "appName": target.name,
+                "bundleIdentifier": target.bundleIdentifier,
+                "pid": Int(target.pid)
+            ]
+        )
     }
 }
 
@@ -212,12 +222,34 @@ private final class OpenClickyDynamicNotchKitModel: ObservableObject {
         case voice(OpenClickyNotchVoicePhase)
     }
 
-    @Published var mode: Mode = .collapsed
+    @Published var mode: Mode = .collapsed {
+        didSet {
+            let wasDoingSomething = Self.isDoingSomething(mode: oldValue, hasRunningAgentWork: hasRunningAgentWork)
+            if isDoingSomething {
+                cancelIdleCollapseTimer()
+            } else if wasDoingSomething {
+                noteNotchActivity(reason: "mode_idle")
+            }
+        }
+    }
     @Published var foregroundAppIcon: NSImage?
     @Published var foregroundAppName = "Current app"
-    @Published var agentLiveActivity = OpenClickyAgentLiveActivity()
+    @Published var agentLiveActivity = OpenClickyAgentLiveActivity() {
+        didSet {
+            let wasDoingSomething = Self.isDoingSomething(mode: mode, hasRunningAgentWork: oldValue.isActive)
+            if isDoingSomething {
+                cancelIdleCollapseTimer()
+            } else if wasDoingSomething {
+                noteNotchActivity(reason: "agent_idle")
+            }
+        }
+    }
     var hasRunningAgentWork: Bool { agentLiveActivity.isActive }
     var isDoingSomething: Bool {
+        Self.isDoingSomething(mode: mode, hasRunningAgentWork: hasRunningAgentWork)
+    }
+
+    private static func isDoingSomething(mode: Mode, hasRunningAgentWork: Bool) -> Bool {
         switch mode {
         case .collapsed:
             return hasRunningAgentWork
@@ -262,20 +294,81 @@ private final class OpenClickyDynamicNotchKitModel: ObservableObject {
 
     // Notch text-input surface (shift+shift "Ask Clicky" prompt). The input row
     // lives inside the expanded notch view; these drive its draft state.
-    @Published var draftText: String = ""
-    @Published var draftAttachments: [URL] = []
-    @Published var isDropTargeted = false
-    @Published var isInputFocused = false
-    @Published var isNotchHovered = false
-    @Published var isExpanded = false
+    @Published var draftText: String = "" {
+        didSet {
+            if draftText != oldValue {
+                noteNotchActivity(reason: "draft_text")
+            }
+        }
+    }
+    @Published var draftAttachments: [URL] = [] {
+        didSet {
+            if draftAttachments != oldValue {
+                noteNotchActivity(reason: "draft_attachments")
+            }
+        }
+    }
+    @Published var isDropTargeted = false {
+        didSet {
+            guard isDropTargeted != oldValue else { return }
+            noteNotchActivity(reason: isDropTargeted ? "drop_targeted" : "drop_ended")
+        }
+    }
+    @Published var isInputFocused = false {
+        didSet {
+            if isInputFocused, !oldValue {
+                noteNotchActivity(reason: "input_focus")
+            }
+        }
+    }
+    @Published var isNotchHovered = false {
+        didSet {
+            if isNotchHovered, !oldValue {
+                noteNotchActivity(reason: "hover")
+            }
+        }
+    }
+    @Published var isExpanded = false {
+        didSet {
+            guard isExpanded != oldValue else { return }
+            if isExpanded {
+                noteNotchActivity(reason: "expanded")
+            } else {
+                cancelIdleCollapseTimer()
+            }
+        }
+    }
     /// Holds the expanded notch open while the guided tour points at its controls.
-    var keepsInputOpenForTour = false
-    @Published var contextSuggestion: OpenClickyNotchContextSuggestion?
+    var keepsInputOpenForTour = false {
+        didSet {
+            guard keepsInputOpenForTour != oldValue else { return }
+            if keepsInputOpenForTour {
+                cancelIdleCollapseTimer()
+            } else {
+                noteNotchActivity(reason: "tour_ended")
+            }
+        }
+    }
+    @Published var contextSuggestion: OpenClickyNotchContextSuggestion? {
+        didSet {
+            if contextSuggestion != nil {
+                cancelIdleCollapseTimer()
+            } else if oldValue != nil {
+                noteNotchActivity(reason: "context_suggestion_cleared")
+            }
+        }
+    }
     @Published var selectedInputMethod: OpenClickyNotchInputMethod?
     var hidesWhenClosed = false
     var onHiddenWhenClosed: (() -> Void)?
     /// Bumped to ask the expanded input row to take keyboard focus.
-    @Published var inputFocusRequest = 0
+    @Published var inputFocusRequest = 0 {
+        didSet {
+            if inputFocusRequest != oldValue {
+                noteNotchActivity(reason: "focus_request")
+            }
+        }
+    }
     /// nil means no caller wired a submit handler; the input row reports
     /// that instead of silently dropping the prompt.
     var submitText: ((String) -> Void)?
@@ -283,8 +376,58 @@ private final class OpenClickyDynamicNotchKitModel: ObservableObject {
     /// Set by the bridge; used for every explicit interaction with the input.
     var focusInput: () -> Void = {}
     /// One-line status (blocked input, voice errors) shown in the notch.
-    @Published var inlineMessage: String?
+    @Published var inlineMessage: String? {
+        didSet {
+            if inlineMessage != nil {
+                cancelIdleCollapseTimer()
+            } else if oldValue != nil {
+                noteNotchActivity(reason: "inline_message_cleared")
+            }
+        }
+    }
     private var inlineMessageClearTask: Task<Void, Never>?
+
+    private static let notchIdleCollapseNanoseconds: UInt64 = 6_000_000_000
+    private var idleCollapseTask: Task<Void, Never>?
+    private var lastActivityAt: Date = .distantPast
+    private var idleCollapseGeneration: UInt64 = 0
+
+    private var canAutoCollapseNotch: Bool {
+        isExpanded
+            && !keepsInputOpenForTour
+            && !isDoingSomething
+            && contextSuggestion == nil
+            && inlineMessage == nil
+            && !hasDraftContent
+            && !isDropTargeted
+    }
+
+    private func cancelIdleCollapseTimer() {
+        idleCollapseTask?.cancel()
+        idleCollapseTask = nil
+    }
+
+    func noteNotchActivity(reason: String) {
+        cancelIdleCollapseTimer()
+        let activityTime = Date()
+        lastActivityAt = activityTime
+        idleCollapseGeneration &+= 1
+        let generation = idleCollapseGeneration
+        guard canAutoCollapseNotch else { return }
+        idleCollapseTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: Self.notchIdleCollapseNanoseconds)
+            guard !Task.isCancelled, let self else { return }
+            guard self.idleCollapseGeneration == generation,
+                  self.lastActivityAt == activityTime,
+                  self.canAutoCollapseNotch else {
+                return
+            }
+            self.idleCollapseTask = nil
+            print("[OpenClicky][Notch] idle auto-collapse after 6s (reason: \(reason))")
+            self.isInputFocused = false
+            self.closeNotch()
+        }
+    }
 
     var hasDraftContent: Bool {
         !draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !draftAttachments.isEmpty
@@ -630,6 +773,11 @@ final class OpenClickyDynamicNotchKitBridge {
     private var targetScreen: NSScreen?
     private var presentationState: PresentationState = .hidden
     private var presentationScreenID: CGDirectDisplayID?
+    private var notchClickOutsideGlobalMonitor: Any?
+    private var notchClickOutsideLocalMonitor: Any?
+
+    var notchWindow: NSWindow? { notch.windowController?.window }
+    var isNotchWindowVisible: Bool { notch.windowController?.window?.isVisible == true }
     private lazy var notch: DynamicNotch<OpenClickyDynamicNotchKitExpandedView, OpenClickyDynamicNotchKitCompactLeadingView, OpenClickyDynamicNotchKitCompactTrailingView> = {
         let notch = DynamicNotch(
             // Visual highlight only on hover: omit `.hapticFeedback` (which
@@ -741,6 +889,29 @@ final class OpenClickyDynamicNotchKitBridge {
         }
     }
 
+    /// The library keeps its own state (.compact/.expanded) and returns early
+    /// when that state already matches, so a window that was ordered out or
+    /// moved to another screen can never come back through compact()/expand().
+    /// Repair that here before applying a presentation.
+    private func repairPresentationIfWindowBroken(expected: PresentationState, on screen: NSScreen) async {
+        guard presentationState == expected else { return }
+        guard let window = notch.windowController?.window else {
+            presentationState = .hidden
+            presentationScreenID = nil
+            return
+        }
+        let onExpectedScreen = window.screen?.displayID == screen.displayID
+        if !window.isVisible, onExpectedScreen {
+            window.alphaValue = 1
+            window.orderFrontRegardless()
+            return
+        }
+        guard !window.isVisible || !onExpectedScreen else { return }
+        await hideNotchBounded()
+        presentationState = .hidden
+        presentationScreenID = nil
+    }
+
     private func prepareNotchForPresentation(on screen: NSScreen) async {
         targetScreen = screen
         if let currentScreen = notch.windowController?.window?.screen,
@@ -755,8 +926,47 @@ final class OpenClickyDynamicNotchKitBridge {
         presentationState != state || presentationScreenID != screen.displayID
     }
 
+    private func installNotchClickOutsideMonitors() {
+        removeNotchClickOutsideMonitors()
+        notchClickOutsideGlobalMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.handleNotchClickOutside()
+            }
+        }
+        notchClickOutsideLocalMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+            Task { @MainActor [weak self] in
+                self?.handleNotchClickOutside()
+            }
+            return event
+        }
+    }
+
+    private func removeNotchClickOutsideMonitors() {
+        if let monitor = notchClickOutsideGlobalMonitor {
+            NSEvent.removeMonitor(monitor)
+            notchClickOutsideGlobalMonitor = nil
+        }
+        if let monitor = notchClickOutsideLocalMonitor {
+            NSEvent.removeMonitor(monitor)
+            notchClickOutsideLocalMonitor = nil
+        }
+    }
+
+    private func handleNotchClickOutside() {
+        guard model.isExpanded else { return }
+        if KlickTourOverlayWindowManager.shared.isShowing { return }
+        if model.keepsInputOpenForTour { return }
+        guard let window = notch.windowController?.window, window.isVisible else { return }
+        let clickLocation = NSEvent.mouseLocation
+        if window.frame.contains(clickLocation) { return }
+        print("[OpenClicky][Notch] outside click closes expanded notch")
+        model.closeNotch()
+    }
+
     private func expandNotch(on screen: NSScreen) async {
         await prepareNotchForPresentation(on: screen)
+        await repairPresentationIfWindowBroken(expected: .expanded, on: screen)
+        installNotchClickOutsideMonitors()
         guard shouldApplyPresentation(.expanded, on: screen) else { return }
         await notch.expand(on: screen)
         presentationState = .expanded
@@ -764,7 +974,9 @@ final class OpenClickyDynamicNotchKitBridge {
     }
 
     private func compactNotch(on screen: NSScreen) async {
+        removeNotchClickOutsideMonitors()
         await prepareNotchForPresentation(on: screen)
+        await repairPresentationIfWindowBroken(expected: .compact, on: screen)
         guard shouldApplyPresentation(.compact, on: screen) else { return }
         await notch.compact(on: screen)
         presentationState = .compact
@@ -939,6 +1151,7 @@ final class OpenClickyDynamicNotchKitBridge {
     }
 
     private func hideNotchIfNeeded() async {
+        removeNotchClickOutsideMonitors()
         guard presentationState != .hidden || notch.windowController?.window?.isVisible == true else { return }
         await hideNotchBounded()
         presentationState = .hidden
@@ -1117,6 +1330,13 @@ private struct OpenClickyDynamicNotchKitExpandedView: View {
             // update pass.
             DispatchQueue.main.async {
                 model.isNotchHovered = isHovering
+            }
+        }
+        .onContinuousHover { phase in
+            if case .active = phase {
+                DispatchQueue.main.async {
+                    model.noteNotchActivity(reason: "pointer")
+                }
             }
         }
         .onDrop(
@@ -1362,11 +1582,6 @@ private struct OpenClickyDynamicNotchKitInputRow: View {
                 isTargeted: $model.isDropTargeted,
                 perform: model.acceptDroppedAttachmentProviders
             )
-
-            Text("Shift + Enter: new line")
-                .clickyInterfaceFont(size: 10, weight: .medium)
-                .foregroundStyle(primaryTextColor.opacity(0.55))
-                .allowsHitTesting(false)
         }
         .onChange(of: model.inputFocusRequest) { _, _ in
             fieldFocused = true

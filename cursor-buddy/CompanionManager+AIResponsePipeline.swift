@@ -30,6 +30,7 @@ extension CompanionManager {
     func sendTranscriptToClaudeWithScreenshot(transcript: String) {
         rememberMainConversationUserPrompt(transcript, source: "voice_response")
         interruptCurrentVoiceResponse()
+        voiceState = .processing
         let timing = activeRequestTiming
         let plannedVoiceAnalysisModelID: String? = {
             let selectedVoiceResponseModel = OpenClickyModelCatalog.voiceResponseModel(withID: selectedModel)
@@ -1224,7 +1225,7 @@ extension CompanionManager {
             ? OpenClickyModelCatalog.voiceAnalysisModel(withID: requestedModelID)
             : OpenClickyModelCatalog.voiceResponseModel(withID: requestedModelID)
         applyVoiceResponseModelSettings(selectedVoiceResponseModel)
-        let contextWindow = OpenClickyModelCatalog.contextWindowTokens(forModelID: selectedVoiceResponseModel.id)
+        let contextWindow = OpenClickyModelCatalog.resolvedContextWindowTokens(forModelID: selectedVoiceResponseModel.id)
         if recordContextUsage {
             let historyCharacters = conversationHistory.reduce(0) {
                 $0 + $1.userPlaceholder.count + $1.assistantResponse.count

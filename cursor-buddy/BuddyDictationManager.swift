@@ -1124,9 +1124,9 @@ final class BuddyDictationManager: NSObject, ObservableObject {
             return
         }
 
-        if Date().timeIntervalSince(silenceStartedAt) >= 1.0 {
+        if Date().timeIntervalSince(silenceStartedAt) >= 2.0 {
             logDictationEvent("voice.dictation.silence_auto_stop", fields: [
-                "silenceSeconds": 1.0,
+                "silenceSeconds": 2.0,
                 "level": Double(level),
                 "speechThreshold": Double(speechThreshold),
                 "recordingDurationMs": Self.elapsedMilliseconds(since: activeDictationRecordingStartedAt)

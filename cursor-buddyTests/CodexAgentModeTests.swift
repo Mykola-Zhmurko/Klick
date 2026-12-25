@@ -6,26 +6,28 @@ import Testing
 struct CodexAgentModeTests {
     @Test func contextOnlySessionDoesNotAutoResumeAfterRelaunch() {
         let session = CodexAgentSession(title: "Screen Context Use")
-        session.restoreInterruptedRelaunchState(
+        session.restoreArchivedState(
             entries: [CodexTranscriptEntry(role: .user, text: "using the current screen as context")],
             activeThreadID: "thread-before-relaunch",
-            lastSubmittedPrompt: "using the current screen as context",
-            canResume: true
+            lastSubmittedPrompt: "using the current screen as context"
         )
 
-        #expect(!session.canResumeAfterRelaunch)
         #expect(!session.isRelaunchResumeCandidate)
 
         let actionableSession = CodexAgentSession(title: "Screen Fix")
-        actionableSession.restoreInterruptedRelaunchState(
+        actionableSession.restoreArchivedState(
             entries: [CodexTranscriptEntry(role: .user, text: "Use the current screen as context and fix the visible warning")],
             activeThreadID: "actionable-thread-before-relaunch",
-            lastSubmittedPrompt: "Use the current screen as context and fix the visible warning",
-            canResume: true
+            lastSubmittedPrompt: "Use the current screen as context and fix the visible warning"
         )
 
-        #expect(actionableSession.canResumeAfterRelaunch)
         #expect(actionableSession.isRelaunchResumeCandidate)
+
+        actionableSession.appendInterruptedTaskNoticeAfterRelaunch()
+
+        #expect(actionableSession.entries.last?.role == .assistant)
+        #expect(actionableSession.entries.last?.text == "This task was interrupted because Klick was closed before I could finish it. Send it again to continue where I left off.")
+        #expect(!actionableSession.isRelaunchResumeCandidate)
     }
 
     @Test func codexConfigRendersOpenAIResponsesContract() throws {

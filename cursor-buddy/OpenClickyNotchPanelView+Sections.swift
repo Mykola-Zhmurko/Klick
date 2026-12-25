@@ -68,7 +68,7 @@ extension OpenClickyNotchPanelView {
             quickPromptField
                 .klickTourAnchor(.panelInput)
 
-            FullScreenContextMeterView(session: companionManager.codexAgentSession)
+            FullScreenContextMeterView(companionManager: companionManager)
                 .padding(.trailing, -10)
         }
         .padding(.vertical, 10)
@@ -172,6 +172,11 @@ extension OpenClickyNotchPanelView {
             guard quickPromptMode == .chat else { return }
             syncCompactChatVisibility()
             notifyPanelSizeChanged()
+        }
+        .onChange(of: companionManager.pendingChatQuoteExcerpt) { newValue in
+            if newValue == nil, quotedChatExcerpt != nil {
+                quotedChatExcerpt = nil
+            }
         }
         .onChange(of: companionManager.codexAgentSession.isTurnActiveForChatQueue) {
             guard quickPromptMode == .chat else { return }
@@ -900,15 +905,6 @@ extension OpenClickyNotchPanelView {
         }
     }
 
-    private func resumeAgentSessionAfterRelaunch(_ session: CodexAgentSession) {
-        withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
-            companionManager.selectCodexAgentSession(session.id)
-            expandedAgentSessionID = session.id
-            session.resumeInterruptedTaskAfterRelaunch()
-            notifyPanelSizeChanged()
-        }
-    }
-
     private func agentUtilityIconButton(systemImageName: String, accessibilityLabel: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: systemImageName)
@@ -929,7 +925,7 @@ extension OpenClickyNotchPanelView {
                 OpenClickyNotchEmptyState(
                     systemImageName: "point.3.connected.trianglepath.dotted",
                     title: "Connections",
-                    subtitle: "Use Agent Mode skills for Notion, GitHub, mail, browser, files, and app workflows. No hosted sync required."
+                    subtitle: "Voice, agents, Google, automations and skills: everything Klick can connect to. Tap a row to open its settings."
                 )
                 skillDiscoveryPanel
                 VStack(spacing: 7) {
@@ -957,7 +953,7 @@ extension OpenClickyNotchPanelView {
                     .font(panelUIFont(size: 15, weight: .black))
                     .foregroundColor(DS.Colors.accentText)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("App skill discovery")
+                    Text("Skill discovery")
                         .font(panelUIFont(size: 12, weight: .heavy))
                         .foregroundColor(DS.Colors.textPrimary)
                     Text(skillDiscoveryStatusText)
@@ -969,16 +965,21 @@ extension OpenClickyNotchPanelView {
             }
 
             HStack(spacing: 8) {
-                secondaryActionButton(title: "Run now", systemImageName: "play.fill") {
+                secondaryActionButton(title: "Search now", systemImageName: "play.fill") {
                     runSkillDiscoveryNow()
                 }
                 .disabled(isAPIMode)
                 .opacity(isAPIMode ? 0.4 : 1)
-                .help(isAPIMode ? OpenClickyHarnessAccess.harnessOnlyMessage : "Run skill discovery now")
-                secondaryActionButton(title: "Open skills", systemImageName: "folder.fill") {
+                .help(isAPIMode ? OpenClickyHarnessAccess.harnessOnlyMessage : "Look for new skill suggestions now")
+                secondaryActionButton(title: "Open skills folder", systemImageName: "folder.fill") {
                     NSWorkspace.shared.open(companionManager.codexHomeManager.learnedSkillsDirectory)
                 }
             }
+
+            Text("Skills Klick found for the apps you use. Connect or Install starts an agent that uses or sets up the skill.")
+                .font(panelUIFont(size: 10, weight: .medium))
+                .foregroundColor(DS.Colors.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
 
             if isAPIMode {
                 Text(OpenClickyHarnessAccess.harnessOnlyMessage)
@@ -989,7 +990,7 @@ extension OpenClickyNotchPanelView {
             }
 
             if skillDiscoveryStore.suggestions.isEmpty {
-                Text("Klick will populate this with local and online skill matches after the scheduled pass runs.")
+                Text("Skills Klick finds appear here after the next search.")
                     .font(panelUIFont(size: 10, weight: .medium))
                     .foregroundColor(DS.Colors.textSecondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -1010,16 +1011,16 @@ extension OpenClickyNotchPanelView {
 
     private var skillDiscoveryStatusText: String {
         guard let automation = automationStore.skillDiscoveryAutomation else {
-            return "Preconfigured schedule will be added automatically."
+            return "No schedule yet — Klick adds one automatically."
         }
-        let enabled = automation.enabled ? "enabled" : "paused"
+        let state = automation.enabled ? "On" : "Paused"
         if let appName = skillDiscoveryStore.activeApplicationName, !appName.isEmpty {
-            return "\(enabled) · tuned for \(appName)"
+            return "\(state) · looks for skills for \(appName)"
         }
         if let next = automation.nextRun, automation.enabled {
-            return "\(enabled) · next \(next.formatted(.dateTime.weekday().hour().minute()))"
+            return "\(state) · next search \(next.formatted(.dateTime.weekday().hour().minute()))"
         }
-        return "\(enabled) · \(automation.schedule.displayString)"
+        return "\(state) · \(automation.schedule.displayString)"
     }
 
     private func skillDiscoverySuggestionRow(_ suggestion: OpenClickySkillDiscoverySuggestion) -> some View {
@@ -1435,6 +1436,7 @@ extension OpenClickyNotchPanelView {
         } else {
             quotedChatExcerpt = trimmed
         }
+        companionManager.pendingChatQuoteExcerpt = quotedChatExcerpt
         if !isCompactChatExpanded {
             withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
                 isCompactChatExpanded = true
@@ -1458,7 +1460,7 @@ extension OpenClickyNotchPanelView {
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
             Button {
-                quotedChatExcerpt = nil
+                clearHomeChatQuote()
                 notifyPanelSizeChanged()
             } label: {
                 Image(systemName: "xmark")
@@ -1489,6 +1491,11 @@ extension OpenClickyNotchPanelView {
             return quotedLines
         }
         return "\(quotedLines)\n\n\(prompt)"
+    }
+
+    private func clearHomeChatQuote() {
+        quotedChatExcerpt = nil
+        companionManager.pendingChatQuoteExcerpt = nil
     }
 
     func compactChatDisplayText(from rawText: String) -> String {
@@ -1796,10 +1803,9 @@ extension OpenClickyNotchPanelView {
         let isExpanded = expandedAgentSessionID == session.id
         let isArchived = companionManager.archivedSessionIDs.contains(session.id)
         let isRunning = isAgentSessionRunning(session)
-        let canResume = !isArchived && session.canResumeAfterRelaunch
         let canStop = !isArchived && isRunning
-        let canArchive = !isArchived && !isRunning && !canResume
-        let showsTerminalControl = canResume || canStop || canArchive || isArchived
+        let canArchive = !isArchived && !isRunning
+        let showsTerminalControl = canStop || canArchive || isArchived
         return VStack(spacing: 0) {
             HStack(spacing: 6) {
                 Button {
@@ -1863,15 +1869,6 @@ extension OpenClickyNotchPanelView {
                         foregroundColor: DS.Colors.destructiveText
                     ) {
                         pendingStopAgentSessionID = session.id
-                    }
-                } else if canResume {
-                    agentArchiveButton(
-                        systemImageName: "play.circle.fill",
-                        accessibilityLabel: "Resume task \(session.title)",
-                        helpText: "Resume this unfinished Klick task",
-                        foregroundColor: DS.Colors.warning
-                    ) {
-                        resumeAgentSessionAfterRelaunch(session)
                     }
                 } else if isArchived {
                     agentArchiveButton(
@@ -1972,22 +1969,6 @@ extension OpenClickyNotchPanelView {
                                 .id("\(session.id.uuidString)-agent-status")
                         }
 
-                        if session.canResumeAfterRelaunch {
-                            Button {
-                                resumeAgentSessionAfterRelaunch(session)
-                            } label: {
-                                Label("Resume task", systemImage: "arrow.clockwise.circle.fill")
-                                    .font(panelUIFont(size: 11, weight: .heavy))
-                                    .foregroundColor(DS.Colors.textOnAccent)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 7)
-                                    .background(Capsule(style: .continuous).fill(DS.Colors.accent))
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("Resume Klick task after relaunch")
-                            .help("Resume this unfinished Klick task after relaunch")
-                            .id("\(session.id.uuidString)-resume-task")
-                        }
                     }
                     .padding(9)
                 }
@@ -2381,7 +2362,7 @@ extension OpenClickyNotchPanelView {
         quickPrompt = ""
         quickPromptAttachments.removeAll()
         quickPromptDroppedPathFragments.removeAll()
-        quotedChatExcerpt = nil
+        clearHomeChatQuote()
         if attachments.isEmpty {
             companionManager.submitTextPrompt(outgoingPrompt)
         } else {
@@ -2396,7 +2377,12 @@ extension OpenClickyNotchPanelView {
 
     private func submitQuickPromptFromKeyboard() {
         guard shouldAcceptKeyboardSubmit() else { return }
-        submitQuickPrompt()
+        // SwiftUI key/submit handlers run inside a view update; publishing
+        // @Published state there warns ("Publishing changes from within view
+        // updates"), so submit on the next main-queue turn.
+        DispatchQueue.main.async {
+            submitQuickPrompt()
+        }
     }
 
     private func submitQuickPrompt() {
@@ -2422,7 +2408,7 @@ extension OpenClickyNotchPanelView {
         quickPrompt = ""
         quickPromptAttachments.removeAll()
         quickPromptDroppedPathFragments.removeAll()
-        quotedChatExcerpt = nil
+        clearHomeChatQuote()
         withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
             isCompactChatExpanded = true
         }
@@ -2446,7 +2432,7 @@ extension OpenClickyNotchPanelView {
         quickPrompt = ""
         quickPromptAttachments.removeAll()
         quickPromptDroppedPathFragments.removeAll()
-        quotedChatExcerpt = nil
+        clearHomeChatQuote()
         companionManager.submitNewAgentTaskFromUI(
             promptWithAttachments(outgoingPrompt, attachments: attachments),
             source: "open_clicky_panel_agent"
@@ -2844,13 +2830,10 @@ extension OpenClickyNotchPanelView {
     }
 
     private func agentStatusLabel(for session: CodexAgentSession) -> String {
-        session.canResumeAfterRelaunch ? "Resume" : session.status.label
+        session.status.label
     }
 
     private func agentStatusColor(for session: CodexAgentSession) -> Color {
-        if session.canResumeAfterRelaunch {
-            return .orange
-        }
         return agentStatusColor(session.status)
     }
 
@@ -2871,12 +2854,18 @@ extension OpenClickyNotchPanelView {
 }
 
 private struct FullScreenContextMeterView: View {
-    @ObservedObject var session: CodexAgentSession
+    @ObservedObject var companionManager: CompanionManager
+    @ObservedObject private var contextStore = OpenClickyContextUsageStore.shared
+    @ObservedObject private var windowStore = OpenClickyModelWindowStore.shared
 
     var body: some View {
+        let _ = windowStore.revision
         OpenClickyContextIndicatorView(
-            usage: session.contextUsage,
-            models: OpenClickyActiveModels.labels(sessionModel: session.model)
+            usage: contextStore.ask,
+            models: OpenClickyActiveModels.labels(
+                sessionModel: companionManager.resolvedVoiceResponseModelID(for: companionManager.selectedModel)
+            ),
+            contextWindowTokens: OpenClickyModelCatalog.resolvedContextWindowTokens(forModelID: companionManager.selectedModel)
         )
     }
 }

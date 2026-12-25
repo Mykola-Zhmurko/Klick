@@ -238,46 +238,70 @@ struct OpenClickyContextIndicatorView: View {
     let usage: OpenClickyContextUsage?
     var textColor: Color = DS.Colors.textSecondary
     var models: [String] = []
+    var contextWindowTokens: Int = 0
+
+    private var windowTokens: Int {
+        if let usage, usage.maxTokens > 0 { return usage.maxTokens }
+        return contextWindowTokens
+    }
+
+    private var modelLineText: String {
+        let modelPart = models.joined(separator: " · ")
+        guard windowTokens > 0 else { return modelPart }
+        let contextPart = "\(Self.compactTokens(windowTokens)) context"
+        return modelPart.isEmpty ? contextPart : "\(modelPart) · \(contextPart)"
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            if let usage, usage.maxTokens > 0 {
-                HStack(spacing: 8) {
-                    Capsule()
-                        .fill(tint(usage.percent).opacity(0.22))
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 5)
-                        .overlay(alignment: .leading) {
-                            GeometryReader { geometry in
-                                Capsule()
-                                    .fill(tint(usage.percent))
-                                    .frame(width: max(2, geometry.size.width * CGFloat(usage.percent) / 100))
-                            }
-                        }
-                    Text(usageLabel(usage))
-                        .clickyInterfaceFont(size: 10, weight: .semibold)
-                        .monospacedDigit()
-                        .foregroundStyle(textColor)
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+        if let usage, usage.maxTokens > 0 {
+            meterRow(validUsage: usage)
                 .help(helpText(usage))
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(helpText(usage))
-            }
+        } else {
+            meterRow(validUsage: nil)
+        }
+    }
 
-            if !models.isEmpty {
-                Text(models.joined(separator: " · "))
+    private func meterRow(validUsage: OpenClickyContextUsage?) -> some View {
+        HStack(alignment: .center, spacing: 8) {
+            if !models.isEmpty || windowTokens > 0 {
+                Text(modelLineText)
                     .clickyInterfaceFont(size: 10, weight: .medium)
                     .monospacedDigit()
                     .foregroundStyle(textColor)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                    .frame(maxWidth: .infinity, alignment: .leading)
                     .allowsHitTesting(false)
             }
+
+            if let validUsage {
+                Capsule()
+                    .fill(tint(validUsage.percent).opacity(0.22))
+                    .frame(minWidth: 60, maxWidth: .infinity)
+                    .frame(height: 5)
+                    .overlay(alignment: .leading) {
+                        GeometryReader { geometry in
+                            Capsule()
+                                .fill(tint(validUsage.percent))
+                                .frame(width: max(2, geometry.size.width * CGFloat(validUsage.percent) / 100))
+                        }
+                    }
+
+                Text(usageLabel(validUsage))
+                    .clickyInterfaceFont(size: 10, weight: .semibold)
+                    .monospacedDigit()
+                    .foregroundStyle(textColor)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+            } else {
+                Capsule()
+                    .fill(textColor.opacity(0.18))
+                    .frame(minWidth: 60, maxWidth: .infinity)
+                    .frame(height: 5)
+            }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func tint(_ percent: Int) -> Color {
@@ -315,25 +339,33 @@ enum OpenClickyActiveModels {
             result.append(trimmed)
         }
 
+        let catalog = OpenClickyModelCatalog.voiceResponseModels
+            + OpenClickyModelCatalog.speechModels
+            + OpenClickyModelCatalog.codexActionsModels
+
+        let resolvedID: String
         if let sessionModel {
             let trimmedSessionModel = sessionModel.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmedSessionModel.isEmpty {
                 let normalized = OpenClickyModelCatalog.normalizedModelID(trimmedSessionModel)
-                let catalog = OpenClickyModelCatalog.voiceResponseModels
-                    + OpenClickyModelCatalog.speechModels
-                    + OpenClickyModelCatalog.codexActionsModels
-                let resolvedLabel = catalog.first(where: { $0.id == normalized })?.label ?? trimmedSessionModel
-                appendUnique(resolvedLabel)
+                if catalog.contains(where: { $0.id == normalized }) {
+                    resolvedID = resolvedModelID(forCatalogModelID: normalized)
+                } else {
+                    resolvedID = normalized
+                }
             } else {
                 let selectedID = UserDefaults.standard.string(forKey: "selectedVoiceResponseModel")
                     ?? OpenClickyModelCatalog.defaultVoiceResponseModelID
-                appendUnique(OpenClickyModelCatalog.voiceResponseModel(withID: selectedID).label)
+                resolvedID = resolvedModelID(forCatalogModelID: selectedID)
             }
         } else {
             let selectedID = UserDefaults.standard.string(forKey: "selectedVoiceResponseModel")
                 ?? OpenClickyModelCatalog.defaultVoiceResponseModelID
-            appendUnique(OpenClickyModelCatalog.voiceResponseModel(withID: selectedID).label)
+            resolvedID = resolvedModelID(forCatalogModelID: selectedID)
         }
+
+        let resolvedLabel = catalog.first(where: { $0.id == resolvedID })?.label ?? resolvedID
+        appendUnique(resolvedLabel)
 
         if let ttsProvider = OpenClickyTTSProvider(rawValue: AppBundleConfiguration.ttsProviderRaw()),
            ttsProvider == .localMLXAudio || ttsProvider == .localEndpoint {
@@ -352,6 +384,31 @@ enum OpenClickyActiveModels {
         }
 
         return result
+    }
+
+    private static var shouldBypassOpenAIRealtime: Bool {
+        if OpenAIEndpointResolver.usesCustomBaseURL() {
+            return true
+        }
+        switch OpenClickyTTSProvider.resolve(AppBundleConfiguration.ttsProviderRaw()) {
+        case .systemVoice, .localMLXAudio:
+            return true
+        case .mainModel:
+            return CompanionManager.isMainModelLocal()
+        default:
+            return false
+        }
+    }
+
+    private static func resolvedModelID(forCatalogModelID catalogModelID: String) -> String {
+        let option = OpenClickyModelCatalog.voiceResponseModel(withID: catalogModelID)
+        if (option.provider == .openAI || option.provider == .codex), !OpenClickyModelCatalog.isSpeechModelID(option.id) {
+            return OpenAIEndpointResolver.resolve(modelID: option.id).modelID
+        }
+        if option.provider == .openAI, OpenClickyModelCatalog.isSpeechModelID(option.id), shouldBypassOpenAIRealtime {
+            return OpenAIEndpointResolver.resolve(modelID: OpenClickyModelCatalog.voiceAnalysisModel(withID: option.id).id).modelID
+        }
+        return option.id
     }
 
     private static func hasPiperBinary() -> Bool {

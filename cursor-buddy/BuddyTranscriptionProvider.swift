@@ -178,6 +178,14 @@ enum BuddyTranscriptionProviderFactory {
         return OpenClickyModelCatalog.voiceResponseModel(withID: selectedModelID).provider == .openAI
     }
 
+    /// True when the main model is a cloud model that can actually transcribe
+    /// audio (an OpenAI-compatible speech model). A generic text model chosen as
+    /// "Main model" has no speech input, so listening falls back to Mac speech
+    /// instead of a slow `/v1/responses` round-trip through the text model.
+    private static var isMainModelCloudSpeechCapable: Bool {
+        isMainModelOpenAICompatible && OpenClickyModelCatalog.isSpeechModelID(mainCloudModelID)
+    }
+
     private static func resolveProviderSelection(preferredProvider: BuddyTranscriptionProviderID? = nil) -> ProviderSelection {
         Task { @MainActor in
             OpenClickyLocalVoiceAvailability.shared.refreshIfStale()
@@ -205,8 +213,8 @@ enum BuddyTranscriptionProviderFactory {
             let trimmedCloudSTTModelID = AppBundleConfiguration.cloudSTTModelID()?
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             let cloudSTTModelID = (trimmedCloudSTTModelID?.isEmpty == false) ? trimmedCloudSTTModelID : nil
-            if cloudSTTModelID == nil,
-               CompanionManager.isMainModelLocal() || !Self.isMainModelOpenAICompatible {
+            if cloudSTTModelID == nil, CompanionManager.isMainModelLocal() {
+                // No cloud main model to ask: Mac speech is the only listener left.
                 return ProviderSelection(
                     requestedProviderID: .cloud,
                     displayedProviderID: .cloud,
@@ -276,13 +284,8 @@ enum BuddyTranscriptionProviderFactory {
                     requiresLocalServer: false
                 )
             } else {
-                guard Self.isMainModelOpenAICompatible else {
-                    return ProviderSelection(
-                        requestedProviderID: .mainModel,
-                        displayedProviderID: .mainModel,
-                        provider: AppleSpeechTranscriptionProvider()
-                    )
-                }
+                // The Cloud main model listens itself (audio via /v1/responses,
+                // verified working with meta/muse-ember-1.1 on OpenRouter).
                 let mainAPIKey = ClickyCodexBackend.isLoopbackBaseURL(mainEndpoint.baseURL)
                     ? nil
                     : AppBundleConfiguration.openAIAPIKey()

@@ -22,7 +22,7 @@ class ClaudeAPI {
     }
 
     private static let tlsWarmupGate = TLSWarmupGate()
-    private static let answerRequestTimeout: TimeInterval = 20
+    private static let answerRequestTimeout: TimeInterval = 3600
 
     private var apiKey: String?
     private let apiURL: URL
@@ -42,7 +42,7 @@ class ClaudeAPI {
         // Disable URL/cookie caching to avoid storing responses or credentials on disk.
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = Self.answerRequestTimeout
-        config.timeoutIntervalForResource = 300
+        config.timeoutIntervalForResource = 3600
         config.waitsForConnectivity = true
         config.urlCache = nil
         config.httpCookieStorage = nil
