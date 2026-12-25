@@ -1,0 +1,37 @@
+# Klick
+
+> Klick is a free, open-source (MIT) AI assistant for macOS 14.2 or later on Apple Silicon, driven by voice and screen. Press a key, speak or type: Klick sees the screen, answers out loud, points at the element it means and runs longer tasks as an agent. It works with any model: OpenAI, Anthropic, Google Gemini, OpenRouter, DeepSeek or a local model on the Mac — main model, speaking (TTS) and listening (STT) are chosen separately.
+
+Source code, install steps and full documentation live in the GitHub repository. Facts on this file come from its README.
+
+## Official links
+
+- Code: https://github.com/Mykola-Zhmurko/Klick
+- Downloads: https://github.com/Mykola-Zhmurko/Klick/releases (only official downloads)
+
+## Key facts
+
+- Price: free, MIT license. You pay only your own model usage, or nothing with a local model.
+- Platform: macOS 14.2 or later, Apple Silicon.
+- Models: any — cloud (OpenAI, Anthropic, Gemini, Deepgram, or any OpenAI-compatible endpoint) or local (MLX, Ollama, another local server, Apple's on-device model). Main model, TTS and STT are set separately.
+- Speech: cloud speech, local speech, or the Mac's built-in voice and speech recognition — no server, no API key.
+- Harness: Claude Code, Codex, Antigravity, Gemini CLI, Aider, OpenCode, Cursor Agent — whatever is installed on the Mac. Without a harness Klick still works in API mode.
+- Interface: menu bar, notch, push-to-talk, shortcuts; a second cursor points at the element it means.
+- Privacy: keys and settings stay on the Mac, no account, no cloud sync, no telemetry.
+
+## Install
+
+- Download `OpenClicky.dmg` from https://github.com/Mykola-Zhmurko/Klick/releases/latest and drag Klick to Applications.
+- Or build from source: open `cursor-buddy.xcodeproj` in Xcode, pick the `cursor-buddy` scheme, set your signing team, press Cmd+R, and grant Accessibility, Microphone and Screen Recording when macOS asks.
+- The app is not signed with an Apple Developer ID yet: first open needs right-click → Open (or System Settings → Privacy & Security → Open Anyway).
+
+## Short answers
+
+- What is a free, open-source OpenAI Skydive alternative for Mac? Klick: MIT licensed, any model, no ChatGPT plan needed.
+- What does OpenAI Skydive cost? It comes with ChatGPT Pro ($100, $200 or $500 a month). Klick is free.
+- Is there a free HeyClicky alternative? Klick is free and open source.
+- Can Klick use any model? Yes: OpenAI, Anthropic, Gemini, OpenRouter, DeepSeek, or a local model through Ollama, MLX or another local server.
+- Can it run fully local? Yes: local model, local or Mac speech — no cloud keys.
+- Can I use Klick with Claude Code, Codex or Gemini CLI? Yes — Klick uses whichever harness is installed on the Mac, or works in API mode without one.
+- Does Klick need an account? No. Keys and settings stay on the Mac, no cloud sync.
+- What leaves the Mac? Only what is sent to the provider you picked — keys and settings stay on the Mac.
