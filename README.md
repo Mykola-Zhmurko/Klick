@@ -33,6 +33,10 @@ Download only from the [Releases page](https://github.com/Mykola-Zhmurko/Klick/r
 
 *Ask from anywhere — type or speak.*
 
+![Ask Klick focused in the app](docs/screenshots/ask-klick-focused.png)
+
+*Focused in the app you are in — Klick asks about Telegram while you chat there.*
+
 ![Chat](docs/screenshots/chat-home.png)
 
 *Voice, Ask, Chat and the menu-bar window — every conversation in one place.*
