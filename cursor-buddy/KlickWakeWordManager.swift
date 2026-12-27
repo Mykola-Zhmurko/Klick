@@ -49,6 +49,13 @@ enum KlickVoiceActivationMode: String, CaseIterable, Identifiable {
 @MainActor
 final class KlickWakeWordManager: NSObject, ObservableObject {
     static let defaultWakePhrase = "Hey Klick"
+    static weak var shared: KlickWakeWordManager?
+    private static let playbackFormat = AVAudioFormat(
+        commonFormat: .pcmFormatFloat32,
+        sampleRate: 24_000,
+        channels: 1,
+        interleaved: false
+    )
 
     @Published private(set) var wakePhrase: String = KlickWakeWordManager.storedWakePhrase()
     @Published private(set) var isListening = false
@@ -86,12 +93,106 @@ final class KlickWakeWordManager: NSObject, ObservableObject {
     var onWakeWordDetected: ((String) -> Void)?
 
     private var audioEngine: AVAudioEngine?
+    private var playbackNode: AVAudioPlayerNode?
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
     private var recognitionTask: SFSpeechRecognitionTask?
+    private let requestBox = WakeRecognitionRequestBox()
     private var hasInstalledInputTap = false
     private var sessionID = UUID()
     private var restartTask: Task<Void, Never>?
     private var carryOverTranscript = ""
+    private var wakePlaybackGeneration: UInt64 = 0
+
+    override init() {
+        super.init()
+        Self.shared = self
+    }
+
+    var isVoiceProcessingActive: Bool {
+        audioEngine?.isRunning == true && audioEngine?.inputNode.isVoiceProcessingEnabled == true
+    }
+
+    var isWakePlaybackActive: Bool {
+        playbackNode?.engine != nil && playbackNode?.isPlaying == true
+    }
+
+    func stopWakePlayback() {
+        wakePlaybackGeneration &+= 1
+        if let playbackNode, playbackNode.engine != nil {
+            playbackNode.stop()
+        }
+    }
+
+    @discardableResult
+    func playWAVData(
+        _ wavData: Data,
+        volume: Float,
+        waitUntilFinished: Bool,
+        onPlaybackStarted: (() -> Void)?
+    ) async throws -> Double {
+        guard let playbackNode,
+              let audioEngine,
+              audioEngine.isRunning,
+              let playbackFormat = Self.playbackFormat else {
+            throw WakeWordError("wake playback engine is not running")
+        }
+
+        let buffer = try Self.decodeWAVBuffer(wavData, targetFormat: playbackFormat)
+        let seconds = Double(buffer.frameLength) / playbackFormat.sampleRate
+
+        wakePlaybackGeneration &+= 1
+        let generation = wakePlaybackGeneration
+
+        playbackNode.volume = volume
+        playbackNode.stop()
+        playbackNode.scheduleBuffer(buffer, completionHandler: nil)
+        playbackNode.play()
+        onPlaybackStarted?()
+
+        KlickMessageLogStore.shared.append(
+            lane: "voice",
+            direction: "internal",
+            event: "voice.wake_listener.playback_started",
+            fields: ["durationSeconds": seconds]
+        )
+
+        if !waitUntilFinished {
+            return seconds
+        }
+
+        let targetFrames = AVAudioFramePosition(buffer.frameLength)
+        let deadline = Date().addingTimeInterval(seconds + 3.0)
+        do {
+            while true {
+                try Task.checkCancellation()
+                guard wakePlaybackGeneration == generation else {
+                    throw CancellationError()
+                }
+                guard audioEngine.isRunning, playbackNode.engine != nil, playbackNode.isPlaying else {
+                    break
+                }
+                if let nodeTime = playbackNode.lastRenderTime,
+                   let playerTime = playbackNode.playerTime(forNodeTime: nodeTime),
+                   playerTime.sampleTime >= targetFrames {
+                    break
+                }
+                if Date() >= deadline {
+                    break
+                }
+                try await Task.sleep(for: .milliseconds(40))
+            }
+        } catch is CancellationError {
+            if wakePlaybackGeneration == generation, playbackNode.engine != nil {
+                playbackNode.stop()
+            }
+            throw CancellationError()
+        }
+
+        if wakePlaybackGeneration == generation, playbackNode.engine != nil {
+            playbackNode.stop()
+        }
+        return seconds
+    }
 
     func start() async {
         guard !isListening, !isStarting else { return }
@@ -177,11 +278,55 @@ final class KlickWakeWordManager: NSObject, ObservableObject {
         )
     }
 
-    private func startRecognitionSession(
+    private func ensureAudioEngine() throws {
+        let engine: AVAudioEngine
+        if let existing = audioEngine {
+            engine = existing
+        } else {
+            let created = AVAudioEngine()
+            audioEngine = created
+            engine = created
+        }
+
+        if playbackNode == nil {
+            guard let playbackFormat = Self.playbackFormat else {
+                throw WakeWordError("Could not initialize wake playback audio format.")
+            }
+            let node = AVAudioPlayerNode()
+            engine.attach(node)
+            engine.connect(node, to: engine.mainMixerNode, format: playbackFormat)
+            playbackNode = node
+        }
+
+        if !engine.isRunning, !engine.inputNode.isVoiceProcessingEnabled {
+            do {
+                try engine.inputNode.setVoiceProcessingEnabled(true)
+            } catch {
+                KlickMessageLogStore.shared.append(
+                    lane: "voice",
+                    direction: "error",
+                    event: "voice.wake_listener.voice_processing_failed",
+                    fields: ["error": error.localizedDescription]
+                )
+            }
+        }
+
+        if !hasInstalledInputTap {
+            let inputFormat = engine.inputNode.outputFormat(forBus: 0)
+            engine.inputNode.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) { [requestBox] buffer, _ in
+                requestBox.current()?.append(buffer)
+            }
+            hasInstalledInputTap = true
+        }
+    }
+
+    private func beginRecognitionRequest(
         speechRecognizer: SFSpeechRecognizer,
         sessionID: UUID
-    ) throws {
-        tearDownRecognition(cancelTask: true)
+    ) {
+        requestBox.set(nil)
+        recognitionTask?.cancel()
+        recognitionTask = nil
 
         let recognitionRequest = SFSpeechAudioBufferRecognitionRequest()
         recognitionRequest.shouldReportPartialResults = true
@@ -194,30 +339,25 @@ final class KlickWakeWordManager: NSObject, ObservableObject {
         }
         recognitionRequest.contextualStrings = contextualStrings
         self.recognitionRequest = recognitionRequest
+        requestBox.set(recognitionRequest)
 
         recognitionTask = speechRecognizer.recognitionTask(with: recognitionRequest) { [weak self] result, error in
             Task { @MainActor [weak self] in
                 self?.handleRecognitionEvent(result: result, error: error, sessionID: sessionID)
             }
         }
+    }
 
-        let engine: AVAudioEngine
-        if let existing = audioEngine {
-            engine = existing
-        } else {
-            let created = AVAudioEngine()
-            audioEngine = created
-            engine = created
+    private func startRecognitionSession(
+        speechRecognizer: SFSpeechRecognizer,
+        sessionID: UUID
+    ) throws {
+        try ensureAudioEngine()
+        beginRecognitionRequest(speechRecognizer: speechRecognizer, sessionID: sessionID)
+        if let engine = audioEngine, !engine.isRunning {
+            engine.prepare()
+            try engine.start()
         }
-
-        let inputNode = engine.inputNode
-        let inputFormat = inputNode.outputFormat(forBus: 0)
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) { [weak recognitionRequest] buffer, _ in
-            recognitionRequest?.append(buffer)
-        }
-        hasInstalledInputTap = true
-        engine.prepare()
-        try engine.start()
     }
 
     private func handleRecognitionEvent(
@@ -320,9 +460,14 @@ final class KlickWakeWordManager: NSObject, ObservableObject {
     }
 
     private func tearDownRecognition(cancelTask: Bool) {
+        stopWakePlayback()
+        requestBox.set(nil)
         if hasInstalledInputTap {
             audioEngine?.inputNode.removeTap(onBus: 0)
             hasInstalledInputTap = false
+        }
+        if let audioEngine, audioEngine.inputNode.isVoiceProcessingEnabled {
+            try? audioEngine.inputNode.setVoiceProcessingEnabled(false)
         }
         if let audioEngine, audioEngine.isRunning {
             audioEngine.stop()
@@ -334,6 +479,64 @@ final class KlickWakeWordManager: NSObject, ObservableObject {
         }
         recognitionTask = nil
         recognitionRequest = nil
+    }
+
+    private static func decodeWAVBuffer(
+        _ wavData: Data,
+        targetFormat: AVAudioFormat
+    ) throws -> AVAudioPCMBuffer {
+        let tempURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("klick-wake-tts-\(UUID().uuidString).wav")
+        try wavData.write(to: tempURL, options: .atomic)
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+
+        let file = try AVAudioFile(forReading: tempURL)
+        guard file.length > 0,
+              let sourceBuffer = AVAudioPCMBuffer(
+                  pcmFormat: file.processingFormat,
+                  frameCapacity: AVAudioFrameCount(file.length)
+              ) else {
+            throw WakeWordError("wake playback WAV buffer is empty")
+        }
+        try file.read(into: sourceBuffer)
+        guard sourceBuffer.frameLength > 0 else {
+            throw WakeWordError("wake playback WAV buffer contained no frames")
+        }
+
+        if sourceBuffer.format == targetFormat {
+            return sourceBuffer
+        }
+
+        guard sourceBuffer.format.sampleRate > 0,
+              let converter = AVAudioConverter(from: sourceBuffer.format, to: targetFormat) else {
+            throw WakeWordError("could not create audio converter for wake playback")
+        }
+
+        let ratio = targetFormat.sampleRate / sourceBuffer.format.sampleRate
+        let outputCapacity = max(AVAudioFrameCount(ceil(Double(sourceBuffer.frameLength) * ratio)) + 64, 1)
+        guard let convertedBuffer = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: outputCapacity) else {
+            throw WakeWordError("could not allocate converted buffer for wake playback")
+        }
+
+        var providedInput = false
+        var conversionError: NSError?
+        let status = converter.convert(to: convertedBuffer, error: &conversionError) { _, outStatus in
+            if providedInput {
+                outStatus.pointee = .endOfStream
+                return nil
+            }
+            providedInput = true
+            outStatus.pointee = .haveData
+            return sourceBuffer
+        }
+
+        if status == .error || conversionError != nil {
+            throw conversionError ?? WakeWordError("audio format conversion failed for wake playback")
+        }
+        guard convertedBuffer.frameLength > 0 else {
+            throw WakeWordError("converted wake playback buffer contained no frames")
+        }
+        return convertedBuffer
     }
 
     private static func makeBestAvailableSpeechRecognizer() -> SFSpeechRecognizer? {
@@ -486,6 +689,23 @@ final class KlickWakeWordManager: NSObject, ObservableObject {
         @unknown default:
             return false
         }
+    }
+}
+
+private final class WakeRecognitionRequestBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var storedRequest: SFSpeechAudioBufferRecognitionRequest?
+
+    func set(_ request: SFSpeechAudioBufferRecognitionRequest?) {
+        lock.lock()
+        storedRequest = request
+        lock.unlock()
+    }
+
+    func current() -> SFSpeechAudioBufferRecognitionRequest? {
+        lock.lock()
+        defer { lock.unlock() }
+        return storedRequest
     }
 }
 

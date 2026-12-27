@@ -391,6 +391,8 @@ private final class KlickDynamicNotchKitModel: ObservableObject {
     private var idleCollapseTask: Task<Void, Never>?
     private var lastActivityAt: Date = .distantPast
     private var idleCollapseGeneration: UInt64 = 0
+    /// Size of the visible expanded notch content in points, measured by the expanded view.
+    var expandedContentSize: CGSize = .zero
 
     private var canAutoCollapseNotch: Bool {
         isExpanded
@@ -952,13 +954,37 @@ final class KlickDynamicNotchKitBridge {
         }
     }
 
+    /// DynamicNotchKit sizes its panel to half the screen while only the
+    /// top-center card is visible, so "inside the notch" must be measured
+    /// from the rendered card instead of the panel frame.
+    private func expandedNotchCardRect() -> NSRect? {
+        guard let window = notch.windowController?.window,
+              let screen = window.screen ?? targetScreen,
+              model.expandedContentSize.width > 0,
+              model.expandedContentSize.height > 0 else { return nil }
+        let notchHeight = screen.safeAreaInsets.top > 0
+            ? screen.safeAreaInsets.top
+            : screen.frame.maxY - screen.visibleFrame.maxY
+        let horizontalInset: CGFloat = 15 + 13
+        let width = model.expandedContentSize.width + horizontalInset * 2
+        let height = model.expandedContentSize.height + notchHeight + 15
+        return NSRect(
+            x: screen.frame.midX - width / 2,
+            y: screen.frame.maxY - height,
+            width: width,
+            height: height
+        )
+    }
+
     private func handleNotchClickOutside() {
         guard model.isExpanded else { return }
         if KlickTourOverlayWindowManager.shared.isShowing { return }
         if model.keepsInputOpenForTour { return }
-        guard let window = notch.windowController?.window, window.isVisible else { return }
+        guard notch.windowController?.window?.isVisible == true else { return }
+        guard let cardRect = expandedNotchCardRect() else { return }
         let clickLocation = NSEvent.mouseLocation
-        if window.frame.contains(clickLocation) { return }
+        if cardRect.contains(clickLocation) { return }
+        model.isInputFocused = false
         print("[OpenClicky][Notch] outside click closes expanded notch")
         model.closeNotch()
     }
@@ -1344,6 +1370,11 @@ private struct KlickDynamicNotchKitExpandedView: View {
             isTargeted: $model.isDropTargeted,
             perform: model.acceptDroppedAttachmentProviders
         )
+        .onGeometryChange(for: CGSize.self) { proxy in
+            proxy.size
+        } action: { newSize in
+            model.expandedContentSize = newSize
+        }
     }
 
     private var defaultExpandedView: some View {

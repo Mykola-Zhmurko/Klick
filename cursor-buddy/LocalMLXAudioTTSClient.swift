@@ -253,7 +253,7 @@ final class LocalMLXAudioTTSClient: KlickTTSClient {
     /// set by CompanionManager from the user's utterance; nil = detect from the text.
     static var responseLanguageCode: String?
     nonisolated static let streamSampleRate: Double = 24_000
-    nonisolated private static let supportedCloudTTSLanguageCodes: [String] = [
+    nonisolated static let supportedCloudTTSLanguageCodes: [String] = [
         "de", "en", "ru", "uk", "pl", "es", "sq"
     ]
     nonisolated private static let minimumMultilingualVoiceVariantCount = 3
@@ -364,8 +364,15 @@ final class LocalMLXAudioTTSClient: KlickTTSClient {
     }
 
     var optionalVoice: String? {
-        if selectedTTSProvider == .cloud
-            || (selectedTTSProvider == .mainModel && isMainModelCloudEndpoint) {
+        if selectedTTSProvider == .cloud {
+            guard let trimmed = AppBundleConfiguration.cloudTTSVoice()?
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+                  !trimmed.isEmpty else {
+                return nil
+            }
+            return trimmed
+        }
+        if selectedTTSProvider == .mainModel && isMainModelCloudEndpoint {
             return nil
         }
         return usesCloudEndpoint ? nil : AppBundleConfiguration.localAudioTTSVoice()
@@ -384,6 +391,9 @@ final class LocalMLXAudioTTSClient: KlickTTSClient {
             return true
         }
         if let playerNode, playerNode.engine != nil, playerNode.isPlaying {
+            return true
+        }
+        if KlickWakeWordManager.shared?.isWakePlaybackActive == true {
             return true
         }
         return false
@@ -434,6 +444,7 @@ final class LocalMLXAudioTTSClient: KlickTTSClient {
         playerNode = nil
         audioEngine?.stop()
         audioEngine = nil
+        KlickWakeWordManager.shared?.stopWakePlayback()
     }
 
     func speakText(
@@ -466,6 +477,7 @@ final class LocalMLXAudioTTSClient: KlickTTSClient {
         let generation = playbackGeneration
         let resolvedModelID = modelID
         let resolvedVoice = optionalVoice
+        let resolvedVoiceLanguage = selectedTTSProvider == .cloud ? AppBundleConfiguration.cloudTTSLanguage() : nil
         let resolvedBaseURL = baseURLString
         let resolvedAPIKey = cloudAPIKeyForRequest
         let resolvedUsesCloud = usesCloudEndpoint
@@ -491,6 +503,7 @@ final class LocalMLXAudioTTSClient: KlickTTSClient {
                 baseURLString: resolvedBaseURL,
                 modelID: resolvedModelID,
                 configuredVoice: resolvedVoice,
+                configuredVoiceLanguageCode: resolvedVoiceLanguage,
                 session: session,
                 apiKey: resolvedAPIKey,
                 usesCloud: resolvedUsesCloud,
@@ -555,6 +568,7 @@ final class LocalMLXAudioTTSClient: KlickTTSClient {
             baseURLString: resolvedBaseURL,
             modelID: resolvedModelID,
             configuredVoice: resolvedVoice,
+            configuredVoiceLanguageCode: selectedTTSProvider == .cloud ? AppBundleConfiguration.cloudTTSLanguage() : nil,
             session: session,
             apiKey: resolvedAPIKey,
             usesCloud: resolvedUsesCloud,
@@ -581,6 +595,22 @@ final class LocalMLXAudioTTSClient: KlickTTSClient {
     ) async throws -> Double {
         stopPlayback()
         let generation = playbackGeneration
+
+        if let wakeManager = KlickWakeWordManager.shared, wakeManager.isVoiceProcessingActive {
+            do {
+                let seconds = try await wakeManager.playWAVData(
+                    wavData,
+                    volume: Float(AppBundleConfiguration.voicePlaybackVolume()),
+                    waitUntilFinished: waitUntilFinished,
+                    onPlaybackStarted: onPlaybackStarted
+                )
+                return seconds
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                // fall through to the AVAudioPlayer path
+            }
+        }
 
         let player: AVAudioPlayer
         do {
@@ -748,6 +778,7 @@ final class LocalMLXAudioTTSClient: KlickTTSClient {
             baseURLString: resolvedBaseURL,
             modelID: resolvedModelID,
             configuredVoice: resolvedVoice,
+            configuredVoiceLanguageCode: selectedTTSProvider == .cloud ? AppBundleConfiguration.cloudTTSLanguage() : nil,
             session: session,
             apiKey: resolvedAPIKey,
             usesCloud: resolvedUsesCloud,
@@ -1112,6 +1143,7 @@ final class LocalMLXAudioTTSClient: KlickTTSClient {
         baseURLString: String,
         modelID: String,
         configuredVoice: String?,
+        configuredVoiceLanguageCode: String?,
         session: URLSession,
         apiKey: String?,
         preferredLanguageCode: String?,
@@ -1141,8 +1173,22 @@ final class LocalMLXAudioTTSClient: KlickTTSClient {
             automaticVoice = deterministicLanguageVoice
         }
 
+        let trimmedPreferred = preferredLanguageCode?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedAnswerLanguage: String?
+        if let trimmedPreferred, !trimmedPreferred.isEmpty {
+            resolvedAnswerLanguage = normalizeSupportedLanguageCode(trimmedPreferred)
+        } else {
+            resolvedAnswerLanguage = detectSupportedLanguageCode(for: text)
+        }
+        let explicitLanguage = configuredVoiceLanguageCode?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        let explicitVoiceApplies = explicitLanguage == nil
+            || explicitLanguage?.isEmpty == true
+            || explicitLanguage == resolvedAnswerLanguage
+
         let trimmedConfiguredVoice = configuredVoice?.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let trimmedConfiguredVoice, !trimmedConfiguredVoice.isEmpty {
+        if explicitVoiceApplies, let trimmedConfiguredVoice, !trimmedConfiguredVoice.isEmpty {
             return ResolvedCloudSpeechParameters(
                 responseFormats: responseFormats,
                 voice: trimmedConfiguredVoice,
@@ -1157,6 +1203,17 @@ final class LocalMLXAudioTTSClient: KlickTTSClient {
             fallbackVoice: nil,
             isExplicitVoice: false
         )
+    }
+
+    nonisolated static func cloudTTSVoiceLanguageCode(for voice: String) -> String? {
+        parseSupportedCloudTTSVoice(voice)?.languageCode
+    }
+
+    nonisolated static func cloudTTSVoices(
+        _ voices: [String],
+        matchingLanguageCode code: String
+    ) -> [String] {
+        voices.filter { cloudTTSVoiceLanguageCode(for: $0) == code }
     }
 
     nonisolated private static func parseSupportedCloudTTSVoice(
@@ -1366,6 +1423,7 @@ final class LocalMLXAudioTTSClient: KlickTTSClient {
         baseURLString: String,
         modelID: String,
         configuredVoice: String?,
+        configuredVoiceLanguageCode: String? = nil,
         session: URLSession,
         apiKey: String?,
         usesCloud: Bool,
@@ -1390,6 +1448,7 @@ final class LocalMLXAudioTTSClient: KlickTTSClient {
             baseURLString: baseURLString,
             modelID: modelID,
             configuredVoice: configuredVoice,
+            configuredVoiceLanguageCode: configuredVoiceLanguageCode,
             session: session,
             apiKey: apiKey,
             preferredLanguageCode: preferredLanguageCode,

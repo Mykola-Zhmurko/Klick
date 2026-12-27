@@ -847,6 +847,7 @@ extension CompanionManager {
         detectedElementDisplayFrame = capture.displayFrame
         detectedElementBubbleText = Self.pointingBubbleText(for: parseResult.elementLabel)
         detectedElementScreenLocation = globalLocation
+        Self.moveSystemPointer(to: globalLocation)
         rememberPointedElement(
             at: globalLocation,
             displayFrame: capture.displayFrame,
@@ -1964,7 +1965,11 @@ extension CompanionManager {
         guard !trimmedLabel.isEmpty else {
             return "right here"
         }
-        return "right here: \(trimmedLabel)"
+        let cleanedLabel = CompanionManager.removingCoordinateMentions(from: trimmedLabel)
+        guard cleanedLabel.contains(where: { $0.isLetter }) else {
+            return "right here"
+        }
+        return "right here: \(cleanedLabel)"
     }
 
     /// If the cursor is in transient mode (user toggled "Show OpenClicky" off),

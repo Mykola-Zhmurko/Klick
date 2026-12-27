@@ -1910,16 +1910,45 @@ enum KlickAccessibilitySnapshot {
             } ?? ""
         }
 
+        if verifyInsertedText(text, in: element) {
+            return TextInsertResult(
+                method: "already_present",
+                verified: true,
+                role: role,
+                focusMethod: focusMethod
+            )
+        }
+
+        if isChromiumBasedBrowser(pid: pid) {
+            let freshElement = focusedElement(forPid: pid)
+            let freshRole = freshElement.flatMap {
+                axString($0, attribute: kAXRoleAttribute as String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            } ?? role
+            if verifyInsertedText(text, in: freshElement) {
+                return TextInsertResult(
+                    method: "already_present",
+                    verified: true,
+                    role: freshRole,
+                    focusMethod: focusMethod
+                )
+            }
+            selectExistingTextIfNeeded(in: freshElement, targetText: text)
+            return typeTextWithCGEvent(
+                text,
+                forPid: pid,
+                fallbackRole: freshRole,
+                focusMethod: focusMethod
+            )
+        }
+
+        var attemptedAXValue = false
         if let focused = element, textInputRoles.contains(role) {
             let selectedTextResult = AXUIElementSetAttributeValue(
                 focused,
                 kAXSelectedTextAttribute as CFString,
                 text as CFString
             )
-            usleep(120_000)
-            let selectedVerified = (role == "AXSecureTextField" && selectedTextResult == .success)
-                || verifyInsertedText(text, in: focused)
-            if selectedVerified {
+            if role == "AXSecureTextField" && selectedTextResult == .success {
                 return TextInsertResult(
                     method: "ax_selected_text",
                     verified: true,
@@ -1927,51 +1956,152 @@ enum KlickAccessibilitySnapshot {
                     focusMethod: focusMethod
                 )
             }
-
-            let existingValue = axString(focused, attribute: kAXValueAttribute as String) ?? ""
-            let nsExisting = existingValue as NSString
-            var selectedRange = CFRange(location: 0, length: 0)
-            var hasValidRange = false
-            var rangeRef: CFTypeRef?
-            if AXUIElementCopyAttributeValue(focused, kAXSelectedTextRangeAttribute as CFString, &rangeRef) == .success,
-               let rangeRef,
-               CFGetTypeID(rangeRef) == AXValueGetTypeID() {
-                let axRangeValue = rangeRef as! AXValue
-                if AXValueGetValue(axRangeValue, .cfRange, &selectedRange),
-                   selectedRange.location >= 0,
-                   selectedRange.length >= 0,
-                   selectedRange.location + selectedRange.length <= nsExisting.length {
-                    hasValidRange = true
-                }
-            }
-            let newValue: String
-            if hasValidRange {
-                let prefix = nsExisting.substring(to: selectedRange.location)
-                let suffix = nsExisting.substring(from: selectedRange.location + selectedRange.length)
-                newValue = prefix + text + suffix
-            } else {
-                newValue = existingValue + text
-            }
-
-            let valueSetResult = AXUIElementSetAttributeValue(
-                focused,
-                kAXValueAttribute as CFString,
-                newValue as CFString
-            )
-            usleep(120_000)
-            let valueVerified = (role == "AXSecureTextField" && valueSetResult == .success)
-                || verifyInsertedText(text, in: focused)
-            if valueVerified {
+            let selectedVerification = waitAndVerifyInsertedText(text, forPid: pid)
+            if selectedVerification.verified {
+                let verifiedRole = selectedVerification.element.flatMap {
+                    axString($0, attribute: kAXRoleAttribute as String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                } ?? role
                 return TextInsertResult(
-                    method: "ax_value",
+                    method: "ax_selected_text",
                     verified: true,
-                    role: role,
+                    role: verifiedRole,
                     focusMethod: focusMethod
                 )
             }
+
+            let freshForValue = focusedElement(forPid: pid)
+            let valueRole = freshForValue.flatMap {
+                axString($0, attribute: kAXRoleAttribute as String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            } ?? role
+            if verifyInsertedText(text, in: freshForValue) {
+                return TextInsertResult(
+                    method: "ax_selected_text",
+                    verified: true,
+                    role: valueRole,
+                    focusMethod: focusMethod
+                )
+            }
+
+            if let valueTarget = freshForValue {
+                attemptedAXValue = true
+                let existingValue = axString(valueTarget, attribute: kAXValueAttribute as String) ?? ""
+                let nsExisting = existingValue as NSString
+                var selectedRange = CFRange(location: 0, length: 0)
+                var hasValidRange = false
+                var rangeRef: CFTypeRef?
+                if AXUIElementCopyAttributeValue(valueTarget, kAXSelectedTextRangeAttribute as CFString, &rangeRef) == .success,
+                   let rangeRef,
+                   CFGetTypeID(rangeRef) == AXValueGetTypeID() {
+                    let axRangeValue = rangeRef as! AXValue
+                    if AXValueGetValue(axRangeValue, .cfRange, &selectedRange),
+                       selectedRange.location >= 0,
+                       selectedRange.length >= 0,
+                       selectedRange.location + selectedRange.length <= nsExisting.length {
+                        hasValidRange = true
+                    }
+                }
+                let newValue: String
+                if hasValidRange {
+                    let prefix = nsExisting.substring(to: selectedRange.location)
+                    let suffix = nsExisting.substring(from: selectedRange.location + selectedRange.length)
+                    newValue = prefix + text + suffix
+                } else {
+                    newValue = existingValue + text
+                }
+
+                let valueSetResult = AXUIElementSetAttributeValue(
+                    valueTarget,
+                    kAXValueAttribute as CFString,
+                    newValue as CFString
+                )
+                if valueRole == "AXSecureTextField" && valueSetResult == .success {
+                    return TextInsertResult(
+                        method: "ax_value",
+                        verified: true,
+                        role: valueRole,
+                        focusMethod: focusMethod
+                    )
+                }
+                let valueVerification = waitAndVerifyInsertedText(text, forPid: pid)
+                if valueVerification.verified {
+                    let verifiedRole = valueVerification.element.flatMap {
+                        axString($0, attribute: kAXRoleAttribute as String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    } ?? valueRole
+                    return TextInsertResult(
+                        method: "ax_value",
+                        verified: true,
+                        role: verifiedRole,
+                        focusMethod: focusMethod
+                    )
+                }
+            }
         }
 
-        guard activateApp(pid: pid) else { return TextInsertResult(method: "none", verified: false, role: role, focusMethod: focusMethod) }
+        let freshBeforeCGEvent = focusedElement(forPid: pid)
+        let cgFallbackRole = freshBeforeCGEvent.flatMap {
+            axString($0, attribute: kAXRoleAttribute as String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        } ?? role
+        if verifyInsertedText(text, in: freshBeforeCGEvent) {
+            return TextInsertResult(
+                method: attemptedAXValue ? "ax_value" : "already_present",
+                verified: true,
+                role: cgFallbackRole,
+                focusMethod: focusMethod
+            )
+        }
+        selectExistingTextIfNeeded(in: freshBeforeCGEvent, targetText: text)
+        return typeTextWithCGEvent(
+            text,
+            forPid: pid,
+            fallbackRole: cgFallbackRole,
+            focusMethod: focusMethod
+        )
+    }
+
+    private static func waitAndVerifyInsertedText(
+        _ text: String,
+        forPid pid: pid_t,
+        attempts: Int = 5,
+        intervalMicroseconds: useconds_t = 150_000
+    ) -> (element: AXUIElement?, verified: Bool) {
+        var lastElement: AXUIElement?
+        for _ in 0..<max(1, attempts) {
+            usleep(intervalMicroseconds)
+            let freshElement = focusedElement(forPid: pid)
+            lastElement = freshElement
+            if verifyInsertedText(text, in: freshElement) {
+                return (freshElement, true)
+            }
+        }
+        return (lastElement, false)
+    }
+
+    private static func selectExistingTextIfNeeded(in element: AXUIElement?, targetText: String) {
+        guard let element,
+              let existingValue = axString(element, attribute: kAXValueAttribute as String),
+              !existingValue.isEmpty,
+              !verifyInsertedText(targetText, in: element) else {
+            return
+        }
+        var fullRange = CFRange(location: 0, length: (existingValue as NSString).length)
+        if let axRange = AXValueCreate(.cfRange, &fullRange) {
+            _ = AXUIElementSetAttributeValue(
+                element,
+                kAXSelectedTextRangeAttribute as CFString,
+                axRange
+            )
+        }
+    }
+
+    private static func typeTextWithCGEvent(
+        _ text: String,
+        forPid pid: pid_t,
+        fallbackRole: String,
+        focusMethod: String
+    ) -> TextInsertResult {
+        guard activateApp(pid: pid) else {
+            return TextInsertResult(method: "none", verified: false, role: fallbackRole, focusMethod: focusMethod)
+        }
         var cgEventPosted = false
         do {
             try KlickComputerUseKeyboardInput.typeCharacters(text, delayMilliseconds: 8, toPid: nil)
@@ -1981,21 +2111,19 @@ enum KlickAccessibilitySnapshot {
         }
 
         if cgEventPosted {
-            usleep(200_000)
-            let refreshedElement = focusedElement(forPid: pid)
-            let refreshedRole = refreshedElement.flatMap {
+            let verification = waitAndVerifyInsertedText(text, forPid: pid)
+            let refreshedRole = verification.element.flatMap {
                 axString($0, attribute: kAXRoleAttribute as String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-            } ?? role
-            let verified = verifyInsertedText(text, in: refreshedElement)
+            } ?? fallbackRole
             return TextInsertResult(
                 method: "cg_event",
-                verified: verified,
+                verified: verification.verified,
                 role: refreshedRole,
                 focusMethod: focusMethod
             )
         }
 
-        return TextInsertResult(method: "none", verified: false, role: role, focusMethod: focusMethod)
+        return TextInsertResult(method: "none", verified: false, role: fallbackRole, focusMethod: focusMethod)
     }
 
     private static func normalizedForTextVerification(_ value: String) -> String {

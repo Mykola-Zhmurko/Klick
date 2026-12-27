@@ -158,6 +158,8 @@ final class CursorOverlayState: ObservableObject {
     @Published var detectedElementScreenLocation: CGPoint?
     @Published var detectedElementDisplayFrame: CGRect?
     @Published var detectedElementBubbleText: String?
+    @Published var clickPulseID: UUID?
+    @Published var clickPulseScreenPoint: CGPoint?
     @Published var detectedElementReturnsImmediately: Bool = false
     @Published var agentTaskBubbleText: String?
     @Published var externalPrimaryCaptionText: String?
@@ -1095,6 +1097,12 @@ final class CompanionManager: ObservableObject {
                 wakeWordAudioDucker.restore(reason: "voice_idle")
                 scheduleWakeWordListeningResumeIfNeeded(reason: "voice_idle")
             }
+            if voiceState == .processing {
+                scheduleWakeWordListeningResumeIfNeeded(reason: "voice_processing")
+            }
+            if voiceState == .responding, oldValue != .responding {
+                scheduleWakeWordListeningResumeIfNeeded(reason: "voice_responding")
+            }
         }
     }
     @Published private(set) var lastTranscript: String?
@@ -1224,6 +1232,7 @@ final class CompanionManager: ObservableObject {
     let nativeComputerUseController = KlickNativeComputerUseController()
     private var activeAPIAgentLoop: KlickAPIAgentLoop?
     private var activeActionChainTask: Task<Void, Never>?
+    private var clickPulseClearTask: Task<Void, Never>?
     private var lastAPIAgentUISnapshot: KlickAccessibilitySnapshot.Snapshot?
     private var lastAPIAgentVisionElements: [KlickAccessibilityVisionFallback.Element] = []
     private var lastAPIAgentSnapshotChangeCount: Int = 0
@@ -1232,6 +1241,11 @@ final class CompanionManager: ObservableObject {
     private var lastAPIAgentWindowName: String = ""
     private var lastAPIAgentWindowOwner: String = ""
     private var lastAPIAgentTabSwitchPending: Bool = false
+    private var lastAPIAgentSnapshotAt: Date?
+    private var lastAPIAgentUIReadoutHeader: String = ""
+    private var lastAPIAgentUIReadoutBody: String = ""
+    private var lastAPIAgentTargetWindowPID: Int32 = 0
+    private static let apiAgentUISnapshotReuseMaxAge: TimeInterval = 5
 
     private func consumeAPIAgentTabSwitchFlag() -> Bool {
         let wasPending = lastAPIAgentTabSwitchPending
@@ -1866,6 +1880,16 @@ final class CompanionManager: ObservableObject {
             UserDefaults.standard.removeObject(forKey: AppBundleConfiguration.userCloudTTSVoiceDefaultsKey)
         } else {
             UserDefaults.standard.set(trimmed, forKey: AppBundleConfiguration.userCloudTTSVoiceDefaultsKey)
+        }
+        objectWillChange.send()
+    }
+
+    func setCloudTTSLanguage(_ value: String) {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            UserDefaults.standard.removeObject(forKey: AppBundleConfiguration.userCloudTTSLanguageDefaultsKey)
+        } else {
+            UserDefaults.standard.set(trimmed, forKey: AppBundleConfiguration.userCloudTTSLanguageDefaultsKey)
         }
         objectWillChange.send()
     }
@@ -4997,6 +5021,41 @@ final class CompanionManager: ObservableObject {
         detectedElementReturnsImmediately = false
     }
 
+    func showPointerAtScreenPoint(_ point: CGPoint, label: String?, displayFrame: CGRect? = nil, source: String) {
+        let resolvedFrame = displayFrame ?? NSScreen.screen(containingOrNearestTo: point)?.frame
+        detectedElementDisplayFrame = resolvedFrame
+        detectedElementBubbleText = Self.pointingBubbleText(for: label)
+        detectedElementScreenLocation = point
+        Self.moveSystemPointer(to: point)
+        rememberPointedElement(at: point, displayFrame: resolvedFrame, label: label)
+        showCursorOverlayIfAvailable()
+        KlickMessageLogStore.shared.append(
+            lane: "voice",
+            direction: "internal",
+            event: "voice.response.point_applied",
+            fields: [
+                "source": source,
+                "label": label ?? "",
+                "screenNumber": 0,
+                "x": Int(point.x),
+                "y": Int(point.y)
+            ]
+        )
+    }
+
+    func pulseClickIndicator(at screenPoint: CGPoint) {
+        clickPulseClearTask?.cancel()
+        let pulseID = UUID()
+        cursorOverlayState.clickPulseScreenPoint = screenPoint
+        cursorOverlayState.clickPulseID = pulseID
+        clickPulseClearTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 450_000_000)
+            guard !Task.isCancelled, let self, self.cursorOverlayState.clickPulseID == pulseID else { return }
+            self.cursorOverlayState.clickPulseID = nil
+            self.cursorOverlayState.clickPulseScreenPoint = nil
+        }
+    }
+
     func rememberPointedElement(at point: CGPoint, displayFrame: CGRect?, label: String?) {
         lastPointedElementScreenLocation = point
         lastPointedElementDisplayFrame = displayFrame
@@ -5067,9 +5126,11 @@ final class CompanionManager: ObservableObject {
         // Use OpenClicky's existing smooth pointing choreography — the same
         // path used when voice asks "show me the Apple menu". This makes the
         // little OpenClicky triangle detach, zip to the target, caption it, and
-        // fly back to the user's real pointer. Do not warp the system pointer
-        // here and do not draw a duplicate primary cursor icon.
+        // fly back to the user's real pointer. The real mouse pointer is moved
+        // to the target too (moveSystemPointer), and no duplicate primary
+        // cursor icon is drawn.
         detectedElementScreenLocation = targetPoint
+        Self.moveSystemPointer(to: targetPoint)
         detectedElementDisplayFrame = NSScreen.screen(containingOrNearestTo: targetPoint)?.frame
             ?? CGRect(origin: targetPoint, size: .zero)
         detectedElementBubbleText = caption?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -5173,6 +5234,13 @@ final class CompanionManager: ObservableObject {
         let localY = point.y - frame.minY
         let quartzY = frame.minY + (frame.height - localY)
         return CGPoint(x: point.x, y: quartzY)
+    }
+
+    /// Moves the real macOS mouse pointer to an AppKit screen point so the user
+    /// sees a pointed element with their own cursor. Quartz expects flipped Y.
+    static func moveSystemPointer(to screenPoint: CGPoint) {
+        CGWarpMouseCursorPosition(quartzCursorPoint(fromAppKitScreenPoint: screenPoint))
+        CGAssociateMouseAndMouseCursorPosition(boolean_t(1))
     }
 
     private func clearExternalPrimaryCaption() {
@@ -6189,6 +6257,7 @@ final class CompanionManager: ObservableObject {
                     // thinking state (and its status indicator) until speech
                     // starts instead of falling back to idle when the
                     // dictation flags clear.
+                    self.scheduleWakeWordListeningResumeIfNeeded(reason: "dictation_finished_task_running")
                 } else {
                     self.voiceState = .idle
                     // If the user pressed and released the hotkey without
@@ -6970,15 +7039,25 @@ final class CompanionManager: ObservableObject {
             || isOpenAIRealtimeSpeechPlaying
             || isDeepgramVoiceAgentPlaying
         let voiceActive = playbackActive
-            || voiceState == .responding
-            || voiceState == .processing
             || currentResponseTask != nil
             || activeAPIAgentLoop != nil
             || activeActionChainTask != nil
             || realtimeBidirectionalVoiceTask != nil
             || isRealtimeBidirectionalVoiceCaptureActive
         let agentTasksActive = hasRunningAgentTasksForBargeIn
-        guard voiceActive || agentTasksActive else {
+        if !voiceActive && !agentTasksActive {
+            if voiceState != .idle && !buddyDictationManager.isDictationInProgress {
+                voiceState = .idle
+                KlickMessageLogStore.shared.append(
+                    lane: "voice",
+                    direction: "internal",
+                    event: "voice.barge_in_stale_processing_cleared",
+                    fields: [
+                        "source": source
+                    ]
+                )
+                return true
+            }
             return false
         }
         let cancelledAgentTasks = cancelRunningAgentTasksSilentlyForBargeIn(source: source)
@@ -7003,9 +7082,9 @@ final class CompanionManager: ObservableObject {
         switch transition {
         case .pressed:
             let stoppedSpeaking = interruptActiveVoiceResponseForBargeIn(source: "keyboardShortcut")
+            if stoppedSpeaking { return }
             if voiceActivationMode.usesWakeWord {
                 guard !showOnboardingVideo else { return }
-                if stoppedSpeaking { return }
                 if buddyDictationManager.isDictationInProgress || isRealtimeBidirectionalVoiceCaptureActive {
                     buddyDictationManager.cancelCurrentDictation(preserveDraftText: false)
                     if isRealtimeBidirectionalVoiceCaptureActive {
@@ -7364,16 +7443,22 @@ final class CompanionManager: ObservableObject {
         wakeWordManager.stop(reason: "activation_shortcut_toggle_off")
     }
 
+    private var isWakeWordListenerAllowedWhileWorking: Bool {
+        if voiceState == .responding { return true }
+        guard voiceState == .processing else { return false }
+        return currentResponseTask != nil
+            || activeAPIAgentLoop != nil
+            || activeActionChainTask != nil
+            || hasRunningAgentTasksForBargeIn
+    }
+
     private func startWakeWordListeningIfNeeded(reason: String) {
         guard voiceActivationMode.usesWakeWord,
               isActivationShortcutEnabled,
               !isWakeWordPausedByShortcut,
-              voiceState == .idle,
+              (voiceState == .idle || isWakeWordListenerAllowedWhileWorking),
               !buddyDictationManager.isDictationInProgress,
               !isRealtimeBidirectionalVoiceCaptureActive,
-              !isAnyTTSPlaying,
-              !isOpenAIRealtimeSpeechPlaying,
-              !isDeepgramVoiceAgentPlaying,
               !wakeWordManager.isListening,
               !wakeWordManager.isStarting else {
             return
@@ -7410,19 +7495,14 @@ final class CompanionManager: ObservableObject {
 
     private func handleWakeWordDetected(_ transcript: String) {
         guard voiceActivationMode.usesWakeWord else { return }
-        if isAnyTTSPlaying || isOpenAIRealtimeSpeechPlaying || isDeepgramVoiceAgentPlaying
-            || currentResponseTask != nil || activeAPIAgentLoop != nil
-            || activeActionChainTask != nil || hasRunningAgentTasksForBargeIn {
-            scheduleWakeWordListeningResumeIfNeeded(reason: "wake_word_ignored_turn_active")
-            return
-        }
-        let trimmedWakeTranscript = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
-        if isAnyTTSPlaying || isOpenAIRealtimeSpeechPlaying || isDeepgramVoiceAgentPlaying,
-           trimmedWakeTranscript.count > wakeWordPhrase.trimmingCharacters(in: .whitespacesAndNewlines).count,
-           let spokenText = latestVoiceResponseCard?.rawText,
-           spokenText.localizedCaseInsensitiveContains(trimmedWakeTranscript) {
-            scheduleWakeWordListeningResumeIfNeeded(reason: "wake_word_self_trigger_ignored")
-            return
+        if isAnyTTSPlaying || isOpenAIRealtimeSpeechPlaying || isDeepgramVoiceAgentPlaying {
+            let trimmedWakeTranscript = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmedWakeTranscript.count > wakeWordPhrase.trimmingCharacters(in: .whitespacesAndNewlines).count,
+               let spokenText = latestVoiceResponseCard?.rawText,
+               spokenText.localizedCaseInsensitiveContains(trimmedWakeTranscript) {
+                scheduleWakeWordListeningResumeIfNeeded(reason: "wake_word_self_trigger_ignored")
+                return
+            }
         }
         interruptActiveVoiceResponseForBargeIn(source: "wakeWord")
 
@@ -20232,10 +20312,22 @@ final class CompanionManager: ObservableObject {
         current app on the user's screen right now: \(appLabel).
         treat this as the app the user is looking at. if earlier turns or memory name a different app, the current app wins.
         """
-        guard let context = KlickAppSkillContext.context(bundleIdentifier: contextApp.bundleIdentifier, appName: appName) else {
-            return currentAppHeader
+        var sections = [currentAppHeader]
+        if let context = KlickAppSkillContext.context(bundleIdentifier: contextApp.bundleIdentifier, appName: appName) {
+            sections.append(context.promptFragment)
         }
-        return "\(currentAppHeader)\n\n\(context.promptFragment)"
+        let learnedSkill = KlickAppSkillStore.skillText(
+            codexHomeDirectory: codexHomeManager.codexHomeDirectory,
+            bundleIdentifier: contextApp.bundleIdentifier,
+            appName: appName
+        )
+        if !learnedSkill.isEmpty {
+            sections.append("""
+            learned app skill for \(appName) (notes written by Klick in earlier sessions — prefer them over guessing):
+            \(learnedSkill)
+            """)
+        }
+        return sections.joined(separator: "\n\n")
     }
 
     func currentVoiceResponseSystemPrompt() -> String {
@@ -20930,8 +21022,32 @@ private extension CompanionManager {
         if parts.isEmpty {
             parts.append("no accessibility elements and no vision text found")
         }
+        let body = parts.joined(separator: "\n")
         lastAPIAgentSnapshotChangeCount = monitor.changeCount
-        return (header, parts.joined(separator: "\n"))
+        lastAPIAgentSnapshotAt = Date()
+        lastAPIAgentUIReadoutHeader = header
+        lastAPIAgentUIReadoutBody = body
+        lastAPIAgentTargetWindowPID = window.pid
+        return (header, body)
+    }
+
+    private func reusableAPIAgentUIReadout(for window: KlickComputerUseWindowInfo) -> (header: String, body: String)? {
+        guard lastAPIAgentUISnapshot != nil,
+              let capturedAt = lastAPIAgentSnapshotAt,
+              Date().timeIntervalSince(capturedAt) <= Self.apiAgentUISnapshotReuseMaxAge,
+              !lastAPIAgentUIReadoutBody.isEmpty,
+              window.pid == lastAPIAgentTargetWindowPID,
+              window.owner == lastAPIAgentWindowOwner,
+              window.name == lastAPIAgentWindowName else {
+            return nil
+        }
+        let monitor = KlickAccessibilityEventMonitor.shared
+        guard monitor.isObserving,
+              monitor.observedProcessIdentifier == window.pid,
+              monitor.changeCount == lastAPIAgentSnapshotChangeCount else {
+            return nil
+        }
+        return (lastAPIAgentUIReadoutHeader, lastAPIAgentUIReadoutBody)
     }
 
     /// Captures the frontmost target window's UI snapshot, waits for the
@@ -20965,12 +21081,14 @@ private extension CompanionManager {
 
         let modelOption = KlickModelCatalog.voiceAnalysisModel(withID: selectedModel)
         let api: KlickAPIAgentLoopAPI
+        let reasoningEffort: String?
         switch modelOption.provider {
         case .openAI, .codex:
             let endpoint = OpenAIEndpointResolver.resolve(modelID: modelOption.id)
             let apiKey = AppBundleConfiguration.openAIAPIKey()
             guard apiKey?.isEmpty == false || ClickyCodexBackend.isLoopbackBaseURL(endpoint.baseURL) else { return false }
             api = .openAICompatible(endpoint: endpoint, apiKey: apiKey)
+            reasoningEffort = cachedHTTPReasoningEffort(for: endpoint)
         case .anthropic:
             guard let anthropicKey = AppBundleConfiguration.anthropicAPIKey(),
                   !anthropicKey.isEmpty,
@@ -20978,6 +21096,7 @@ private extension CompanionManager {
                 return false
             }
             api = .anthropic(baseURL: baseURL, model: modelOption.id, apiKey: anthropicKey)
+            reasoningEffort = nil
         default:
             return false
         }
@@ -21000,32 +21119,57 @@ private extension CompanionManager {
         let loop = KlickAPIAgentLoop()
         activeAPIAgentLoop = loop
         voiceState = .processing
-        lastAPIAgentUISnapshot = nil
-        lastAPIAgentVisionElements = []
-        lastAPIAgentUIContentSignature = ""
-        lastAPIAgentUIWebContentSignature = ""
-        lastAPIAgentWindowName = ""
-        lastAPIAgentWindowOwner = ""
+        let targetWindow = apiAgentTargetWindow(transcript: transcript)
+        let reusedReadout = targetWindow.flatMap { reusableAPIAgentUIReadout(for: $0) }
+        let reusedAgeMs = reusedReadout == nil ? 0 : Int(Date().timeIntervalSince(lastAPIAgentSnapshotAt ?? Date()) * 1000)
+        if reusedReadout == nil {
+            lastAPIAgentUISnapshot = nil
+            lastAPIAgentVisionElements = []
+            lastAPIAgentUIContentSignature = ""
+            lastAPIAgentUIWebContentSignature = ""
+            lastAPIAgentWindowName = ""
+            lastAPIAgentWindowOwner = ""
+            lastAPIAgentSnapshotAt = nil
+            lastAPIAgentUIReadoutHeader = ""
+            lastAPIAgentUIReadoutBody = ""
+            lastAPIAgentTargetWindowPID = 0
+        }
         lastAPIAgentTabSwitchPending = false
-        if let window = apiAgentTargetWindow(transcript: transcript) {
+        if reusedReadout == nil, let window = targetWindow {
             KlickAccessibilityEventMonitor.shared.start(pid: window.pid)
         }
+        var history = voiceConversationHistoryForAPI()
+        if let lastEntry = history.last,
+           SpokenText.normalizedSpokenCommandText(lastEntry.userPlaceholder) == SpokenText.normalizedSpokenCommandText(trimmedInstruction) {
+            history.removeLast()
+        }
+        let conversationHistory = history.map { (user: $0.userPlaceholder, assistant: $0.assistantResponse) }
         let tools = makeAPIAgentLoopTools(transcript: transcript)
-        let systemPrompt = Self.apiAgentLoopSystemPrompt
+        let systemPrompt = Self.apiAgentLoopSystemPrompt + "\n\n" + currentAppSkillContextPrompt()
 
         Task { @MainActor in
             // Seed the first planner turn with the current UI so step one is already
             // "see + plan" without a separate get_ui round-trip.
             var runInstruction = trimmedInstruction
-            if let window = self.apiAgentTargetWindow(transcript: transcript) {
+            if let reused = reusedReadout {
+                runInstruction = trimmedInstruction + "\n\n[Current UI]\n" + reused.header + "\n" + reused.body
+                KlickMessageLogStore.shared.append(
+                    lane: "agent",
+                    direction: "internal",
+                    event: "api_agent_loop.ui_snapshot_reused",
+                    fields: ["ageMs": reusedAgeMs]
+                )
+            } else if let window = self.apiAgentTargetWindow(transcript: transcript) {
                 let readout = await self.captureAPIAgentUIReadout(for: window)
                 runInstruction = trimmedInstruction + "\n\n[Current UI]\n" + readout.header + "\n" + readout.body
             }
             let outcome = await loop.run(
                 instruction: runInstruction,
+                conversationHistory: conversationHistory,
                 systemPrompt: systemPrompt,
                 api: api,
-                tools: tools
+                tools: tools,
+                reasoningEffort: reasoningEffort
             )
             let wasActive = self.activeAPIAgentLoop === loop
             if wasActive {
@@ -21037,7 +21181,7 @@ private extension CompanionManager {
             let status: String
             switch outcome {
             case .finished(let summary):
-                responseText = summary
+                responseText = Self.removingCoordinateMentions(from: summary)
                 status = "success"
             case .failed(let message):
                 responseText = "the agent run failed: \(message)"
@@ -21056,6 +21200,13 @@ private extension CompanionManager {
                     rawText: responseText,
                     contextTitle: transcript
                 )
+                if status == "success" || status == "failed" {
+                    self.rememberVoiceExchange(
+                        userTranscript: transcript,
+                        assistantResponse: responseText,
+                        reason: "api_agent_loop"
+                    )
+                }
                 if status != "cancelled" {
                     self.speakShortSystemResponse(
                         responseText,
@@ -21146,6 +21297,7 @@ private extension CompanionManager {
                 }
                 do {
                     try self.nativeComputerUseController.click(at: CGPoint(x: visionElement.frame.midX, y: visionElement.frame.midY))
+                    self.pulseClickIndicator(at: CGPoint(x: visionElement.frame.midX, y: visionElement.frame.midY))
                     KlickMessageLogStore.shared.append(
                         lane: "computer-use",
                         direction: "outgoing",
@@ -21168,6 +21320,7 @@ private extension CompanionManager {
             guard let method = KlickAccessibilitySnapshot.click(ref: ref, in: snapshot) else {
                 return .error("ref \(ref) not found or click failed: call get_ui again")
             }
+            if let matchedElement { self.pulseClickIndicator(at: CGPoint(x: matchedElement.frame.midX, y: matchedElement.frame.midY)) }
             if let matched = matchedElement {
                 return .ok("clicked \(ref) \"\(matched.title)\" via \(method)" + (await self.refreshAPIAgentUISnapshotIfPossible(transcript: transcript)))
             }
@@ -21207,6 +21360,7 @@ private extension CompanionManager {
                 } else {
                     try self.nativeComputerUseController.click(at: CGPoint(x: x, y: y))
                 }
+                self.pulseClickIndicator(at: CGPoint(x: x, y: y))
                 return .ok("clicked at \(Int(x)),\(Int(y))" + (await self.refreshAPIAgentUISnapshotIfPossible(transcript: transcript)))
             } catch {
                 return .error(error.localizedDescription)
@@ -21333,6 +21487,48 @@ private extension CompanionManager {
             }
         }
 
+        let pointTool = KlickAPIAgentTool(
+            name: "point",
+            description: "Shows one UI element to the user with Klick's pointer and a short label. It does not click. Give ref (rN or vN from the last get_ui result) or x and y screen points (same space as the frames reported by get_ui); optional label.",
+            parameters: [
+                "type": "object",
+                "properties": [
+                    "ref": [
+                        "type": "string",
+                        "description": "Element ref from the last get_ui result, e.g. r7 or v3."
+                    ],
+                    "x": ["type": "number"],
+                    "y": ["type": "number"],
+                    "label": [
+                        "type": "string",
+                        "description": "Short label for the pointer bubble, e.g. the element title."
+                    ]
+                ]
+            ]
+        ) { [weak self] arguments in
+            guard let self else { return .error("Klick is gone") }
+            var label = (arguments["label"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            var point: CGPoint?
+            if let ref = (arguments["ref"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !ref.isEmpty {
+                if ref.hasPrefix("v") {
+                    if let visionElement = self.lastAPIAgentVisionElements.first(where: { $0.ref == ref }) {
+                        point = CGPoint(x: visionElement.frame.midX, y: visionElement.frame.midY)
+                        if (label ?? "").isEmpty { label = visionElement.text }
+                    }
+                } else if let element = self.lastAPIAgentUISnapshot?.elements.first(where: { $0.ref == ref }) {
+                    point = CGPoint(x: element.frame.midX, y: element.frame.midY)
+                    if (label ?? "").isEmpty { label = element.title }
+                }
+            } else if let x = Self.apiAgentDouble(arguments["x"]), let y = Self.apiAgentDouble(arguments["y"]) {
+                point = CGPoint(x: x, y: y)
+            }
+            guard let targetPoint = point else {
+                return .error("pass a valid ref from get_ui or x and y")
+            }
+            self.showPointerAtScreenPoint(targetPoint, label: label, source: "api_agent_loop")
+            return .ok("showing at \(Int(targetPoint.x)),\(Int(targetPoint.y)) — not clicked")
+        }
+
         let typeText = KlickAPIAgentTool(
             name: "type_text",
             description: "Types text into the frontmost target app. Klick finds and focuses a text field itself; hint (optional) names the field, for example search box.",
@@ -21437,7 +21633,7 @@ private extension CompanionManager {
 
         let pressKey = KlickAPIAgentTool(
             name: "press_key",
-            description: "Presses a key in the target app. key is a name like enter, tab, escape, space or a single letter; modifiers is an optional array with a subset of command, shift, option, control.",
+            description: "Presses a key in the target app. key is a name like enter, tab, escape, space, a single letter or a single digit (0-9); modifiers is an optional array with a subset of command, shift, option, control.",
             parameters: [
                 "type": "object",
                 "properties": [
@@ -21460,6 +21656,11 @@ private extension CompanionManager {
                 self.lastAPIAgentTabSwitchPending = true
             }
             self.activateSettingsTargetIfNeeded(transcript: transcript)
+            let window = self.apiAgentTargetWindow(transcript: transcript)
+            if let window, window.pid != ProcessInfo.processInfo.processIdentifier {
+                _ = KlickAccessibilitySnapshot.activateApp(pid: window.pid)
+                try? await Task.sleep(nanoseconds: 120_000_000)
+            }
             do {
                 try self.nativeComputerUseController.pressKey(key, modifiers: modifiers)
                 let combined = modifiers.isEmpty ? key : (modifiers + [key]).joined(separator: "+")
@@ -21532,6 +21733,126 @@ private extension CompanionManager {
                 return .ok("no matching app")
             }
             return .ok(names.prefix(80).joined(separator: ", "))
+        }
+
+        let appSkill = KlickAPIAgentTool(
+            name: "app_skill",
+            description: "Reads, saves, updates or deletes the learned app skill (durable notes about how an app's UI, menus, shortcuts and workflows work).",
+            parameters: [
+                "type": "object",
+                "properties": [
+                    "action": [
+                        "type": "string",
+                        "enum": ["read", "write", "delete"]
+                    ],
+                    "app": [
+                        "type": "string",
+                        "description": "Optional app name or bundle identifier. Omit for the app on the user's screen right now."
+                    ],
+                    "content": [
+                        "type": "string",
+                        "description": "Required for \"write\". Complete notes (replaces the old file), written in English with short markdown bullet lines; empty content deletes the file."
+                    ]
+                ],
+                "required": ["action"]
+            ]
+        ) { [weak self] arguments in
+            guard let self else { return .error("Klick is gone") }
+            guard let rawAction = arguments["action"] as? String else {
+                return .error("missing action")
+            }
+            let action = rawAction.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard !action.isEmpty else {
+                return .error("missing action")
+            }
+
+            let requestedApp = (arguments["app"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let contextApp = KlickInputFocusReturn.contextApp
+            let contextName = contextApp.name?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let contextBundleID = contextApp.bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines)
+
+            let targetBundleID: String?
+            let targetAppName: String?
+            if requestedApp.isEmpty {
+                let hasName = contextName.map { !$0.isEmpty } ?? false
+                let hasBundleID = contextBundleID.map { !$0.isEmpty } ?? false
+                guard hasName || hasBundleID else {
+                    return .error("no current app")
+                }
+                targetBundleID = contextBundleID
+                targetAppName = contextName
+            } else if requestedApp.lowercased() == contextName?.lowercased()
+                || requestedApp.lowercased() == contextBundleID?.lowercased() {
+                targetBundleID = contextBundleID
+                targetAppName = contextName
+            } else {
+                targetBundleID = nil
+                targetAppName = requestedApp
+            }
+
+            let targetLabel: String
+            if let targetAppName, !targetAppName.isEmpty {
+                targetLabel = targetAppName
+            } else if let targetBundleID, !targetBundleID.isEmpty {
+                targetLabel = targetBundleID
+            } else {
+                targetLabel = requestedApp
+            }
+
+            switch action {
+            case "read":
+                let text = KlickAppSkillStore.skillText(
+                    codexHomeDirectory: self.codexHomeManager.codexHomeDirectory,
+                    bundleIdentifier: targetBundleID,
+                    appName: targetAppName
+                )
+                if text.isEmpty {
+                    return .error("no app skill saved for \(targetLabel)")
+                }
+                return .ok(text)
+            case "write":
+                guard let rawContent = arguments["content"] as? String else {
+                    return .error("missing content")
+                }
+                let trimmedContent = rawContent.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmedContent.isEmpty else {
+                    return .error("missing content")
+                }
+                do {
+                    try KlickAppSkillStore.save(
+                        codexHomeDirectory: self.codexHomeManager.codexHomeDirectory,
+                        bundleIdentifier: targetBundleID,
+                        appName: targetAppName,
+                        content: trimmedContent
+                    )
+                    let savedLength: Int
+                    if trimmedContent.count > KlickAppSkillStore.maximumStoredCharacters {
+                        savedLength = String(trimmedContent.prefix(KlickAppSkillStore.maximumStoredCharacters))
+                            .trimmingCharacters(in: .whitespacesAndNewlines)
+                            .count
+                    } else {
+                        savedLength = trimmedContent.count
+                    }
+                    return .ok("app skill saved for \(targetLabel) (\(savedLength) chars)")
+                } catch {
+                    return .error(error.localizedDescription)
+                }
+            case "delete":
+                do {
+                    let removed = try KlickAppSkillStore.delete(
+                        codexHomeDirectory: self.codexHomeManager.codexHomeDirectory,
+                        bundleIdentifier: targetBundleID,
+                        appName: targetAppName
+                    )
+                    return removed
+                        ? .ok("app skill deleted for \(targetLabel)")
+                        : .error("no app skill saved for \(targetLabel)")
+                } catch {
+                    return .error(error.localizedDescription)
+                }
+            default:
+                return .error("unknown action: \(action)")
+            }
         }
 
         let settingsTab = KlickAPIAgentTool(
@@ -21956,6 +22277,7 @@ private extension CompanionManager {
             scrollTool,
             dragTool,
             focusRef,
+            pointTool,
             typeText,
             pressKey,
             pressMenu,
@@ -21963,6 +22285,7 @@ private extension CompanionManager {
             waitTool,
             openApp,
             listApps,
+            appSkill,
             settingsTab,
             setCursorColor,
             setSetting,
@@ -22148,26 +22471,48 @@ private extension CompanionManager {
         }.joined(separator: "\n")
 
         return """
-        You are Klick, a macOS assistant that acts on the user's Mac step by step with tools.
-        Work on the task until it is finished: read each tool result, then act again or finish.
-        Rules:
-        - The current UI is given to you as "ref" lines (r1, r2, ...). After an action that changed the screen, the tool result already includes an "[updated UI]" block, so you rarely need get_ui again; call get_ui only when the updated UI is missing.
-        - You may call several tools in one answer (for example click_ref, then type_text, then press_key enter). They run in order; only batch steps that do not depend on a result you have not read yet.
-        - Prefer click_ref when the element is listed; use click_point only when no ref fits. Use focus_ref to focus without clicking.
-        - Lines like "v3 ocr \"Save\" @ x,y" are vision OCR elements from the window screenshot for apps without accessibility elements (canvas or non-native UI); click them with click_ref like r refs.
-        - After switching browser tabs or navigating, the tool result waits for the page content to update before returning the updated UI; if it still shows the old page, call get_ui again.
-        - If a tool result says the UI changed since the last UI snapshot, call get_ui before click_ref.
-        - type_text finds and focuses a text field itself and reports whether the text arrived; if it was not inserted, click the field with click_ref or click_point, then type_text again.
-        - Press keys with press_key (for example enter to confirm). Use scroll, drag, click_point with button right or count 2, press_key and press_menu for everything else in any app.
-        - For browser work use new_tab (with or without url) instead of typing URLs.
-        - For Klick's own settings use settings_tab (section and/or query, e.g. query "wake word" or "volume" opens the matching group), set_cursor_color and set_setting; the [updated UI] after settings_tab lists the whole group, including rows further down.
-        - If the user mentions an app and open_app fails or the name is unclear, call list_apps (with a short query) and retry open_app with the closest listed name; if nothing matches, the user meant no installed app.
+        You are Klick, a macOS assistant that works on the user's Mac step by step with tools.
+
+        How you work:
+        1. Read the current UI you were given: "ref" lines (r1, r2, ...) are accessibility elements, and lines like 'v3 ocr "Save" @ x,y' are vision OCR refs from the window screenshot for apps without accessibility elements (canvas or non-native UI), used like r refs.
+        2. Decide one next step.
+        3. Call the tool(s) for it.
+        4. Read the tool result. After an action that changed the screen, the tool result already contains an "[updated UI]" block, so call get_ui only when the updated UI is missing.
+        5. Repeat until finished, then call done once with a short summary in the user's language.
+
+        Single-step tasks:
+        - When the whole task is one action (one click, one key press, one text entry, one show/point, one open/new_tab, one Spotify action, one reminder or volume change): call the action tool and `done` in the SAME answer, in this order, for example `click_ref` then `done` with a short summary in the user's language. The action runs and the task finishes in one round; do not wait for the updated UI and do not spend a second round just to call done.
+        - Use more than one round only when the next step depends on a result you have not seen yet (several clicks in a row, checking a result, or opening something before acting in it).
+
+        Browser tabs:
+        - To open a page, use new_tab (with or without url) instead of typing a URL.
+        - To switch to another tab, use press_key with key "tab" and modifiers ["control"] (add "shift" for the previous tab), or click the tab element with click_ref.
+        - To go to a tab by position, use press_key with key "1" to "9" and modifiers ["command"]: key "1" is the first tab (the leftmost one), key "3" is the third tab from the left. Use this for "go to the first tab" or "the tab on the left" instead of clicking the tab.
+        - After a tab switch or navigation, the tool result waits for the page to load before returning; read the returned UI and only call get_ui again if the updated UI is missing or the old page is still shown.
+
+        App skills:
+        - The prompt names the current app and may contain its learned app skill. Use those notes when they help; the visible UI and the current app always win over old notes.
+        - When you learn a durable fact about how the current app works (where a control lives, a menu path, a keyboard shortcut, a reliable step sequence), save or update its app skill with app_skill (action "write", content = the complete updated notes in English, short markdown bullet lines); remove outdated lines. Do not announce skill updates.
+
+        Tools:
+        - Prefer click_ref when the element is listed (works for both r and v refs); use click_point only when no ref fits (supports button "right" and count 2 for double-click). Use focus_ref to focus without clicking.
+        - To show the user where something is (for example "zeig mir ...", "show me ...", "where is ..."), call point with the ref from get_ui (or x and y). It moves Klick's pointer there and shows a short label; it does not click. For a show-only request call point and done in the same answer and do not click.
+        - You may call several tools in one answer (for example click_ref, then type_text, then press_key "enter"). They run in order; only batch steps that do not depend on a result you have not read yet.
+        - type_text finds and focuses the field itself and reports "already_present" instead of duplicating text, so call it once per text. If the text was not inserted, click the field with click_ref or click_point, then call type_text again. Call press_key with key "enter" after it to search or submit.
+        - Use press_key (for example "enter" to confirm), press_menu, scroll and drag for keyboard, menu and mouse actions in any app.
         - Use wait (milliseconds) when the UI needs time to settle.
-        - Never repeat the same failing call unchanged; a tool result is the only truth.
+        - If the user mentions an app and open_app fails or the name is unclear, call list_apps (with a short query) and retry open_app with the closest listed name; if nothing matches, the user meant no installed app.
+        - For Klick's own settings, use settings_tab (section and/or query, e.g. query "wake word" or "volume" opens the matching group), set_cursor_color and set_setting; the "[updated UI]" after settings_tab lists the whole group, including rows further down.
+        - Direct-job tools: open_folder (folder name or path), open_url (web address), open_app (application), new_tab (browser tab, with or without url), add_reminder and count_reminders (Apple Reminders), spotify (action play/pause/playpause/next/previous/shuffle_on/shuffle_off/repeat_on/repeat_off/volume_set, plus query for play), set_system_volume (percent or change up/down).
+
+        Truth and safety:
+        - A tool result is the only truth; never repeat the same failing call unchanged.
+        - Call get_ui before click_ref when a tool result says the UI changed since the last UI snapshot.
         - SAFETY: before sending a message, deleting anything, paying, entering a password or login, or closing a window, call confirm with one short question, then call done with "waiting for your OK: <question>". Do not perform these actions directly, and never send a second message in the same task without a new confirm.
-        - When finished, call done exactly once with a short summary in the user's language; if it cannot be finished, call done with a short honest explanation.
-        - If the request is a question, a chat message or needs no action, answer it yourself with done in the user's language and call no other tool.
-        - Tools for direct jobs: open_folder (folder name or path), open_url (web address), open_app (application), new_tab (browser tab, with or without url), add_reminder and count_reminders (Apple Reminders), spotify (action play/pause/playpause/next/previous/shuffle_on/shuffle_off/repeat_on/repeat_off/volume_set, plus query for play), set_system_volume (percent or change up/down).
+        - If the task cannot be finished, call done with a short honest explanation in the user's language.
+        - If the request is a question, a chat message or needs no action, answer with done in the user's language and call no other tool.
+        - The user only reads or hears your words, never coordinates. Never write pixel positions, screen points, x/y pairs or numbers like "49,84" in a done summary or any answer; the user does not know or understand coordinates. Always name the element and say in words where it sits relative to its neighbours, for example "das Zahnrad oben rechts neben dem Titel" or "der dritte Eintrag in der linken Leiste". When the user asks you to show something, call point first and then say in the summary where the element sits in those words.
+
         Klick settings groups:
         \(settingsGroupsLines)
         """

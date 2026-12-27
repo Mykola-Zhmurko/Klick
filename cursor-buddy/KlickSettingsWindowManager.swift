@@ -319,6 +319,13 @@ struct KlickSettingsView: View {
     @State private var cloudTTSBaseURL = ""
     @State private var cloudTTSModelID = ""
     @State private var cloudTTSAPIKey = ""
+    @State private var cloudTTSLanguage = ""
+    @State private var cloudTTSVoice = ""
+    @State private var appliedTTSCloudLanguage = ""
+    @State private var appliedTTSCloudVoice = ""
+    @State private var cloudTTSVoiceOptions: [String] = []
+    @State private var cloudTTSVoicesLoading = false
+    @State private var cloudTTSVoicesReachedEndpoint = true
     @State private var cloudSTTBaseURL = ""
     @State private var cloudSTTModelID = ""
     @State private var cloudSTTAPIKey = ""
@@ -339,6 +346,8 @@ struct KlickSettingsView: View {
     @State private var appliedEndpointBaseURL = ""
     @State private var appliedEndpointModelID = ""
     @State private var appliedEndpointAPIKey = ""
+    @State private var draftReasoningEffort: String?
+    @State private var appliedReasoningEffort: String?
     @State private var isWakeWordLocked = true
     @State private var appliedWakeWordPhrase = ""
     @State private var draftTTSProvider: KlickTTSProvider = .systemVoice
@@ -720,6 +729,8 @@ struct KlickSettingsView: View {
         cloudTTSBaseURL = AppBundleConfiguration.cloudTTSBaseURL() ?? ""
         cloudTTSModelID = AppBundleConfiguration.cloudTTSModelID() ?? ""
         cloudTTSAPIKey = AppBundleConfiguration.cloudTTSAPIKey() ?? ""
+        cloudTTSLanguage = AppBundleConfiguration.cloudTTSLanguage() ?? ""
+        cloudTTSVoice = AppBundleConfiguration.cloudTTSVoice() ?? ""
         cloudSTTBaseURL = AppBundleConfiguration.cloudSTTBaseURL() ?? ""
         cloudSTTModelID = AppBundleConfiguration.cloudSTTModelID() ?? ""
         cloudSTTAPIKey = AppBundleConfiguration.cloudSTTAPIKey() ?? ""
@@ -736,6 +747,8 @@ struct KlickSettingsView: View {
         appliedEndpointBaseURL = codexAgentBaseURL
         appliedEndpointModelID = customProviderModelID
         appliedEndpointAPIKey = customEndpointAPIKey
+        draftReasoningEffort = companionManager.selectedReasoningEffort
+        appliedReasoningEffort = companionManager.selectedReasoningEffort
         draftTTSProvider = visibleTTSSource(companionManager.selectedTTSProvider)
         appliedTTSProvider = draftTTSProvider
         appliedTTSLocalBaseURL = localEndpointTTSBaseURL
@@ -743,6 +756,8 @@ struct KlickSettingsView: View {
         appliedTTSCloudBaseURL = cloudTTSBaseURL
         appliedTTSCloudModelID = cloudTTSModelID
         appliedTTSCloudAPIKey = cloudTTSAPIKey
+        appliedTTSCloudLanguage = cloudTTSLanguage
+        appliedTTSCloudVoice = cloudTTSVoice
         draftTranscriptionProviderID = visibleSTTSource(selectedTranscriptionProviderID)
         appliedSTTProvider = draftTranscriptionProviderID
         appliedSTTLocalBaseURL = localEndpointSTTBaseURL
@@ -1064,8 +1079,7 @@ struct KlickSettingsView: View {
                         Button("Apply") {
                             applyWakeWordDraft()
                         }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
+                        .modifier(KlickApplyButtonAppearance(isActive: !isWakeWordLocked && wakeWordDraftHasChanges))
                         .disabled(isWakeWordLocked || !wakeWordDraftHasChanges)
                     }
                     .padding(.horizontal, 14)
@@ -1989,6 +2003,8 @@ struct KlickSettingsView: View {
             companionManager.setCloudTTSBaseURL(cloudTTSBaseURL)
             companionManager.setCloudTTSModelID(cloudTTSModelID)
             companionManager.setCloudTTSAPIKey(cloudTTSAPIKey)
+            companionManager.setCloudTTSLanguage(cloudTTSLanguage)
+            companionManager.setCloudTTSVoice(cloudTTSVoice)
         default:
             break
         }
@@ -1998,6 +2014,8 @@ struct KlickSettingsView: View {
         appliedTTSCloudBaseURL = cloudTTSBaseURL
         appliedTTSCloudModelID = cloudTTSModelID
         appliedTTSCloudAPIKey = cloudTTSAPIKey
+        appliedTTSCloudLanguage = cloudTTSLanguage
+        appliedTTSCloudVoice = cloudTTSVoice
         isTTSMethodLocked = true
         focusedEditGroup = nil
         let manager = companionManager
@@ -2005,6 +2023,76 @@ struct KlickSettingsView: View {
             manager.syncLocalMLXAudioServerLifecycle(stopReason: "voice_method_applied")
         }
         localVoiceAvailability.refresh()
+    }
+
+    @MainActor
+    private func refreshCloudTTSVoiceCatalog(forceRefresh: Bool = false) {
+        let modelID = cloudTTSModelID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !modelID.isEmpty else {
+            cloudTTSVoiceOptions = []
+            return
+        }
+        let trimmedBase = cloudTTSBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let baseURLString = trimmedBase.isEmpty
+            ? OpenAIEndpointResolver.resolve(modelID: companionManager.selectedModel).baseURL.absoluteString
+            : trimmedBase
+        if !forceRefresh,
+           let cached = LocalMLXAudioTTSClient.cachedCloudTTSVoices(
+               baseURLString: baseURLString,
+               modelID: modelID
+           ),
+           !cached.isEmpty {
+            cloudTTSVoiceOptions = cached
+            cloudTTSVoicesReachedEndpoint = true
+            cloudTTSVoicesLoading = false
+            return
+        }
+        let apiKey = cloudTTSAPIKey
+        cloudTTSVoicesLoading = true
+        Task { @MainActor in
+            let result = await LocalMLXAudioTTSClient.discoverCloudTTSVoices(
+                baseURLString: baseURLString,
+                modelID: modelID,
+                apiKey: apiKey,
+                forceRefresh: forceRefresh
+            )
+            cloudTTSVoiceOptions = result.voices
+            cloudTTSVoicesReachedEndpoint = result.reachedEndpoint
+            cloudTTSVoicesLoading = false
+        }
+    }
+
+    private var cloudTTSLanguageOptions: [String] {
+        LocalMLXAudioTTSClient.supportedCloudTTSLanguageCodes.filter { code in
+            cloudTTSVoiceOptions.contains { voice in
+                LocalMLXAudioTTSClient.cloudTTSVoiceLanguageCode(for: voice) == code
+            }
+        }
+    }
+
+    private var cloudTTSVoiceChoices: [String] {
+        guard !cloudTTSLanguage.isEmpty else { return [] }
+        var choices = LocalMLXAudioTTSClient.cloudTTSVoices(
+            cloudTTSVoiceOptions,
+            matchingLanguageCode: cloudTTSLanguage
+        )
+        if !cloudTTSVoice.isEmpty, !choices.contains(cloudTTSVoice) {
+            choices.append(cloudTTSVoice)
+        }
+        return choices
+    }
+
+    private func languageName(for code: String) -> String {
+        switch code {
+        case "de": return "German"
+        case "en": return "English"
+        case "ru": return "Russian"
+        case "uk": return "Ukrainian"
+        case "pl": return "Polish"
+        case "es": return "Spanish"
+        case "sq": return "Albanian"
+        default: return code
+        }
     }
 
     private func applySTTMethodSelection() {
@@ -2045,12 +2133,22 @@ struct KlickSettingsView: View {
         localVoiceAvailability.refresh()
     }
 
+    private static func normalizedReasoningEffort(_ value: String?) -> String? {
+        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else {
+            return nil
+        }
+        return trimmed.lowercased()
+    }
+
     private var endpointDraftHasChanges: Bool {
         codexAgentBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
             != appliedEndpointBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
             || customProviderModelID.trimmingCharacters(in: .whitespacesAndNewlines)
             != appliedEndpointModelID.trimmingCharacters(in: .whitespacesAndNewlines)
             || customEndpointAPIKey != appliedEndpointAPIKey
+            || Self.normalizedReasoningEffort(draftReasoningEffort)
+            != Self.normalizedReasoningEffort(appliedReasoningEffort)
     }
 
     private var wakeWordDraftHasChanges: Bool {
@@ -2068,6 +2166,8 @@ struct KlickSettingsView: View {
             || cloudTTSModelID.trimmingCharacters(in: .whitespacesAndNewlines)
             != appliedTTSCloudModelID.trimmingCharacters(in: .whitespacesAndNewlines)
             || cloudTTSAPIKey != appliedTTSCloudAPIKey
+            || cloudTTSLanguage != appliedTTSCloudLanguage
+            || cloudTTSVoice != appliedTTSCloudVoice
     }
 
     private var sttMethodDraftHasChanges: Bool {
@@ -2106,6 +2206,7 @@ struct KlickSettingsView: View {
             codexAgentBaseURL = appliedEndpointBaseURL
             customProviderModelID = appliedEndpointModelID
             customEndpointAPIKey = appliedEndpointAPIKey
+            draftReasoningEffort = appliedReasoningEffort
             isEndpointLocked = true
         }
         if !isTTSMethodLocked {
@@ -2115,6 +2216,8 @@ struct KlickSettingsView: View {
             cloudTTSBaseURL = appliedTTSCloudBaseURL
             cloudTTSModelID = appliedTTSCloudModelID
             cloudTTSAPIKey = appliedTTSCloudAPIKey
+            cloudTTSLanguage = appliedTTSCloudLanguage
+            cloudTTSVoice = appliedTTSCloudVoice
             isTTSMethodLocked = true
         }
         if !isSTTMethodLocked {
@@ -2358,8 +2461,7 @@ struct KlickSettingsView: View {
                     Button("Apply") {
                         syncCodexProviderSettings()
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
+                    .modifier(KlickApplyButtonAppearance(isActive: !isEndpointLocked && endpointDraftHasChanges))
                     .disabled(isEndpointLocked || !endpointDraftHasChanges)
                 }
                 .padding(.horizontal, 14)
@@ -2484,6 +2586,67 @@ struct KlickSettingsView: View {
                             focusGroup: .tts
                         )
                         .disabled(isTTSMethodLocked)
+                        editableFieldRow(
+                            title: "Language",
+                            subtitle: "Language the voice speaks. Automatic picks a voice for each answer language.",
+                            systemImageName: "globe"
+                        ) {
+                            Picker("", selection: $cloudTTSLanguage) {
+                                Text("Automatic").tag("")
+                                ForEach(cloudTTSLanguageOptions, id: \.self) { code in
+                                    Text(languageName(for: code)).tag(code)
+                                }
+                            }
+                            .pickerStyle(.menu)
+                            .labelsHidden()
+                            .font(appUIFont(size: max(11, bodyFontSize - 1), weight: .regular))
+                        }
+                        .disabled(isTTSMethodLocked)
+                        editableFieldRow(
+                            title: "Voice",
+                            subtitle: "Voice for the selected language. Automatic picks one from the model's catalog.",
+                            systemImageName: "person.wave.2"
+                        ) {
+                            HStack(spacing: 8) {
+                                Picker("", selection: $cloudTTSVoice) {
+                                    Text("Automatic").tag("")
+                                    ForEach(cloudTTSVoiceChoices, id: \.self) { voice in
+                                        Text(voice).tag(voice)
+                                    }
+                                }
+                                .pickerStyle(.menu)
+                                .labelsHidden()
+                                .font(appUIFont(size: max(11, bodyFontSize - 1), weight: .regular))
+                                .disabled(cloudTTSLanguage.isEmpty)
+                                if cloudTTSVoicesLoading {
+                                    ProgressView()
+                                        .controlSize(.small)
+                                }
+                                Spacer(minLength: 0)
+                            }
+                        }
+                        .disabled(isTTSMethodLocked)
+                    }
+                    .onAppear {
+                        refreshCloudTTSVoiceCatalog()
+                    }
+                    .onChange(of: cloudTTSLanguage) { _, newValue in
+                        if newValue.isEmpty
+                            || (!cloudTTSVoice.isEmpty
+                                && LocalMLXAudioTTSClient.cloudTTSVoiceLanguageCode(for: cloudTTSVoice) != newValue) {
+                            cloudTTSVoice = ""
+                        }
+                    }
+                    if cloudTTSVoiceOptions.isEmpty && !cloudTTSVoicesLoading {
+                        Text(
+                            !cloudTTSVoicesReachedEndpoint
+                                ? "Voices could not be loaded from the endpoint. Fill in Base URL and Model ID, then press Edit again."
+                                : "This model reports no voices. Automatic picks the voice."
+                        )
+                        .font(appUIFont(size: subtextFontSize, weight: .regular))
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 4)
                     }
                 }
 
@@ -2491,6 +2654,7 @@ struct KlickSettingsView: View {
                     Spacer()
                     Button("Edit") {
                         isTTSMethodLocked = false
+                        refreshCloudTTSVoiceCatalog()
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
@@ -2498,8 +2662,7 @@ struct KlickSettingsView: View {
                     Button("Apply") {
                         applyTTSMethodSelection()
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
+                    .modifier(KlickApplyButtonAppearance(isActive: !isTTSMethodLocked && ttsMethodDraftHasChanges))
                     .disabled(isTTSMethodLocked || !ttsMethodDraftHasChanges)
                 }
                 .padding(.horizontal, 14)
@@ -2630,8 +2793,7 @@ struct KlickSettingsView: View {
                     Button("Apply") {
                         applySTTMethodSelection()
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
+                    .modifier(KlickApplyButtonAppearance(isActive: !isSTTMethodLocked && sttMethodDraftHasChanges))
                     .disabled(isSTTMethodLocked || !sttMethodDraftHasChanges)
                 }
                 .padding(.horizontal, 14)
@@ -2639,6 +2801,10 @@ struct KlickSettingsView: View {
             }
         }
         .onAppear {
+            if isEndpointLocked {
+                draftReasoningEffort = companionManager.selectedReasoningEffort
+                appliedReasoningEffort = companionManager.selectedReasoningEffort
+            }
             if isTTSMethodLocked {
                 draftTTSProvider = visibleTTSSource(companionManager.selectedTTSProvider)
                 appliedTTSProvider = draftTTSProvider
@@ -2677,11 +2843,11 @@ struct KlickSettingsView: View {
                 ForEach(companionManager.availableReasoningEfforts, id: \.self) { level in
                     actionRow(
                         title: Self.reasoningEffortLabel(for: level),
-                        systemImageName: companionManager.selectedReasoningEffort?.caseInsensitiveCompare(level) == .orderedSame
+                        systemImageName: draftReasoningEffort?.caseInsensitiveCompare(level) == .orderedSame
                             ? "checkmark.circle"
                             : "circle"
                     ) {
-                        companionManager.setSelectedReasoningEffort(level)
+                        draftReasoningEffort = level
                     }
                     .disabled(isEndpointLocked)
                 }
@@ -2753,6 +2919,12 @@ struct KlickSettingsView: View {
                 forceRefresh: forceRefresh
             )
             guard !Task.isCancelled else { return }
+            if isEndpointLocked
+                || Self.normalizedReasoningEffort(draftReasoningEffort)
+                    == Self.normalizedReasoningEffort(appliedReasoningEffort) {
+                draftReasoningEffort = companionManager.selectedReasoningEffort
+                appliedReasoningEffort = companionManager.selectedReasoningEffort
+            }
             if syncCodexConfigOnFinish {
                 _ = try? session.syncProviderConfigurationFromCurrentSettings()
             }
@@ -3411,6 +3583,10 @@ struct KlickSettingsView: View {
             if customEndpointAPIKey != appliedEndpointAPIKey {
                 companionManager.setCodexAgentAPIKey(customEndpointAPIKey)
             }
+            if let draft = draftReasoningEffort,
+               Self.normalizedReasoningEffort(draft) != Self.normalizedReasoningEffort(appliedReasoningEffort) {
+                companionManager.setSelectedReasoningEffort(draft)
+            }
             let endpoint = ClickyCodexConfigTemplate(workerBaseURL: workerBaseURL).openAICompatibleEndpoint.absoluteString
             codexConfigSyncMessage = "Saved to \(configFile.path). Next Agent Mode session uses \(endpoint) · \(session.resolvedModel)."
             isEndpointLocked = true
@@ -3418,6 +3594,7 @@ struct KlickSettingsView: View {
             appliedEndpointBaseURL = codexAgentBaseURL
             appliedEndpointModelID = customProviderModelID
             appliedEndpointAPIKey = customEndpointAPIKey
+            appliedReasoningEffort = draftReasoningEffort
             triggerReasoningEffortRefresh(forceRefresh: true, syncCodexConfigOnFinish: true)
         } catch KlickSettingsValidationError.invalidAgentBaseURL {
             codexConfigSyncMessage = "Not saved: enter a full http:// or https:// URL. Endpoint unchanged."
@@ -4840,5 +5017,23 @@ private struct KlickTutorialOverlay: View {
 
         let clampedY = min(max(chosenY, minY), maxY)
         return CGPoint(x: clampedX, y: clampedY)
+    }
+}
+
+private struct KlickApplyButtonAppearance: ViewModifier {
+    let isActive: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+            .tint(isActive ? Color.green : Color.secondary.opacity(0.35))
+            .foregroundStyle(isActive ? Color.white : Color.secondary)
+            .shadow(
+                color: isActive ? Color.green.opacity(0.35) : Color.clear,
+                radius: isActive ? 4 : 0,
+                y: isActive ? 1 : 0
+            )
+            .animation(.easeInOut(duration: 0.15), value: isActive)
     }
 }

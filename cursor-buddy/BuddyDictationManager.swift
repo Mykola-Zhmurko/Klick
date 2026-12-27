@@ -1109,7 +1109,6 @@ final class BuddyDictationManager: NSObject, ObservableObject {
         guard let startedAt = activeDictationRecordingStartedAt,
               Date().timeIntervalSince(startedAt) >= 0.5 else { return }
 
-        trailingSilenceNoiseFloorLevel = min(max(trailingSilenceNoiseFloorLevel * 0.995 + level * 0.005, 0.02), 0.5)
         let speechThreshold = max(0.08, trailingSilenceNoiseFloorLevel * 3.0)
 
         if level >= speechThreshold {
@@ -1117,6 +1116,8 @@ final class BuddyDictationManager: NSObject, ObservableObject {
             trailingSilenceStartedAt = nil
             return
         }
+
+        trailingSilenceNoiseFloorLevel = min(max(trailingSilenceNoiseFloorLevel * 0.995 + level * 0.005, 0.02), 0.5)
 
         guard speechDetectedInCurrentSession else { return }
         guard let silenceStartedAt = trailingSilenceStartedAt else {

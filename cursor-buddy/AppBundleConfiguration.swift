@@ -47,6 +47,7 @@ nonisolated enum AppBundleConfiguration {
     static let userCloudTTSBaseURLDefaultsKey = "openClickyCloudTTSBaseURL"
     static let userCloudTTSModelIDDefaultsKey = "openClickyCloudTTSModelID"
     static let userCloudTTSVoiceDefaultsKey = "openClickyCloudTTSVoice"
+    static let userCloudTTSLanguageDefaultsKey = "openClickyCloudTTSLanguage"
     static let userCloudTTSAPIKeyDefaultsKey = "openClickyCloudTTSAPIKey"
     static let userCloudSTTBaseURLDefaultsKey = "openClickyCloudSTTBaseURL"
     static let userCloudSTTModelIDDefaultsKey = "openClickyCloudSTTModelID"
@@ -352,6 +353,10 @@ nonisolated enum AppBundleConfiguration {
 
     static func cloudTTSVoice() -> String? {
         userDefaultsValue(forKey: userCloudTTSVoiceDefaultsKey)
+    }
+
+    static func cloudTTSLanguage() -> String? {
+        userDefaultsValue(forKey: userCloudTTSLanguageDefaultsKey)
     }
 
     static func cloudTTSAPIKey() -> String? {

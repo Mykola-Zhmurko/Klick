@@ -722,6 +722,14 @@ struct BlueCursorView: View {
             // Nearly transparent background (helps with compositing)
             Color.black.opacity(0.001)
 
+            if let pulseID = cursorState.clickPulseID,
+               let pulsePoint = cursorState.clickPulseScreenPoint,
+               screenFrame.contains(pulsePoint) {
+                KlickTourClickPulseView(accentColor: overlayCursorColor)
+                    .id(pulseID)
+                    .position(convertScreenPointToSwiftUICoordinates(pulsePoint))
+            }
+
             // Welcome speech bubble (first launch only)
             if isCursorOnThisScreen && !cursorState.isKlickTourActive && showWelcome && !welcomeText.isEmpty {
                 Text(welcomeText)
@@ -1942,42 +1950,29 @@ private struct BlueCursorWaveformView: View {
 private struct BlueCursorSpinnerView: View {
     let cursorColor: Color
     let isActive: Bool
-    @State private var isSpinning = false
+
+    /// Seconds for one full turn.
+    private let turnDuration: TimeInterval = 0.8
 
     var body: some View {
-        Circle()
-            .trim(from: 0.15, to: 0.85)
-            .stroke(
-                AngularGradient(
-                    colors: [
-                        cursorColor.opacity(0.0),
-                        cursorColor
-                    ],
-                    center: .center
-                ),
-                style: StrokeStyle(lineWidth: 2.5, lineCap: .round)
-            )
-            .frame(width: 14, height: 14)
-            .rotationEffect(.degrees(isSpinning && isActive ? 360 : 0))
-            .shadow(color: cursorColor.opacity(0.6), radius: 6, x: 0, y: 0)
-            .onAppear {
-                updateSpinning()
-            }
-            .onChange(of: isActive) { _, _ in
-                updateSpinning()
-            }
-    }
-
-    private func updateSpinning() {
-        if isActive {
-            isSpinning = false
-            withAnimation(.linear(duration: 0.8).repeatForever(autoreverses: false)) {
-                isSpinning = true
-            }
-        } else {
-            withAnimation(nil) {
-                isSpinning = false
-            }
+        TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !isActive)) { timeline in
+            let seconds = timeline.date.timeIntervalSinceReferenceDate
+            let angle = seconds.truncatingRemainder(dividingBy: turnDuration) / turnDuration * 360
+            Circle()
+                .trim(from: 0.15, to: 0.85)
+                .stroke(
+                    AngularGradient(
+                        colors: [
+                            cursorColor.opacity(0.0),
+                            cursorColor
+                        ],
+                        center: .center
+                    ),
+                    style: StrokeStyle(lineWidth: 2.5, lineCap: .round)
+                )
+                .frame(width: 14, height: 14)
+                .rotationEffect(.degrees(angle))
+                .shadow(color: cursorColor.opacity(0.6), radius: 6, x: 0, y: 0)
         }
     }
 }

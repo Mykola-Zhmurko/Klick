@@ -75,13 +75,14 @@ final class KlickAPIAgentLoop {
 
     private nonisolated enum ConversationTurn {
         case user(String)
-        case assistant(text: String, toolCalls: [KlickAPIAgentToolCall])
+        case contextAssistant(String)
+        case assistant(text: String, toolCalls: [KlickAPIAgentToolCall], reasoningContent: String?)
         case toolResults([ToolResultItem])
     }
 
     private(set) var isRunning = false
     private var cancelRequested = false
-    private var activeTurnTask: Task<(assistantText: String, toolCalls: [KlickAPIAgentToolCall]), Error>?
+    private var activeTurnTask: Task<(assistantText: String, toolCalls: [KlickAPIAgentToolCall], reasoningContent: String?), Error>?
 
     func cancel() {
         cancelRequested = true
@@ -91,9 +92,11 @@ final class KlickAPIAgentLoop {
 
     func run(
         instruction: String,
+        conversationHistory: [(user: String, assistant: String)] = [],
         systemPrompt: String,
         api: KlickAPIAgentLoopAPI,
-        tools: [KlickAPIAgentTool]
+        tools: [KlickAPIAgentTool],
+        reasoningEffort: String?
     ) async -> Outcome {
         if cancelRequested { return .cancelled }
         if isRunning { return .failed("a Klick agent run is already active") }
@@ -104,7 +107,12 @@ final class KlickAPIAgentLoop {
             isRunning = false
         }
 
-        var turns: [ConversationTurn] = [.user(instruction)]
+        var turns: [ConversationTurn] = []
+        for pair in conversationHistory {
+            turns.append(.user(pair.user))
+            turns.append(.contextAssistant(pair.assistant))
+        }
+        turns.append(.user(instruction))
         var handlers: [String: KlickAPIAgentTool] = [:]
         for tool in tools {
             handlers[tool.name] = tool
@@ -118,8 +126,10 @@ final class KlickAPIAgentLoop {
                 "executor": "api_agent_loop",
                 "executionMethod": api.executionMethod,
                 "model": api.modelName,
+                "reasoningEffort": reasoningEffort ?? "default",
                 "stepLimit": Self.maxSteps,
-                "toolCount": tools.count
+                "toolCount": tools.count,
+                "historyCount": conversationHistory.count
             ]
         )
 
@@ -134,7 +144,7 @@ final class KlickAPIAgentLoop {
                 return .cancelled
             }
 
-            let (assistantText, toolCalls): (String, [KlickAPIAgentToolCall])
+            let (assistantText, toolCalls, reasoningContent): (String, [KlickAPIAgentToolCall], String?)
             do {
                 let currentTurns = turns
                 let turnTask = Task {
@@ -143,12 +153,13 @@ final class KlickAPIAgentLoop {
                         systemPrompt: systemPrompt,
                         turns: currentTurns,
                         tools: tools,
+                        reasoningEffort: reasoningEffort,
                         step: step
                     )
                 }
                 activeTurnTask = turnTask
                 defer { activeTurnTask = nil }
-                (assistantText, toolCalls) = try await turnTask.value
+                (assistantText, toolCalls, reasoningContent) = try await turnTask.value
             } catch is CancellationError {
                 KlickMessageLogStore.shared.append(
                     lane: "agent",
@@ -205,7 +216,7 @@ final class KlickAPIAgentLoop {
                 return .finished(summary: summary)
             }
 
-            turns.append(.assistant(text: assistantText, toolCalls: toolCalls))
+            turns.append(.assistant(text: assistantText, toolCalls: toolCalls, reasoningContent: reasoningContent))
 
             var stepToolResults: [ToolResultItem] = []
             for toolCall in toolCalls {
@@ -222,7 +233,7 @@ final class KlickAPIAgentLoop {
                         lane: "agent",
                         direction: "outgoing",
                         event: "api_agent_loop.finished",
-                        fields: ["step": step, "summary": finalSummary, "toolCalls": toolCalls.count]
+                        fields: ["step": step, "summary": finalSummary, "toolCalls": toolCalls.count, "batchSize": toolCalls.count]
                     )
                     return .finished(summary: finalSummary)
                 }
@@ -310,8 +321,9 @@ final class KlickAPIAgentLoop {
         systemPrompt: String,
         turns: [ConversationTurn],
         tools: [KlickAPIAgentTool],
+        reasoningEffort: String?,
         step: Int
-    ) async throws -> (assistantText: String, toolCalls: [KlickAPIAgentToolCall]) {
+    ) async throws -> (assistantText: String, toolCalls: [KlickAPIAgentToolCall], reasoningContent: String?) {
         switch api {
         case .openAICompatible(let endpoint, let apiKey):
             return try await requestOpenAICompatible(
@@ -320,6 +332,7 @@ final class KlickAPIAgentLoop {
                 tools: tools,
                 endpoint: endpoint,
                 apiKey: apiKey,
+                reasoningEffort: reasoningEffort,
                 step: step
             )
         case .anthropic(let baseURL, let model, let apiKey):
@@ -341,8 +354,9 @@ final class KlickAPIAgentLoop {
         tools: [KlickAPIAgentTool],
         endpoint: OpenAIEndpointResolver.ResolvedEndpoint,
         apiKey: String?,
+        reasoningEffort: String?,
         step: Int
-    ) async throws -> (assistantText: String, toolCalls: [KlickAPIAgentToolCall]) {
+    ) async throws -> (assistantText: String, toolCalls: [KlickAPIAgentToolCall], reasoningContent: String?) {
         var messages: [[String: Any]] = [
             ["role": "system", "content": systemPrompt]
         ]
@@ -350,7 +364,9 @@ final class KlickAPIAgentLoop {
             switch turn {
             case .user(let text):
                 messages.append(["role": "user", "content": text])
-            case .assistant(let text, let toolCalls):
+            case .contextAssistant(let text):
+                messages.append(["role": "assistant", "content": text])
+            case .assistant(let text, let toolCalls, let reasoningContent):
                 let serializedToolCalls: [[String: Any]] = toolCalls.map { call in
                     [
                         "id": call.id,
@@ -361,11 +377,15 @@ final class KlickAPIAgentLoop {
                         ]
                     ]
                 }
-                messages.append([
+                var assistantMessage: [String: Any] = [
                     "role": "assistant",
                     "content": text,
                     "tool_calls": serializedToolCalls
-                ])
+                ]
+                if let reasoning = reasoningContent, !reasoning.isEmpty {
+                    assistantMessage["reasoning_content"] = reasoning
+                }
+                messages.append(assistantMessage)
             case .toolResults(let results):
                 for item in results {
                     messages.append([
@@ -395,12 +415,15 @@ final class KlickAPIAgentLoop {
         if let apiKey, !apiKey.isEmpty {
             request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
         }
-        let body: [String: Any] = [
+        var body: [String: Any] = [
             "model": endpoint.modelID,
             "messages": messages,
             "tools": toolPayload,
             "tool_choice": "auto"
         ]
+        if let effort = reasoningEffort?.trimmingCharacters(in: .whitespacesAndNewlines), !effort.isEmpty {
+            body["reasoning_effort"] = effort
+        }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let json = try await performJSONRequest(request)
 
@@ -414,6 +437,8 @@ final class KlickAPIAgentLoop {
         }
 
         let text = (message["content"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let rawReasoning = (message["reasoning_content"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let reasoningContent = (rawReasoning?.isEmpty == false) ? rawReasoning : nil
         let rawToolCalls = message["tool_calls"] as? [[String: Any]] ?? []
         let parsedToolCalls: [KlickAPIAgentToolCall] = rawToolCalls.enumerated().map { index, toolCall in
             let callID = toolCall["id"] as? String ?? "call_\(step)_\(index)"
@@ -422,7 +447,7 @@ final class KlickAPIAgentLoop {
             let rawArguments = function["arguments"] as? String ?? "{}"
             return KlickAPIAgentToolCall(id: callID, name: name, arguments: rawArguments)
         }
-        return (assistantText: text, toolCalls: parsedToolCalls)
+        return (assistantText: text, toolCalls: parsedToolCalls, reasoningContent: reasoningContent)
     }
 
     private static func requestAnthropic(
@@ -433,7 +458,7 @@ final class KlickAPIAgentLoop {
         model: String,
         apiKey: String?,
         step: Int
-    ) async throws -> (assistantText: String, toolCalls: [KlickAPIAgentToolCall]) {
+    ) async throws -> (assistantText: String, toolCalls: [KlickAPIAgentToolCall], reasoningContent: String?) {
         var messages: [[String: Any]] = []
         for turn in turns {
             switch turn {
@@ -444,7 +469,14 @@ final class KlickAPIAgentLoop {
                         ["type": "text", "text": text]
                     ]
                 ])
-            case .assistant(let text, let toolCalls):
+            case .contextAssistant(let text):
+                messages.append([
+                    "role": "assistant",
+                    "content": [
+                        ["type": "text", "text": text]
+                    ]
+                ])
+            case .assistant(let text, let toolCalls, _):
                 var contentBlocks: [[String: Any]] = []
                 if !text.isEmpty {
                     contentBlocks.append(["type": "text", "text": text])
@@ -528,7 +560,7 @@ final class KlickAPIAgentLoop {
             }
         }
         let assistantText = textParts.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-        return (assistantText: assistantText, toolCalls: toolCalls)
+        return (assistantText: assistantText, toolCalls: toolCalls, reasoningContent: nil)
     }
 
     private static func performJSONRequest(_ request: URLRequest) async throws -> [String: Any] {

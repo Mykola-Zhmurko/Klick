@@ -91,7 +91,9 @@ extension CompanionManager {
             (#"\(\s*\d{1,5}(?:\.\d+)?\s*[,;]\s*\d{1,5}(?:\.\d+)?\s*\)"#, " "),
             (#"\[\s*\d{1,5}(?:\.\d+)?\s*[,;]\s*\d{1,5}(?:\.\d+)?\s*\]"#, " "),
             (#"\bx\s*[:=]\s*\d{1,5}(?:\.\d+)?(?:\s*[,;]\s*|\s+)y\s*[:=]\s*\d{1,5}(?:\.\d+)?(?!\d)(?!\.\d)"#, " "),
-            (#"(?<!\[)\b(?:bei|at|auf|position|koordinaten|koordinate|coordinates|coordinate|punkt|point)(?:\s+|:\s*)\d{1,5}(?:\.\d+)?\s*[,;]\s*\d{1,5}(?:\.\d+)?(?!\d)(?!\.\d)"#, "")
+            (#"(?<!\[)\b(?:bei|at|auf|position|koordinaten|koordinate|coordinates|coordinate|punkt|point)(?:\s+|:\s*)\d{1,5}(?:\.\d+)?\s*[,;]\s*\d{1,5}(?:\.\d+)?(?!\d)(?!\.\d)"#, ""),
+            (#"(?<!\d)\d{3,5}\s*[,;]\s*\d{3,5}(?!\d)(?!\.\d)"#, " "),
+            (#"\bx\s*[=:]?\s*\d{2,5}\s*,?\s*y\s*[=:]?\s*\d{2,5}(?!\d)(?!\.\d)"#, " ")
         ]
         return specs.compactMap { spec in
             guard let regex = try? NSRegularExpression(pattern: spec.pattern, options: [.caseInsensitive]) else {
