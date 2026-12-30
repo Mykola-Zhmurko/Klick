@@ -19,6 +19,13 @@ The first open of the DMG needs a right-click → Open (or System Settings → P
 
 Download only from the [Releases page](https://github.com/Mykola-Zhmurko/Klick/releases) or build from this repository — other copies are not official.
 
+## Setup
+
+1. Open Klick from the menu bar and grant Accessibility, Screen Recording, Microphone and Speech Recognition under Settings → System → Core permissions.
+2. Settings → Models: pick the main model — a cloud provider or any OpenAI-compatible endpoint with your own API key, or a local model (MLX, Ollama or another local server). Set Voice — speak (TTS) and Voice — listen (STT) separately: cloud, local, or the Mac's own voice and speech recognition.
+3. Optional, Settings → Agents: Agent Mode, chat HUD, sidebar, Automations and MCP servers need a harness (Claude Code, Codex, Antigravity, Gemini CLI, Aider, OpenCode, Cursor Agent). Without one Klick works in API mode.
+4. Settings → Basic → Voice controls: push-to-talk, wake word, answer mode and captions. Keys stay in the macOS Keychain; app data lives in `~/Library/Application Support/Klick`.
+
 ## What it does
 
 - Push-to-talk: ask out loud or dictate text, Klick answers out loud
@@ -26,6 +33,63 @@ Download only from the [Releases page](https://github.com/Mykola-Zhmurko/Klick/r
 - A second cursor that points at the element it means
 - Real work: files, shell, browser, GitHub via MCP, native computer use as a fallback
 - Results as answers, reports, PDFs, DOCX, spreadsheets and images
+
+## Project structure
+
+```
+Klick/
+├── cursor-buddy/                 # main app target (Swift + SwiftUI)
+│   ├── cursor_buddyApp.swift     app entry, lifecycle, menu bar
+│   ├── CompanionManager*.swift   central facade, delegates to the coordinators below
+│   ├── VoiceRouter.swift         voice routing + provider dispatch
+│   ├── ScreenContextCoordinator.swift   screenshots, screen + window context
+│   ├── ComputerUseCoordinator.swift     pointing, clicking, typing
+│   ├── AgentOrchestrator.swift   background agent sessions
+│   ├── ExternalControlBridge.swift      local HTTP bridge for automations
+│   ├── CompanionPersistence.swift       settings + state persistence
+│   ├── CompanionChatLog.swift           chat and voice transcript log
+│   ├── CompanionPermissionsCoordinator.swift  permission prompts
+│   ├── CompanionCaptionCoordinator.swift      captions
+│   ├── KlickUpdateChecker.swift  update check against GitHub Releases
+│   ├── Codex*.swift, Claude*.swift, *Provider.swift   harness + model clients
+│   ├── *Window*.swift, OverlayWindow.swift, *View*.swift  windows and UI
+│   └── ...
+├── Packages/                     # local SwiftPM packages
+│   ├── OCCore/                   models, settings, theme, shared state
+│   ├── OCUI/                     design system, reusable views
+│   ├── OCBrowser/                embedded browser workspace + browser agent
+│   ├── OCComputerUseCore/        computer-use core: screens, AX, coordinates
+│   ├── OCAudioCore/              audio capture and playback helpers
+│   ├── OCMemory/                 memory store
+│   ├── OCMarkdown/               markdown rendering
+│   ├── OCAutomation/             automation primitives
+│   ├── OCFoundation/             low-level shared helpers
+│   └── OC3D/                     3D generation helpers
+├── KlickWidgets/                 WidgetKit extension
+├── AppResources/Klick/           bundled resources: prompts (SOUL.md, AGENTS.md),
+│                                 skills, harness templates, computer-use runtime,
+│                                 Claude Agent SDK bridge
+├── cursor-buddyTests/            unit tests
+├── cursor-buddyUITests/          UI tests
+├── cursor-buddy.xcodeproj        Xcode project (scheme: cursor-buddy)
+├── docs/                         docs and screenshots
+└── skills/, scripts/, examples/  development helpers
+```
+
+How one request flows:
+
+```
+hotkey / wake word / chat / automation
+                │
+                ▼
+        CompanionManager (facade)
+                ├── VoiceRouter ──────────────► Apple / Claude SDK / Claude API / Codex / OpenAI / Deepgram
+                ├── ScreenContextCoordinator ──► screenshot + accessibility context
+                ├── ComputerUseCoordinator ────► native computer use / background computer use
+                └── AgentOrchestrator ─────────► harness CLI (Claude Code, Codex, …)
+```
+
+Where to look first: `cursor-buddy/cursor_buddyApp.swift` for startup, `CompanionManager.swift` for the main entry points, and one coordinator file at a time for the actual behaviour. The Xcode scheme is `cursor-buddy`; the product is named Klick.
 
 ## Screenshots
 
