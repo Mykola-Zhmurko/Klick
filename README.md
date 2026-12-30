@@ -93,10 +93,6 @@ Where to look first: `cursor-buddy/cursor_buddyApp.swift` for startup, `Companio
 
 ## Screenshots
 
-![Ask Klick](docs/screenshots/ask-klick.png)
-
-*Ask from anywhere — type or speak.*
-
 ![Ask Klick focused in the app](docs/screenshots/ask-klick-focused.png)
 
 *Focused in the app you are in — Klick asks about Telegram while you chat there.*
