@@ -76,17 +76,41 @@ Klick/
 └── skills/, scripts/, examples/  development helpers
 ```
 
-How one request flows:
+How a request flows:
 
-```
-hotkey / wake word / chat / automation
-                │
-                ▼
-        CompanionManager (facade)
-                ├── VoiceRouter ──────────────► Apple / Claude SDK / Claude API / Codex / OpenAI / Deepgram
-                ├── ScreenContextCoordinator ──► screenshot + accessibility context
-                ├── ComputerUseCoordinator ────► native computer use / background computer use
-                └── AgentOrchestrator ─────────► harness CLI (Claude Code, Codex, …)
+```mermaid
+flowchart LR
+    subgraph Input
+        direction TB
+        A1["Hotkey / push-to-talk"]
+        A2["Wake word"]
+        A3["Chat & notch UI"]
+        A4["Automations / local HTTP bridge"]
+    end
+
+    subgraph App["cursor-buddy (app target)"]
+        CM["CompanionManager<br/>central facade"]
+        VR["VoiceRouter"]
+        SC["ScreenContextCoordinator"]
+        CU["ComputerUseCoordinator"]
+        AO["AgentOrchestrator"]
+        UP["KlickUpdateChecker"]
+    end
+
+    subgraph Engines["Models, engines & harnesses"]
+        direction TB
+        E1["Speech: TTS / STT<br/>Apple · cloud · local"]
+        E2["Models: Apple on-device<br/>Claude · OpenAI · Deepgram · local"]
+        E3["Harness CLIs<br/>Claude Code · Codex · …"]
+        E4["Screen capture + Accessibility<br/>OCComputerUseCore"]
+    end
+
+    A1 & A2 & A3 & A4 --> CM
+    CM --> VR --> E1 & E2
+    CM --> SC --> E4
+    CM --> CU --> E4
+    CM --> AO --> E3
+    CM --> UP
 ```
 
 Where to look first: `cursor-buddy/cursor_buddyApp.swift` for startup, `CompanionManager.swift` for the main entry points, and one coordinator file at a time for the actual behaviour. The Xcode scheme is `cursor-buddy`; the product is named Klick.
