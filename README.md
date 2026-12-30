@@ -166,11 +166,17 @@ In Xcode: pick the `cursor-buddy` scheme, set your signing team, press `Cmd+R`, 
 |  | Klick | Freefall | OpenAI Skydive | HeyClicky |
 | --- | --- | --- | --- | --- |
 | Open source | Yes, MIT | Yes, MIT | No | No |
+| Native UI | Yes — Swift/SwiftUI, menu bar, notch, shortcuts | — | Yes — macOS app | — |
 | Models | Any: OpenAI, Anthropic, Gemini, OpenRouter, local | Any | OpenAI only | Chosen by the vendor |
+| Your own harness | Claude Code, Codex, Gemini CLI, Aider, OpenCode, Cursor Agent | — | No | No |
+| Local voice and speech | Yes — the Mac's own voice and speech, or local models | — | No | No |
 | Platforms | macOS | macOS, Windows and Linux (preview) | macOS | macOS and Windows |
+| Account | None — keys and settings stay on the Mac | — | ChatGPT Pro | — |
 | Price | Free, you pay your model usage | Free, you pay your model usage | ChatGPT Pro, from $100 a month | Free tier, $20 and $100 plans |
 
-Details for other products as of December 2026.
+Details for other products as of December 2026. `—` means not offered or not documented.
+
+What Klick adds on top of the other open-source option: a native Swift/SwiftUI app (menu bar, notch, shortcuts, no web wrapper), the Mac's own voice and speech or local models for a fully local setup, your existing harnesses (Claude Code, Codex, Gemini CLI and more) instead of only one, background agent sessions, MCP servers, and built-in update checking.
 
 ## FAQ
 
