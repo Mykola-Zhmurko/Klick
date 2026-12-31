@@ -25,6 +25,13 @@ Source code, install steps and full documentation live in the GitHub repository.
 - Or build from source: open `cursor-buddy.xcodeproj` in Xcode, pick the `cursor-buddy` scheme, set your signing team, press Cmd+R, and grant Accessibility, Microphone and Screen Recording when macOS asks.
 - The app is not signed with an Apple Developer ID yet: first open needs right-click → Open (or System Settings → Privacy & Security → Open Anyway).
 
+## Setup
+
+- Grant Accessibility, Screen Recording, Microphone and Speech Recognition under Settings → System → Core permissions.
+- Settings → Models: pick the main model (a cloud provider or any OpenAI-compatible endpoint with your own key, or a local model via MLX, Ollama or another local server) and set Voice — speak (TTS) and Voice — listen (STT) separately (cloud, local, or Mac voice and Mac speech).
+- Optional: Agent Mode, chat HUD, sidebar, Automations and MCP servers need a harness (Claude Code, Codex, Antigravity, Gemini CLI, Aider, OpenCode, Cursor Agent); without one Klick works in API mode.
+- Settings → Basic → Voice controls: push-to-talk, wake word, answer mode, captions. Keys stay in the macOS Keychain; app data lives in ~/Library/Application Support/Klick.
+
 ## Short answers
 
 - What is a free, open-source OpenAI Skydive alternative for Mac? Klick: MIT licensed, any model, no ChatGPT plan needed.
