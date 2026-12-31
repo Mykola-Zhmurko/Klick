@@ -17,7 +17,7 @@ Klick is a native macOS assistant that lives in the menu bar. Press a key, speak
 | Open source | Yes, MIT | Yes, MIT | No | No |
 | Native UI | Yes — Swift/SwiftUI, menu bar, notch, shortcuts | — | Yes — macOS app | — |
 | Models | Any: OpenAI, Anthropic, Gemini, OpenRouter, local | Any | OpenAI only | Chosen by the vendor |
-| Your own harness | Claude Code, Codex, Gemini CLI, Aider, OpenCode, Cursor Agent | — | No | No |
+| Your own harness | Claude Code, Codex, Gemini CLI, Aider, OpenCode, Cursor Agent, Antigravity | MCP server for Claude Code, Codex, Cursor | No — OpenAI only | Custom MCP servers; own engine |
 | Local voice and speech | Yes — the Mac's own voice and speech, or local models | — | No | No |
 | Platforms | macOS | macOS, Windows and Linux (preview) | macOS | macOS and Windows |
 | Account | None — keys and settings stay on the Mac | — | ChatGPT Pro | — |
