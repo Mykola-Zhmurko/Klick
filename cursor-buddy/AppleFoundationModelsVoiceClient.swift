@@ -104,12 +104,26 @@ enum AppleFoundationModelsVoiceClient {
                 guard lowercased.contains("context") && lowercased.contains("exceeded") else {
                     throw error
                 }
+                let retrySystemPromptBudget = max(0, Self.contextCharacterBudget - userPrompt.count - minimumScreenChars)
+                let retryScreenReserve = images.isEmpty ? 0 : minimumScreenChars
+                let retrySystemPrompt: String
+                if systemPrompt.count + userPrompt.count + retryScreenReserve > Self.contextCharacterBudget,
+                   systemPrompt.count > retrySystemPromptBudget {
+                    retrySystemPrompt = String(systemPrompt.prefix(retrySystemPromptBudget))
+                } else {
+                    retrySystemPrompt = systemPrompt
+                }
                 let retryAssembled = await Self.buildInstructions(
-                    systemPrompt: systemPrompt,
+                    systemPrompt: retrySystemPrompt,
                     images: images,
                     maxScreenLines: images.isEmpty ? 0 : Self.minimumScreenLineCount
                 )
-                let retryInstructions = retryAssembled.instructions
+                var retryInstructions = retryAssembled.instructions
+                if retryInstructions.count + userPrompt.count > Self.contextCharacterBudget,
+                   retrySystemPrompt.count > retrySystemPromptBudget {
+                    let suffix = retryInstructions.dropFirst(retrySystemPrompt.count)
+                    retryInstructions = String(retrySystemPrompt.prefix(retrySystemPromptBudget)) + suffix
+                }
                 let retryLines = retryAssembled.screenLines
                 let retrySession = LanguageModelSession(instructions: retryInstructions)
                 print("[AppleFM] respond attempt=2 instructionChars=\(retryInstructions.count) promptChars=\(userPrompt.count) historyTurns=0 screenLines=\(retryLines)")

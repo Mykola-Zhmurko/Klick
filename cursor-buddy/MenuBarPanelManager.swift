@@ -42,7 +42,7 @@ final class MenuBarPanelManager: NSObject {
     private var contentSizeObserver: NSObjectProtocol?
     private var contentResizeWorkItem: DispatchWorkItem?
     private var isPanelPinned = false
-    private var themeObserver: NSObjectProtocol?
+    private var themeObserver: KlickUserDefaultsKeyObserver?
     private var glassBackdrop: KlickLiquidGlassBackdropView?
     private weak var observedStatusItemWindow: NSWindow?
     private var statusItemMoveObserver: NSObjectProtocol?
@@ -93,26 +93,18 @@ final class MenuBarPanelManager: NSObject {
             }
         }
 
-        themeObserver = NotificationCenter.default.addObserver(
-            forName: UserDefaults.didChangeNotification,
-            object: UserDefaults.standard,
-            queue: .main
-        ) { [weak self] _ in
-            // M22: the closure already runs on the main queue (.main above), but
-            // Swift 6 still sees it as nonisolated unless we assert main-actor
-            // execution explicitly.
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.refreshThemeAppearance()
-                self.refreshGlassBackdropAccent()
-            }
+        themeObserver = KlickUserDefaultsKeyObserver(
+            defaults: .standard,
+            keys: [KlickDefaults.userThemeDefaultsKey, ClickyAccentTheme.userDefaultsKey]
+        ) { [weak self] in
+            guard let self else { return }
+            self.refreshThemeAppearance()
+            self.refreshGlassBackdropAccent()
         }
     }
 
     deinit {
-        if let observer = themeObserver {
-            NotificationCenter.default.removeObserver(observer)
-        }
+        themeObserver?.invalidate()
         if let monitor = clickOutsideMonitor {
             NSEvent.removeMonitor(monitor)
         }
@@ -154,6 +146,8 @@ final class MenuBarPanelManager: NSObject {
 
         button.image = makeClickyMenuBarIcon()
         button.image?.isTemplate = true
+        button.setAccessibilityTitle("Klick")
+        button.toolTip = "Klick"
         button.action = #selector(statusItemClicked(_:))
         button.target = self
         button.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -265,8 +259,8 @@ final class MenuBarPanelManager: NSObject {
     /// permissions and the start button right away.
     func showPanelOnLaunch() {
         // Small delay so the status item has time to appear in the menu bar
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-            self.showPanel()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            self?.showPanel()
         }
     }
 

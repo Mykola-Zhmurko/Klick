@@ -51,6 +51,7 @@ struct MemoryDrawerView: View {
           .foregroundColor(DS.Colors.textSecondary)
       }
       .buttonStyle(.plain)
+      .accessibilityLabel("Close memory drawer")
     }
     .padding(.horizontal, 12)
     .padding(.vertical, 10)
@@ -139,6 +140,7 @@ struct MemoryDrawerView: View {
       }
       .buttonStyle(.plain)
       .disabled(draftAddition.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+      .accessibilityLabel("Add to memory")
     }
     .padding(.horizontal, 10)
     .padding(.vertical, 10)

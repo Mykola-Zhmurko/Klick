@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 import Combine
+import OCCore
 
 enum KlickHUDLayout {
     static let width: CGFloat = 980
@@ -23,27 +24,20 @@ private final class KlickHUDPanel: NSPanel {
 final class CodexHUDWindowManager: NSObject, NSWindowDelegate {
     private var panel: NSPanel?
     private weak var glassBackdrop: KlickLiquidGlassBackdropView?
-    private var themeObserver: NSObjectProtocol?
+    private var themeObserver: KlickUserDefaultsKeyObserver?
 
     override init() {
         super.init()
-        themeObserver = NotificationCenter.default.addObserver(
-            forName: UserDefaults.didChangeNotification,
-            object: UserDefaults.standard,
-            queue: .main
-        ) { [weak self] _ in
-            // M22: the notification is delivered on the main queue, but Swift 6
-            // still treats this callback as nonisolated unless we assert it.
-            MainActor.assumeIsolated {
-                self?.refreshThemeAppearance()
-            }
+        themeObserver = KlickUserDefaultsKeyObserver(
+            defaults: .standard,
+            keys: [KlickDefaults.userThemeDefaultsKey]
+        ) { [weak self] in
+            self?.refreshThemeAppearance()
         }
     }
 
     deinit {
-        if let observer = themeObserver {
-            NotificationCenter.default.removeObserver(observer)
-        }
+        themeObserver?.invalidate()
     }
 
     nonisolated func windowShouldClose(_ sender: NSWindow) -> Bool {
@@ -1279,7 +1273,7 @@ struct CodexHUDView: View {
     private static func persistDroppedImage(_ data: Data) -> URL? {
         let directory = FileManager.default
             .homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/OpenClicky/AgentMode/DroppedAttachments", isDirectory: true)
+            .appendingPathComponent("Library/Application Support/Klick/AgentMode/DroppedAttachments", isDirectory: true)
 
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -1425,6 +1419,13 @@ struct CodexHUDView: View {
         return "Replying to “\(snippet)\(text.count > snippet.count ? "…" : "")”: "
     }
 
+    private static let shortDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .short
+        formatter.timeStyle = .none
+        return formatter
+    }()
+
     private static func relativeTimeString(from date: Date, now: Date) -> String {
         let seconds = max(0, Int(now.timeIntervalSince(date)))
         if seconds < 10 { return "just now" }
@@ -1435,10 +1436,7 @@ struct CodexHUDView: View {
         if hours < 24 { return "\(hours)h ago" }
         let days = hours / 24
         if days < 7 { return "\(days)d ago" }
-        let formatter = DateFormatter()
-        formatter.dateStyle = .short
-        formatter.timeStyle = .none
-        return formatter.string(from: date)
+        return shortDateFormatter.string(from: date)
     }
 
     private func toolLabel(for commandText: String) -> String {

@@ -37,7 +37,13 @@ struct ChatWorkspaceView: View {
   @ObservedObject var companionManager: CompanionManager
   @ObservedObject private var agentStore = KlickAgentStore.shared
   @ObservedObject private var skillDiscoveryStore = KlickSkillDiscoveryStore.shared
+  @AppStorage(AppBundleConfiguration.connectedCLIHarnessIDDefaultsKey) private var connectedCLIHarnessID = ""
   var openMemory: () -> Void
+
+  private var isAPIMode: Bool {
+    _ = connectedCLIHarnessID
+    return KlickHarnessAccess.isAPIMode
+  }
   var prepareVoiceFollowUp: () -> Void
   var dismiss: () -> Void
 
@@ -103,7 +109,7 @@ struct ChatWorkspaceView: View {
       }
 
       VStack(spacing: 0) {
-        if KlickHarnessAccess.isAPIMode {
+        if isAPIMode {
           harnessNotice
         }
 
@@ -123,12 +129,12 @@ struct ChatWorkspaceView: View {
           close: dismiss,
           chromeMode: .embedded
         )
-        .disabled(KlickHarnessAccess.isAPIMode)
-        .opacity(KlickHarnessAccess.isAPIMode ? 0.45 : 1)
+        .disabled(isAPIMode)
+        .opacity(isAPIMode ? 0.45 : 1)
 
         composer
-          .disabled(KlickHarnessAccess.isAPIMode)
-          .opacity(KlickHarnessAccess.isAPIMode ? 0.45 : 1)
+          .disabled(isAPIMode)
+          .opacity(isAPIMode ? 0.45 : 1)
 
         ChatContextMeterView(session: companionManager.codexAgentSession)
       }
@@ -204,6 +210,7 @@ struct ChatWorkspaceView: View {
 
         TextField(droppedAttachments.isEmpty ? "Ask anything" : "Ask about the attachment…", text: $draft, axis: .vertical)
           .textFieldStyle(.plain)
+          .klickWordUndo(text: $draft)
           .font(appUIFont(size: max(13, bodyFontSize), weight: .medium))
           .foregroundColor(Self.textPrimary)
           .lineLimit(1...12)
@@ -437,7 +444,7 @@ struct ChatWorkspaceView: View {
   private static func persistDroppedImage(_ data: Data) -> URL? {
     let directory = FileManager.default
       .homeDirectoryForCurrentUser
-      .appendingPathComponent("Library/Application Support/OpenClicky/AgentMode/DroppedAttachments", isDirectory: true)
+      .appendingPathComponent("Library/Application Support/Klick/AgentMode/DroppedAttachments", isDirectory: true)
 
     do {
       try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

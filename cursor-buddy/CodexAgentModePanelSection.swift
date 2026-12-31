@@ -139,6 +139,7 @@ struct CodexAgentModePanelSection: View {
                         .fill(canRun ? DS.Colors.accent : DS.Colors.accent.opacity(0.35))
                 )
                 .disabled(!canRun)
+                .accessibilityLabel("Send prompt")
             }
         }
         .padding(9)
@@ -523,12 +524,12 @@ private struct CodexInlineResponseScrollFadeMask: View {
 struct CodexAgentModeSettingsSheet: View {
     @ObservedObject var session: CodexAgentSession
     @AppStorage(ClickyAccentTheme.userDefaultsKey) private var selectedAccentThemeID = ClickyAccentTheme.blue.rawValue
-    @AppStorage(AppBundleConfiguration.userAnthropicAPIKeyDefaultsKey) private var userAnthropicAPIKey = ""
-    @AppStorage(AppBundleConfiguration.userElevenLabsAPIKeyDefaultsKey) private var userElevenLabsAPIKey = ""
+    @State private var userAnthropicAPIKey = ""
+    @State private var userElevenLabsAPIKey = ""
     @AppStorage(AppBundleConfiguration.userElevenLabsVoiceIDDefaultsKey) private var userElevenLabsVoiceID = ""
-    @AppStorage(AppBundleConfiguration.userCodexAgentAPIKeyDefaultsKey) private var userCodexAgentAPIKey = ""
-    @AppStorage(AppBundleConfiguration.userAssemblyAIAPIKeyDefaultsKey) private var userAssemblyAIAPIKey = ""
-    @AppStorage(AppBundleConfiguration.userDeepgramAPIKeyDefaultsKey) private var userDeepgramAPIKey = ""
+    @State private var userCodexAgentAPIKey = ""
+    @State private var userAssemblyAIAPIKey = ""
+    @State private var userDeepgramAPIKey = ""
     var knowledgeIndex: OCCore.WikiManager.Index
     var responseCard: ClickyResponseCard?
     var transcriptionProviderDisplayName: String
@@ -790,6 +791,13 @@ struct CodexAgentModeSettingsSheet: View {
                 .fill(DS.Colors.background)
         )
         .animation(.easeOut(duration: 0.15), value: selectedAccentThemeID)
+        .onAppear {
+            userAnthropicAPIKey = AppBundleConfiguration.anthropicAPIKey() ?? ""
+            userElevenLabsAPIKey = AppBundleConfiguration.elevenLabsAPIKey() ?? ""
+            userCodexAgentAPIKey = AppBundleConfiguration.openAIAPIKey() ?? ""
+            userAssemblyAIAPIKey = AppBundleConfiguration.assemblyAIAPIKey() ?? ""
+            userDeepgramAPIKey = AppBundleConfiguration.deepgramAPIKey() ?? ""
+        }
     }
 
     private var settingsHeader: some View {
@@ -806,6 +814,7 @@ struct CodexAgentModeSettingsSheet: View {
             }
             .buttonStyle(.plain)
             .pointerCursor()
+            .accessibilityLabel("Back")
 
             Text("Settings")
                 .clickyInterfaceFont(size: 14, weight: .bold)
@@ -825,6 +834,7 @@ struct CodexAgentModeSettingsSheet: View {
             }
             .buttonStyle(.plain)
             .pointerCursor()
+            .accessibilityLabel("Close settings")
         }
         .padding(.horizontal, 7)
         .padding(.top, 12)

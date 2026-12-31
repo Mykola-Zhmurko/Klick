@@ -52,7 +52,7 @@ enum BuddyTranscriptionProviderID: String, CaseIterable, Identifiable {
         case .localMLXAudio:
             return "Runs on this Mac, e.g. mlx-audio or another local service."
         case .localEndpoint:
-            return "Ollama or another local server. No API key."
+            return "Ollama or another local server. API key optional."
         case .mainModel:
             return "Follows main model"
         case .cloud:
@@ -197,7 +197,7 @@ enum BuddyTranscriptionProviderFactory {
                     displayName: "Local",
                     baseURLString: AppBundleConfiguration.localEndpointSTTBaseURL() ?? "http://127.0.0.1:11434/v1",
                     modelID: AppBundleConfiguration.localEndpointSTTModelID() ?? "",
-                    apiKey: nil,
+                    apiKey: AppBundleConfiguration.localEndpointSTTAPIKey(),
                     requiresLocalServer: false
                 )
             } else {
@@ -260,7 +260,7 @@ enum BuddyTranscriptionProviderFactory {
                         displayName: "Main model",
                         baseURLString: AppBundleConfiguration.localEndpointSTTBaseURL() ?? "http://127.0.0.1:11434/v1",
                         modelID: AppBundleConfiguration.localEndpointSTTModelID() ?? "",
-                        apiKey: nil,
+                        apiKey: AppBundleConfiguration.localEndpointSTTAPIKey(),
                         requiresLocalServer: false
                     )
                     : AppleSpeechTranscriptionProvider()

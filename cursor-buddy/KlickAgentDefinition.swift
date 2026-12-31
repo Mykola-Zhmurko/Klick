@@ -6,7 +6,7 @@
 //  one of two roots:
 //
 //    Built-ins (read-only, ships with the app):
-//      <App Support>/OpenClicky/agents/<slug>/
+//      <App Support>/Klick/agents/<slug>/
 //    User (writable, overrides a built-in by slug match per file):
 //      ~/.openclicky/agents/<slug>/
 //
@@ -126,16 +126,16 @@ struct KlickAgentDefinition: Identifiable, Equatable {
     let appSupport = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
       ?? home.appendingPathComponent("Library/Application Support")
     let codexHome = appSupport
-      .appendingPathComponent("OpenClicky", isDirectory: true)
+      .appendingPathComponent("Klick", isDirectory: true)
       .appendingPathComponent("AgentMode", isDirectory: true)
-      .appendingPathComponent("CodexHome", isDirectory: true)
+      .appendingPathComponent("AgentHome", isDirectory: true)
 
     let effectiveDir = (isUserDefined ? userDirectory : (builtinDirectory ?? userDirectory))
     let searchRoots = [
       effectiveDir.appendingPathComponent("skills", isDirectory: true),
       userDirectory.appendingPathComponent("skills", isDirectory: true),
       builtinDirectory?.appendingPathComponent("skills", isDirectory: true),
-      codexHome.appendingPathComponent("OpenClickyLearnedSkills", isDirectory: true),
+      codexHome.appendingPathComponent("Skills", isDirectory: true),
       codexHome.appendingPathComponent("OpenClickyBundledSkills", isDirectory: true),
       codexHome.appendingPathComponent("skills", isDirectory: true).appendingPathComponent(".system", isDirectory: true),
       home.appendingPathComponent(".codex", isDirectory: true).appendingPathComponent("skills", isDirectory: true),

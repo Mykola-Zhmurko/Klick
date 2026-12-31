@@ -18,6 +18,10 @@ final class KlickSettingsWindowManager {
         present(companionManager: companionManager, initialSection: .models)
     }
 
+    func showUpdatesSection(companionManager: CompanionManager) {
+        present(companionManager: companionManager, initialSection: .updates)
+    }
+
     func showSection(sectionRawValue: String, groupID: String?, companionManager: CompanionManager) {
         let section = KlickSettingsSection(rawValue: sectionRawValue) ?? .basic
         present(companionManager: companionManager, initialSection: section, initialGroupID: groupID)
@@ -40,6 +44,7 @@ enum KlickSettingsSection: String, CaseIterable, Identifiable {
     case agents
     case integrations
     case system
+    case updates
 
     var id: String { rawValue }
 
@@ -51,6 +56,7 @@ enum KlickSettingsSection: String, CaseIterable, Identifiable {
         case .agents: return "Agents"
         case .integrations: return "Integrations"
         case .system: return "System"
+        case .updates: return "Updates"
         }
     }
 
@@ -62,6 +68,7 @@ enum KlickSettingsSection: String, CaseIterable, Identifiable {
         case .agents: return "person.2"
         case .integrations: return "point.3.connected.trianglepath.dotted"
         case .system: return "server.rack"
+        case .updates: return "arrow.down.circle"
         }
     }
 }
@@ -75,6 +82,7 @@ fileprivate extension KlickSettingsSection {
         case .agents: return .settingsSidebarAgents
         case .integrations: return .settingsSidebarIntegrations
         case .system: return .settingsSidebarSystem
+        case .updates: return .settingsSidebarUpdates
         }
     }
 }
@@ -186,6 +194,16 @@ enum KlickSettingsSearchIndex {
             keywords: ["voice", "stt", "listen", "listening", "transcription", "dictation", "microphone", "speech", "local", "lokal", "ollama", "service", "mlx", "model"]
         ),
         KlickSettingsSearchEntry(
+            title: "Installed harnesses",
+            section: .agents,
+            keywords: ["harness", "harnesses", "installed", "connect", "disconnect", "cli", "opencode", "gemini", "aider", "cursor", "antigravity", "codex"]
+        ),
+        KlickSettingsSearchEntry(
+            title: "Connect a harness to Klick",
+            section: .agents,
+            keywords: ["mcp", "server", "bridge", "token", "claude code", "codex", "cursor", "opencode", "gemini", "32123", "http", "reverse", "connect"]
+        ),
+        KlickSettingsSearchEntry(
             title: "Harness required",
             section: .agents,
             keywords: ["harness", "claude code", "codex", "agents", "api"]
@@ -245,6 +263,11 @@ enum KlickSettingsSearchIndex {
             title: "App",
             section: .system,
             keywords: ["app", "about", "quit", "exit", "klick"]
+        ),
+        KlickSettingsSearchEntry(
+            title: "Updates",
+            section: .updates,
+            keywords: ["update", "updates", "version", "release", "github", "aktualisieren", "herunterladen", "download", "automatisch", "check"]
         )
     ]
 
@@ -252,6 +275,9 @@ enum KlickSettingsSearchIndex {
         entries.filter { entry in
             if !KlickHarnessAccess.showsHarnessSettings,
                entry.section == .agents || entry.title == "MCP servers" {
+                return false
+            }
+            if entry.title == "Harness required", !KlickHarnessAccess.isAPIMode {
                 return false
             }
             return true
@@ -304,6 +330,7 @@ struct KlickSettingsView: View {
     @ObservedObject private var petLibrary = ClickyBuddyPetLibrary.shared
     @StateObject private var openPetsCatalog = OpenPetsCatalogStore()
     @StateObject private var localVoiceAvailability = KlickLocalVoiceAvailability.shared
+    @ObservedObject private var updateChecker = KlickUpdateChecker.shared
     @AppStorage(ClickyAccentTheme.userDefaultsKey) private var selectedAccentThemeID = ClickyAccentTheme.blue.rawValue
     @AppStorage(ClickyCursorAvatarStyle.userDefaultsKey) private var avatarStyleRawValue = ClickyCursorAvatarStyle.default.storageValue
     @State private var userAnthropicAPIKey = ""
@@ -321,8 +348,10 @@ struct KlickSettingsView: View {
     @State private var cloudTTSAPIKey = ""
     @State private var cloudTTSLanguage = ""
     @State private var cloudTTSVoice = ""
+    @State private var cloudTTSVoicesByLanguage: [String: String] = [:]
     @State private var appliedTTSCloudLanguage = ""
     @State private var appliedTTSCloudVoice = ""
+    @State private var appliedTTSCloudVoicesByLanguage: [String: String] = [:]
     @State private var cloudTTSVoiceOptions: [String] = []
     @State private var cloudTTSVoicesLoading = false
     @State private var cloudTTSVoicesReachedEndpoint = true
@@ -331,8 +360,11 @@ struct KlickSettingsView: View {
     @State private var cloudSTTAPIKey = ""
     @State private var localEndpointTTSBaseURL = ""
     @State private var localEndpointTTSModelID = ""
+    @State private var localEndpointTTSVoice = ""
+    @State private var localEndpointTTSAPIKey = ""
     @State private var localEndpointSTTBaseURL = ""
     @State private var localEndpointSTTModelID = ""
+    @State private var localEndpointSTTAPIKey = ""
     @State private var wakeWordDraft: String = ""
     private enum SettingsEditGroup: Hashable {
         case mainEndpoint
@@ -346,6 +378,24 @@ struct KlickSettingsView: View {
     @State private var appliedEndpointBaseURL = ""
     @State private var appliedEndpointModelID = ""
     @State private var appliedEndpointAPIKey = ""
+    private enum ModelPickerTarget: Equatable {
+        case mainModel
+        case localTTS
+        case cloudTTS
+        case localSTT
+        case cloudSTT
+    }
+
+    @State private var modelPickerTarget: ModelPickerTarget = .mainModel
+    @State private var modelPickerIsPresented = false
+    @State private var modelPickerModels: [String] = []
+    @State private var modelPickerDiscoveredModels: [KlickModelListDiscovery.DiscoveredModel] = []
+    @State private var modelPickerPopularModels: [String] = []
+    @State private var modelPickerIsLoading = false
+    @State private var modelPickerSearchText = ""
+    @State private var modelPickerLoadFailed = false
+    @State private var modelPickerFetchTask: Task<Void, Never>?
+    @FocusState private var modelPickerSearchFocused: Bool
     @State private var draftReasoningEffort: String?
     @State private var appliedReasoningEffort: String?
     @State private var isWakeWordLocked = true
@@ -355,6 +405,8 @@ struct KlickSettingsView: View {
     @State private var appliedTTSProvider: KlickTTSProvider = .systemVoice
     @State private var appliedTTSLocalBaseURL = ""
     @State private var appliedTTSLocalModelID = ""
+    @State private var appliedTTSLocalVoice = ""
+    @State private var appliedTTSLocalAPIKey = ""
     @State private var appliedTTSCloudBaseURL = ""
     @State private var appliedTTSCloudModelID = ""
     @State private var appliedTTSCloudAPIKey = ""
@@ -363,6 +415,7 @@ struct KlickSettingsView: View {
     @State private var appliedSTTProvider: BuddyTranscriptionProviderID = .appleSpeech
     @State private var appliedSTTLocalBaseURL = ""
     @State private var appliedSTTLocalModelID = ""
+    @State private var appliedSTTLocalAPIKey = ""
     @State private var appliedSTTCloudBaseURL = ""
     @State private var appliedSTTCloudModelID = ""
     @State private var appliedSTTCloudAPIKey = ""
@@ -384,6 +437,7 @@ struct KlickSettingsView: View {
     @State private var localAudioCatalogRefreshTask: Task<Void, Never>?
     @State private var localAudioVoicesRefreshTask: Task<Void, Never>?
     @State private var reasoningEffortRefreshTask: Task<Void, Never>?
+    @State private var suppressNextSelectedModelRefresh = false
     @State private var userElevenLabsAPIKey = ""
     @AppStorage(AppBundleConfiguration.userElevenLabsVoiceIDDefaultsKey) private var userElevenLabsVoiceID = ""
     @State private var userCartesiaAPIKey = ""
@@ -403,6 +457,7 @@ struct KlickSettingsView: View {
     @AppStorage(AppBundleConfiguration.userAppBoldTextDefaultsKey) private var appBoldTextEnabled = false
     @AppStorage(AppBundleConfiguration.userInterfaceTextSizeDefaultsKey) private var interfaceTextSizeRawValue = KlickInterfaceTextSize.fallback.rawValue
     @AppStorage(AppBundleConfiguration.openClickyVoicePlaybackVolumeDefaultsKey) private var openClickyVoicePlaybackVolume = AppBundleConfiguration.voicePlaybackVolume()
+    @AppStorage(AppBundleConfiguration.userWakeWordSpeakingWaitSecondsDefaultsKey) private var wakeWordSpeakingWaitSeconds = AppBundleConfiguration.defaultWakeWordSpeakingWaitSeconds
     @AppStorage(AppBundleConfiguration.userAnswerModeDefaultsKey) private var answerModeRawValue = AppBundleConfiguration.defaultAnswerMode.rawValue
     @State private var userCodexAgentAPIKey = ""
     @State private var userAssemblyAIAPIKey = ""
@@ -411,6 +466,10 @@ struct KlickSettingsView: View {
     @AppStorage(AppBundleConfiguration.userMCPComposioConnectEnabledDefaultsKey) private var mcpComposioConnectEnabled = false
     @AppStorage(AppBundleConfiguration.userMCPComputerUseEnabledDefaultsKey) private var mcpComputerUseEnabled = false
     @AppStorage(AppBundleConfiguration.userMCPCuaDriverCommandDefaultsKey) private var mcpCuaDriverCommand = CuaDriverMCPConfiguration.resolvedCommandPath() ?? ""
+    @State private var externalControlBridgeTokenDraft = ""
+    @State private var savedExternalControlBridgeToken = ""
+    @State private var isExternalControlBridgeTokenRevealed = false
+    @AppStorage(AppBundleConfiguration.connectedCLIHarnessIDDefaultsKey) private var connectedCLIHarnessID = ""
     @AppStorage(AppBundleConfiguration.userDesktopNotificationsEnabledDefaultsKey) private var desktopNotificationsEnabled = true
     @AppStorage(AppBundleConfiguration.userAgentCompletionVoiceEnabledDefaultsKey) private var agentCompletionVoiceEnabled = true
     @AppStorage(AppBundleConfiguration.userWidgetsEnabledDefaultsKey) private var widgetsEnabled = true
@@ -427,6 +486,8 @@ struct KlickSettingsView: View {
     @State private var settingsSearchAutoJumpTask: Task<Void, Never>?
     @State private var gogCLIStatus = KlickGogCLIStatus.unknown
     @State private var isRefreshingGogCLIStatus = false
+    @State private var copiedActionRowID: String?
+    @State private var copiedActionRowResetTask: Task<Void, Never>?
     @State private var codexConfigSyncMessage = "Agent tool settings are saved to the agent settings file for new Agent Mode sessions."
     @State private var notificationAuthorizationSummary = "Checking..."
     @State private var notificationAuthorizationGranted = false
@@ -567,7 +628,8 @@ struct KlickSettingsView: View {
                     .background(Color(nsColor: .windowBackgroundColor).opacity(0.03))
                     .contentShape(Rectangle())
                     .onTapGesture {
-                        cancelActiveEdits()
+                        NSApp.keyWindow?.makeFirstResponder(nil)
+                        focusedEditGroup = nil
                     }
                 }
                 .onChange(of: settingsSearchText) { _, _ in
@@ -638,6 +700,9 @@ struct KlickSettingsView: View {
         }
         .onDisappear {
             removeEditEscapeMonitor()
+            copiedActionRowResetTask?.cancel()
+            copiedActionRowResetTask = nil
+            copiedActionRowID = nil
         }
         .onChange(of: companionManager.isKlickTutorialActive) { _, isActive in
             if isActive {
@@ -731,13 +796,20 @@ struct KlickSettingsView: View {
         cloudTTSAPIKey = AppBundleConfiguration.cloudTTSAPIKey() ?? ""
         cloudTTSLanguage = AppBundleConfiguration.cloudTTSLanguage() ?? ""
         cloudTTSVoice = AppBundleConfiguration.cloudTTSVoice() ?? ""
+        cloudTTSVoicesByLanguage = AppBundleConfiguration.cloudTTSVoicesByLanguageCode()
         cloudSTTBaseURL = AppBundleConfiguration.cloudSTTBaseURL() ?? ""
         cloudSTTModelID = AppBundleConfiguration.cloudSTTModelID() ?? ""
         cloudSTTAPIKey = AppBundleConfiguration.cloudSTTAPIKey() ?? ""
         localEndpointTTSBaseURL = AppBundleConfiguration.localEndpointTTSBaseURL() ?? ""
         localEndpointTTSModelID = AppBundleConfiguration.localEndpointTTSModelID() ?? ""
+        localEndpointTTSVoice = AppBundleConfiguration.localEndpointTTSVoice() ?? ""
+        localEndpointTTSAPIKey = AppBundleConfiguration.localEndpointTTSAPIKey() ?? ""
         localEndpointSTTBaseURL = AppBundleConfiguration.localEndpointSTTBaseURL() ?? ""
         localEndpointSTTModelID = AppBundleConfiguration.localEndpointSTTModelID() ?? ""
+        localEndpointSTTAPIKey = AppBundleConfiguration.localEndpointSTTAPIKey() ?? ""
+        let bridgeToken = AppBundleConfiguration.externalControlBridgeToken() ?? ""
+        externalControlBridgeTokenDraft = bridgeToken
+        savedExternalControlBridgeToken = bridgeToken
         isEndpointLocked = true
         isTTSMethodLocked = true
         isSTTMethodLocked = true
@@ -753,15 +825,19 @@ struct KlickSettingsView: View {
         appliedTTSProvider = draftTTSProvider
         appliedTTSLocalBaseURL = localEndpointTTSBaseURL
         appliedTTSLocalModelID = localEndpointTTSModelID
+        appliedTTSLocalVoice = localEndpointTTSVoice
+        appliedTTSLocalAPIKey = localEndpointTTSAPIKey
         appliedTTSCloudBaseURL = cloudTTSBaseURL
         appliedTTSCloudModelID = cloudTTSModelID
         appliedTTSCloudAPIKey = cloudTTSAPIKey
         appliedTTSCloudLanguage = cloudTTSLanguage
         appliedTTSCloudVoice = cloudTTSVoice
+        appliedTTSCloudVoicesByLanguage = cloudTTSVoicesByLanguage
         draftTranscriptionProviderID = visibleSTTSource(selectedTranscriptionProviderID)
         appliedSTTProvider = draftTranscriptionProviderID
         appliedSTTLocalBaseURL = localEndpointSTTBaseURL
         appliedSTTLocalModelID = localEndpointSTTModelID
+        appliedSTTLocalAPIKey = localEndpointSTTAPIKey
         appliedSTTCloudBaseURL = cloudSTTBaseURL
         appliedSTTCloudModelID = cloudSTTModelID
         appliedSTTCloudAPIKey = cloudSTTAPIKey
@@ -774,6 +850,9 @@ struct KlickSettingsView: View {
             Self.settingsSearchIndex.filter { entry in
                 if !KlickHarnessAccess.showsHarnessSettings,
                    entry.section == .agents || entry.title == "MCP servers" {
+                    return false
+                }
+                if entry.title == "Harness required", !KlickHarnessAccess.isAPIMode {
                     return false
                 }
                 return entry.title.localizedCaseInsensitiveContains(query)
@@ -845,6 +924,7 @@ struct KlickSettingsView: View {
                     .foregroundColor(.secondary)
                 TextField("Search settings", text: $settingsSearchText)
                     .textFieldStyle(.plain)
+                    .klickWordUndo(text: $settingsSearchText)
                     .font(appUIFont(size: bodyFontSize - 1, weight: .regular))
                     .onSubmit {
                         if let first = settingsSearchResults.first {
@@ -970,7 +1050,15 @@ struct KlickSettingsView: View {
             return "Google Workspace, MCP servers, and connected external services."
         case .system:
             return "macOS access permissions, logs, and utilities."
+        case .updates:
+            return isGermanUI
+                ? "Aktuelle Klick-Version prüfen und neue Releases von GitHub laden."
+                : "Check your current Klick version and download new releases from GitHub."
         }
+    }
+
+    private var isGermanUI: Bool {
+        KlickUpdateChecker.prefersGermanUI
     }
 
     private var liquidGlassPreview: some View {
@@ -1034,6 +1122,165 @@ struct KlickSettingsView: View {
             integrationsPanel
         case .system:
             systemPanel
+        case .updates:
+            updatesPanel
+        }
+    }
+
+    private var updatesPanel: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            settingsGroup("Updates") {
+                valueRow(
+                    title: isGermanUI ? "Aktuelle Version" : "Current version",
+                    subtitle: "Version \(updateChecker.currentVersion)",
+                    systemImageName: "info.circle"
+                )
+                Divider()
+                    .padding(.leading, 48)
+                toggleRow(
+                    title: isGermanUI ? "Automatisch nach Updates suchen" : "Automatically check for updates",
+                    subtitle: isGermanUI
+                        ? "Prüft beim App-Start und alle 24 Stunden auf neue Releases."
+                        : "Checks for new releases at launch and every 24 hours.",
+                    systemImageName: "arrow.triangle.2.circlepath",
+                    isOn: $updateChecker.automaticChecksEnabled
+                )
+                Divider()
+                    .padding(.leading, 48)
+                HStack(spacing: 12) {
+                    rowIcon("arrow.clockwise")
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(isGermanUI ? "Manuelle Suche" : "Manual check")
+                            .font(appUIFont(size: bodyFontSize, weight: .medium))
+                        Text(updatesLastCheckedSubtitle)
+                            .font(appUIFont(size: subtextFontSize, weight: .regular))
+                            .foregroundColor(.secondary)
+                    }
+                    Spacer()
+                    Button {
+                        updateChecker.checkForUpdatesNow()
+                    } label: {
+                        HStack(spacing: 6) {
+                            if updateChecker.isChecking {
+                                ProgressView()
+                                    .controlSize(.small)
+                            }
+                            Text(isGermanUI ? "Jetzt nach Updates suchen" : "Check for updates now")
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(updateChecker.isChecking)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 11)
+
+                if updateChecker.state != .idle {
+                    Divider()
+                        .padding(.leading, 48)
+                    updateResultView
+                }
+            }
+        }
+    }
+
+    private var updatesLastCheckedSubtitle: String {
+        guard let lastCheckedAt = updateChecker.lastCheckedAt else {
+            return isGermanUI
+                ? "Noch nicht geprüft."
+                : "Not checked yet."
+        }
+        let formatted = lastCheckedAt.formatted(date: .abbreviated, time: .shortened)
+        return isGermanUI
+            ? "Zuletzt geprüft: \(formatted)"
+            : "Last checked: \(formatted)"
+    }
+
+    @ViewBuilder
+    private var updateResultView: some View {
+        switch updateChecker.state {
+        case .idle:
+            EmptyView()
+        case .checking:
+            HStack(spacing: 10) {
+                ProgressView()
+                    .controlSize(.small)
+                Text(isGermanUI ? "Suche nach Updates…" : "Checking for updates…")
+                    .font(appUIFont(size: bodyFontSize, weight: .regular))
+                    .foregroundColor(.secondary)
+                Spacer()
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+        case .upToDate(let currentVersion, _):
+            HStack(spacing: 10) {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundColor(.green)
+                    .font(appUIFont(size: bodyFontSize + 1, weight: .semibold))
+                Text(isGermanUI ? "Alles aktuell (Version \(currentVersion))" : "Up to date (Version \(currentVersion))")
+                    .font(appUIFont(size: bodyFontSize, weight: .medium))
+                Spacer()
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+        case .updateAvailable(let release):
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 10) {
+                    Image(systemName: "arrow.down.circle.fill")
+                        .foregroundColor(.accentColor)
+                        .font(appUIFont(size: bodyFontSize + 1, weight: .semibold))
+                    Text(isGermanUI ? "Neue Version \(release.version) verfügbar" : "New version \(release.version) available")
+                        .font(appUIFont(size: bodyFontSize, weight: .semibold))
+                    Spacer()
+                }
+                if !release.name.isEmpty,
+                   release.name != release.tagName,
+                   release.name != release.version {
+                    Text(release.name)
+                        .font(appUIFont(size: subtextFontSize, weight: .medium))
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if !release.body.isEmpty {
+                    Text(release.body)
+                        .font(appUIFont(size: subtextFontSize, weight: .regular))
+                        .foregroundColor(.secondary)
+                        .lineLimit(4)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                HStack(spacing: 8) {
+                    Button(isGermanUI ? "Release öffnen" : "Open release") {
+                        NSWorkspace.shared.open(release.htmlURL)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
+                    if let downloadURL = release.downloadURL {
+                        Button(isGermanUI ? "Herunterladen" : "Download") {
+                            NSWorkspace.shared.open(downloadURL)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                    }
+                    Spacer()
+                }
+                .padding(.top, 2)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+        case .failed(let error):
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundColor(.orange)
+                    .font(appUIFont(size: bodyFontSize + 1, weight: .semibold))
+                Text(error.localizedMessage(isGerman: isGermanUI))
+                    .font(appUIFont(size: bodyFontSize, weight: .regular))
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer()
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
         }
     }
 
@@ -1063,6 +1310,7 @@ struct KlickSettingsView: View {
                     ) {
                         TextField(KlickWakeWordManager.defaultWakePhrase, text: $wakeWordDraft)
                             .textFieldStyle(.roundedBorder)
+                            .klickWordUndo(text: $wakeWordDraft)
                             .font(appUIFont(size: max(11, bodyFontSize - 1), weight: .regular))
                             .focused($focusedEditGroup, equals: .wakeWord)
                             .disabled(isWakeWordLocked)
@@ -1085,6 +1333,27 @@ struct KlickSettingsView: View {
                     .padding(.horizontal, 14)
                     .padding(.vertical, 11)
 
+                    editableFieldRow(
+                        title: "Speaking wait",
+                        subtitle: "How long you can pause after your last word before Klick stops listening and sends your words.",
+                        systemImageName: "timer"
+                    ) {
+                        HStack(spacing: 10) {
+                            Slider(
+                                value: Binding(
+                                    get: { wakeWordSpeakingWaitSeconds },
+                                    set: { wakeWordSpeakingWaitSeconds = min(max($0, AppBundleConfiguration.minimumWakeWordSpeakingWaitSeconds), AppBundleConfiguration.maximumWakeWordSpeakingWaitSeconds) }
+                                ),
+                                in: AppBundleConfiguration.minimumWakeWordSpeakingWaitSeconds...AppBundleConfiguration.maximumWakeWordSpeakingWaitSeconds,
+                                step: 0.5
+                            )
+                            Text(String(format: "%.1f s", wakeWordSpeakingWaitSeconds))
+                                .clickyInterfaceFont(size: 12, weight: .medium, design: .monospaced)
+                                .foregroundColor(.secondary)
+                                .frame(width: 42, alignment: .trailing)
+                        }
+                    }
+
                     if !companionManager.hasSpeechRecognitionPermission {
                         permissionRow(
                             title: "Speech Recognition",
@@ -1094,14 +1363,6 @@ struct KlickSettingsView: View {
                             action: { companionManager.requestSpeechRecognitionPermission() }
                         )
                     }
-                }
-
-                if let wakeWordError = wakeWordManager.lastErrorMessage,
-                   !wakeWordError.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    warningRow(
-                        title: "Wake-word listener",
-                        subtitle: wakeWordError
-                    )
                 }
 
                 valueRow(
@@ -1454,18 +1715,27 @@ struct KlickSettingsView: View {
                 subtitle: "Where the local voice service listens (default: 127.0.0.1:8010). Current: \(AppBundleConfiguration.localAudioBaseURL())",
                 systemImageName: "server.rack"
             ) {
+                let hostBinding = Binding(
+                    get: { localAudioHost },
+                    set: {
+                        localAudioHost = $0
+                        companionManager.setLocalAudioHost($0)
+                    }
+                )
+                let portBinding = Binding(
+                    get: { localAudioPort },
+                    set: {
+                        localAudioPort = $0
+                        companionManager.setLocalAudioPort($0)
+                    }
+                )
                 HStack(spacing: 8) {
                     TextField(
                         AppBundleConfiguration.defaultLocalAudioHost,
-                        text: Binding(
-                            get: { localAudioHost },
-                            set: {
-                                localAudioHost = $0
-                                companionManager.setLocalAudioHost($0)
-                            }
-                        )
+                        text: hostBinding
                     )
                     .textFieldStyle(.roundedBorder)
+                    .klickWordUndo(text: hostBinding)
                     .font(appUIFont(size: max(11, bodyFontSize - 1), weight: .regular))
 
                     Text(":")
@@ -1474,15 +1744,10 @@ struct KlickSettingsView: View {
 
                     TextField(
                         String(AppBundleConfiguration.defaultLocalAudioPort),
-                        text: Binding(
-                            get: { localAudioPort },
-                            set: {
-                                localAudioPort = $0
-                                companionManager.setLocalAudioPort($0)
-                            }
-                        )
+                        text: portBinding
                     )
                     .textFieldStyle(.roundedBorder)
+                    .klickWordUndo(text: portBinding)
                     .clickyInterfaceFont(size: max(11, bodyFontSize - 1), design: .monospaced)
                     .frame(width: 86)
                 }
@@ -1984,38 +2249,51 @@ struct KlickSettingsView: View {
     }
 
     private func applyTTSMethodSelection() {
-        switch draftTTSProvider {
-        case .localEndpoint:
-            localEndpointTTSBaseURL = localEndpointTTSBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-            localEndpointTTSModelID = localEndpointTTSModelID.trimmingCharacters(in: .whitespacesAndNewlines)
-        case .cloud:
-            cloudTTSBaseURL = cloudTTSBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-            cloudTTSModelID = cloudTTSModelID.trimmingCharacters(in: .whitespacesAndNewlines)
-        default:
-            break
-        }
+        localEndpointTTSBaseURL = localEndpointTTSBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        localEndpointTTSModelID = localEndpointTTSModelID.trimmingCharacters(in: .whitespacesAndNewlines)
+        localEndpointTTSVoice = localEndpointTTSVoice.trimmingCharacters(in: .whitespacesAndNewlines)
+        localEndpointTTSAPIKey = localEndpointTTSAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        cloudTTSBaseURL = cloudTTSBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        cloudTTSModelID = cloudTTSModelID.trimmingCharacters(in: .whitespacesAndNewlines)
+        cloudTTSAPIKey = cloudTTSAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        cloudTTSLanguage = cloudTTSLanguage.trimmingCharacters(in: .whitespacesAndNewlines)
+        cloudTTSVoice = cloudTTSVoice.trimmingCharacters(in: .whitespacesAndNewlines)
         companionManager.setTTSProvider(draftTTSProvider)
-        switch draftTTSProvider {
-        case .localEndpoint:
-            companionManager.setLocalEndpointTTSBaseURL(localEndpointTTSBaseURL)
-            companionManager.setLocalEndpointTTSModelID(localEndpointTTSModelID)
-        case .cloud:
-            companionManager.setCloudTTSBaseURL(cloudTTSBaseURL)
-            companionManager.setCloudTTSModelID(cloudTTSModelID)
-            companionManager.setCloudTTSAPIKey(cloudTTSAPIKey)
-            companionManager.setCloudTTSLanguage(cloudTTSLanguage)
-            companionManager.setCloudTTSVoice(cloudTTSVoice)
-        default:
-            break
+        companionManager.setLocalEndpointTTSBaseURL(localEndpointTTSBaseURL)
+        companionManager.setLocalEndpointTTSModelID(localEndpointTTSModelID)
+        companionManager.setLocalEndpointTTSVoice(localEndpointTTSVoice)
+        companionManager.setLocalEndpointTTSAPIKey(localEndpointTTSAPIKey)
+        companionManager.setCloudTTSBaseURL(cloudTTSBaseURL)
+        companionManager.setCloudTTSModelID(cloudTTSModelID)
+        companionManager.setCloudTTSAPIKey(cloudTTSAPIKey)
+        companionManager.setCloudTTSLanguage(cloudTTSLanguage)
+        companionManager.setCloudTTSVoice(cloudTTSVoice)
+        for code in LocalMLXAudioTTSClient.supportedCloudTTSLanguageCodes {
+            let pin = (cloudTTSVoicesByLanguage[code] ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            companionManager.setCloudTTSVoice(pin, forLanguageCode: code)
         }
+        localEndpointTTSBaseURL = AppBundleConfiguration.localEndpointTTSBaseURL() ?? ""
+        localEndpointTTSModelID = AppBundleConfiguration.localEndpointTTSModelID() ?? ""
+        localEndpointTTSVoice = AppBundleConfiguration.localEndpointTTSVoice() ?? ""
+        localEndpointTTSAPIKey = AppBundleConfiguration.localEndpointTTSAPIKey() ?? ""
+        cloudTTSBaseURL = AppBundleConfiguration.cloudTTSBaseURL() ?? ""
+        cloudTTSModelID = AppBundleConfiguration.cloudTTSModelID() ?? ""
+        cloudTTSAPIKey = AppBundleConfiguration.cloudTTSAPIKey() ?? ""
+        cloudTTSLanguage = AppBundleConfiguration.cloudTTSLanguage() ?? ""
+        cloudTTSVoice = AppBundleConfiguration.cloudTTSVoice() ?? ""
+        cloudTTSVoicesByLanguage = AppBundleConfiguration.cloudTTSVoicesByLanguageCode()
         appliedTTSProvider = draftTTSProvider
         appliedTTSLocalBaseURL = localEndpointTTSBaseURL
         appliedTTSLocalModelID = localEndpointTTSModelID
+        appliedTTSLocalVoice = localEndpointTTSVoice
+        appliedTTSLocalAPIKey = localEndpointTTSAPIKey
         appliedTTSCloudBaseURL = cloudTTSBaseURL
         appliedTTSCloudModelID = cloudTTSModelID
         appliedTTSCloudAPIKey = cloudTTSAPIKey
         appliedTTSCloudLanguage = cloudTTSLanguage
         appliedTTSCloudVoice = cloudTTSVoice
+        appliedTTSCloudVoicesByLanguage = cloudTTSVoicesByLanguage
         isTTSMethodLocked = true
         focusedEditGroup = nil
         let manager = companionManager
@@ -2082,6 +2360,33 @@ struct KlickSettingsView: View {
         return choices
     }
 
+    private func cloudTTSVoicePinBinding(for languageCode: String) -> Binding<String> {
+        Binding(
+            get: { cloudTTSVoicesByLanguage[languageCode] ?? "" },
+            set: { newValue in
+                let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                if trimmed.isEmpty {
+                    cloudTTSVoicesByLanguage.removeValue(forKey: languageCode)
+                } else {
+                    cloudTTSVoicesByLanguage[languageCode] = trimmed
+                }
+            }
+        )
+    }
+
+    private func cloudTTSVoicePinChoices(for languageCode: String) -> [String] {
+        var choices = LocalMLXAudioTTSClient.cloudTTSVoices(
+            cloudTTSVoiceOptions,
+            matchingLanguageCode: languageCode
+        )
+        if let pinned = cloudTTSVoicesByLanguage[languageCode],
+           !pinned.isEmpty,
+           !choices.contains(pinned) {
+            choices.append(pinned)
+        }
+        return choices
+    }
+
     private func languageName(for code: String) -> String {
         switch code {
         case "de": return "German"
@@ -2111,6 +2416,7 @@ struct KlickSettingsView: View {
         case .localEndpoint:
             companionManager.setLocalEndpointSTTBaseURL(localEndpointSTTBaseURL)
             companionManager.setLocalEndpointSTTModelID(localEndpointSTTModelID)
+            companionManager.setLocalEndpointSTTAPIKey(localEndpointSTTAPIKey)
         case .cloud:
             companionManager.setCloudSTTBaseURL(cloudSTTBaseURL)
             companionManager.setCloudSTTModelID(cloudSTTModelID)
@@ -2121,6 +2427,7 @@ struct KlickSettingsView: View {
         appliedSTTProvider = draftTranscriptionProviderID
         appliedSTTLocalBaseURL = localEndpointSTTBaseURL
         appliedSTTLocalModelID = localEndpointSTTModelID
+        appliedSTTLocalAPIKey = localEndpointSTTAPIKey
         appliedSTTCloudBaseURL = cloudSTTBaseURL
         appliedSTTCloudModelID = cloudSTTModelID
         appliedSTTCloudAPIKey = cloudSTTAPIKey
@@ -2161,6 +2468,9 @@ struct KlickSettingsView: View {
             != appliedTTSLocalBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
             || localEndpointTTSModelID.trimmingCharacters(in: .whitespacesAndNewlines)
             != appliedTTSLocalModelID.trimmingCharacters(in: .whitespacesAndNewlines)
+            || localEndpointTTSVoice.trimmingCharacters(in: .whitespacesAndNewlines)
+            != appliedTTSLocalVoice.trimmingCharacters(in: .whitespacesAndNewlines)
+            || localEndpointTTSAPIKey != appliedTTSLocalAPIKey
             || cloudTTSBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
             != appliedTTSCloudBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
             || cloudTTSModelID.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2168,6 +2478,7 @@ struct KlickSettingsView: View {
             || cloudTTSAPIKey != appliedTTSCloudAPIKey
             || cloudTTSLanguage != appliedTTSCloudLanguage
             || cloudTTSVoice != appliedTTSCloudVoice
+            || cloudTTSVoicesByLanguage != appliedTTSCloudVoicesByLanguage
     }
 
     private var sttMethodDraftHasChanges: Bool {
@@ -2176,6 +2487,7 @@ struct KlickSettingsView: View {
             != appliedSTTLocalBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
             || localEndpointSTTModelID.trimmingCharacters(in: .whitespacesAndNewlines)
             != appliedSTTLocalModelID.trimmingCharacters(in: .whitespacesAndNewlines)
+            || localEndpointSTTAPIKey != appliedSTTLocalAPIKey
             || cloudSTTBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
             != appliedSTTCloudBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
             || cloudSTTModelID.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2207,23 +2519,30 @@ struct KlickSettingsView: View {
             customProviderModelID = appliedEndpointModelID
             customEndpointAPIKey = appliedEndpointAPIKey
             draftReasoningEffort = appliedReasoningEffort
+            if codexConfigSyncMessage.hasPrefix("Not saved:") {
+                codexConfigSyncMessage = ""
+            }
             isEndpointLocked = true
         }
         if !isTTSMethodLocked {
             draftTTSProvider = appliedTTSProvider
             localEndpointTTSBaseURL = appliedTTSLocalBaseURL
             localEndpointTTSModelID = appliedTTSLocalModelID
+            localEndpointTTSVoice = appliedTTSLocalVoice
+            localEndpointTTSAPIKey = appliedTTSLocalAPIKey
             cloudTTSBaseURL = appliedTTSCloudBaseURL
             cloudTTSModelID = appliedTTSCloudModelID
             cloudTTSAPIKey = appliedTTSCloudAPIKey
             cloudTTSLanguage = appliedTTSCloudLanguage
             cloudTTSVoice = appliedTTSCloudVoice
+            cloudTTSVoicesByLanguage = appliedTTSCloudVoicesByLanguage
             isTTSMethodLocked = true
         }
         if !isSTTMethodLocked {
             draftTranscriptionProviderID = appliedSTTProvider
             localEndpointSTTBaseURL = appliedSTTLocalBaseURL
             localEndpointSTTModelID = appliedSTTLocalModelID
+            localEndpointSTTAPIKey = appliedSTTLocalAPIKey
             cloudSTTBaseURL = appliedSTTCloudBaseURL
             cloudSTTModelID = appliedSTTCloudModelID
             cloudSTTAPIKey = appliedSTTCloudAPIKey
@@ -2257,48 +2576,29 @@ struct KlickSettingsView: View {
     }
 
     private func selectCloudMainModel() {
-        let hadLocalURL = isLoopbackMainModelURL(UserDefaults.standard.string(forKey: "clickyAgentBaseURL") ?? "")
-        if isLoopbackMainModelURL(codexAgentBaseURL) {
-            codexAgentBaseURL = ""
+        let trimmedDraft = codexAgentBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedDraft.isEmpty || isLoopbackMainModelURL(trimmedDraft) {
+            let appliedTrimmed = appliedEndpointBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !appliedTrimmed.isEmpty && !isLoopbackMainModelURL(appliedTrimmed) {
+                codexAgentBaseURL = appliedEndpointBaseURL
+            } else if appliedTrimmed.isEmpty && !companionManager.isMainModelLocal {
+                codexAgentBaseURL = ""
+            } else {
+                codexAgentBaseURL = ClickyCodexBackend.defaultOpenAIBaseURL.absoluteString
+            }
         }
-        if hadLocalURL {
-            UserDefaults.standard.removeObject(forKey: "clickyAgentBaseURL")
-            isEndpointLocked = false
-        }
-        let previousProvider = KlickModelCatalog.voiceResponseModel(withID: companionManager.selectedModel).provider
-        let needsVoiceModelSwitch = !isCloudVoiceModelActive
-        if needsVoiceModelSwitch {
-            companionManager.setSelectedModel(defaultCloudVoiceModelID)
-        }
-        if hadLocalURL {
-            companionManager.refreshCustomProviderConfiguration(workerBaseURL: ClickyCodexBackend.defaultOpenAIBaseURL)
-        } else if !needsVoiceModelSwitch
-            || previousProvider == KlickModelCatalog.voiceResponseModel(withID: defaultCloudVoiceModelID).provider {
-            companionManager.syncLocalMLXAudioServerLifecycle(fromMainModelSwitch: true)
-        }
-        triggerReasoningEffortRefresh()
-        appliedEndpointBaseURL = codexAgentBaseURL
-        appliedEndpointModelID = customProviderModelID
     }
 
     private func selectLocalEndpointMainModel() {
         let trimmedDraft = codexAgentBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmedDraft.isEmpty || !isLoopbackMainModelURL(trimmedDraft) {
-            codexAgentBaseURL = "http://127.0.0.1:11434/v1"
+            let appliedTrimmed = appliedEndpointBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            if isLoopbackMainModelURL(appliedTrimmed) {
+                codexAgentBaseURL = appliedEndpointBaseURL
+            } else {
+                codexAgentBaseURL = "http://127.0.0.1:11434/v1"
+            }
         }
-        let previousProvider = KlickModelCatalog.voiceResponseModel(withID: companionManager.selectedModel).provider
-        let needsVoiceModelSwitch = !isCloudVoiceModelActive
-        if needsVoiceModelSwitch {
-            companionManager.setSelectedModel(defaultCloudVoiceModelID)
-        }
-        if !needsVoiceModelSwitch
-            || previousProvider == KlickModelCatalog.voiceResponseModel(withID: defaultCloudVoiceModelID).provider {
-            companionManager.syncLocalMLXAudioServerLifecycle(fromMainModelSwitch: true)
-        }
-        triggerReasoningEffortRefresh()
-        isEndpointLocked = false
-        appliedEndpointBaseURL = codexAgentBaseURL
-        appliedEndpointModelID = customProviderModelID
     }
 
     private func ttsProviderSubtitle(for provider: KlickTTSProvider) -> String {
@@ -2306,7 +2606,7 @@ struct KlickSettingsView: View {
         case .localMLXAudio:
             return "Runs on this Mac, e.g. mlx-audio or another local service."
         case .localEndpoint:
-            return "Ollama, OMLX or another local server. No API key."
+            return "Ollama, OMLX or another local server. API key optional."
         case .mainModel:
             return "Uses the main model's endpoint and model for speech."
         case .cloud:
@@ -2331,7 +2631,7 @@ struct KlickSettingsView: View {
         case .localMLXAudio:
             return "Runs on this Mac, e.g. mlx-audio or another local service."
         case .localEndpoint:
-            return "Ollama, OMLX or another local server. No API key."
+            return "Ollama, OMLX or another local server. API key optional."
         case .mainModel:
             return "Uses the main model's endpoint and model for listening."
         case .cloud:
@@ -2363,7 +2663,7 @@ struct KlickSettingsView: View {
         case .cloud:
             return "Address of the custom server. Leave empty to use OpenAI."
         case .localEndpoint:
-            return "Address of the local server on this Mac, e.g. Ollama or OMLX. No API key needed."
+            return "Address of the local server on this Mac, e.g. Ollama or OMLX. API key optional."
         }
     }
 
@@ -2381,7 +2681,16 @@ struct KlickSettingsView: View {
         case .cloud:
             return "Model name the server expects, for example deepseek-flash."
         case .localEndpoint:
-            return "Model name the local server expects, e.g. llama3.2. No API key needed."
+            return "Model name the local server expects, e.g. llama3.2. API key optional."
+        }
+    }
+
+    private var mainModelAPIKeySubtitle: String {
+        switch mainModelSource {
+        case .cloud:
+            return "Kept on this Mac only. Sent to the address above, or to OpenAI when no address is set."
+        case .localEndpoint:
+            return "Kept on this Mac only. Optional — leave empty when the local server needs no key."
         }
     }
 
@@ -2401,7 +2710,7 @@ struct KlickSettingsView: View {
                     actionRow(
                         title: "Local",
                         systemImageName: mainModelSource == .localEndpoint ? "checkmark.circle" : "circle",
-                        subtitle: "Ollama, OMLX or another local server. No API key."
+                        subtitle: "Ollama, OMLX or another local server. API key optional."
                     ) {
                         selectLocalEndpointMainModel()
                     }
@@ -2420,7 +2729,7 @@ struct KlickSettingsView: View {
                         focusGroup: .mainEndpoint
                     )
                     .disabled(isEndpointLocked)
-                    textFieldRow(
+                    modelIDFieldRow(
                         title: "Model ID",
                         subtitle: mainModelIDSubtitle,
                         systemImageName: "cpu",
@@ -2430,22 +2739,20 @@ struct KlickSettingsView: View {
                     )
                     .disabled(isEndpointLocked)
                     valueRow(title: "Status", subtitle: customEndpointStatusText, systemImageName: "checkmark.circle")
-                    if mainModelSource == .cloud {
-                        secureFieldRow(
-                            title: "API key",
-                            subtitle: "Kept on this Mac only. Sent to the address above, or to OpenAI when no address is set.",
-                            systemImageName: "key",
-                            placeholder: "sk-…",
-                            text: Binding(
-                                get: { customEndpointAPIKey },
-                                set: { newValue in
-                                    customEndpointAPIKey = newValue
-                                }
-                            ),
-                            focusGroup: .mainEndpoint
-                        )
-                        .disabled(isEndpointLocked)
-                    }
+                    secureFieldRow(
+                        title: "API key",
+                        subtitle: mainModelAPIKeySubtitle,
+                        systemImageName: "key",
+                        placeholder: "sk-…",
+                        text: Binding(
+                            get: { customEndpointAPIKey },
+                            set: { newValue in
+                                customEndpointAPIKey = newValue
+                            }
+                        ),
+                        focusGroup: .mainEndpoint
+                    )
+                    .disabled(isEndpointLocked)
                 }
 
                 reasoningEffortGroup
@@ -2453,6 +2760,9 @@ struct KlickSettingsView: View {
                 HStack(spacing: 8) {
                     Spacer()
                     Button("Edit") {
+                        if codexConfigSyncMessage.hasPrefix("Not saved:") {
+                            codexConfigSyncMessage = ""
+                        }
                         isEndpointLocked = false
                     }
                     .buttonStyle(.bordered)
@@ -2513,7 +2823,7 @@ struct KlickSettingsView: View {
                     settingsGroup("Local TTS endpoint") {
                         textFieldRow(
                             title: "Base URL",
-                            subtitle: "Address of the local speech server on this Mac. No API key needed.",
+                            subtitle: "Address of the local speech server on this Mac. API key optional.",
                             systemImageName: "network",
                             placeholder: "http://127.0.0.1:11434/v1",
                             text: Binding(
@@ -2525,7 +2835,7 @@ struct KlickSettingsView: View {
                             focusGroup: .tts
                         )
                         .disabled(isTTSMethodLocked)
-                        textFieldRow(
+                        modelIDFieldRow(
                             title: "Model ID",
                             subtitle: "Model name the local server expects.",
                             systemImageName: "cpu",
@@ -2535,6 +2845,33 @@ struct KlickSettingsView: View {
                                 set: { newValue in
                                     localEndpointTTSModelID = newValue
                                 }
+                            ),
+                            focusGroup: .tts,
+                            target: .localTTS
+                        )
+                        .disabled(isTTSMethodLocked)
+                        textFieldRow(
+                            title: "Voice",
+                            subtitle: "Voice name the local server expects. Empty uses the model default.",
+                            systemImageName: "person.wave.2",
+                            placeholder: "Model default",
+                            text: Binding(
+                                get: { localEndpointTTSVoice },
+                                set: { newValue in
+                                    localEndpointTTSVoice = newValue
+                                }
+                            ),
+                            focusGroup: .tts
+                        )
+                        .disabled(isTTSMethodLocked)
+                        secureFieldRow(
+                            title: "API key",
+                            subtitle: "Kept on this Mac only. Optional — leave empty when the local server needs no key.",
+                            systemImageName: "key",
+                            placeholder: "sk-…",
+                            text: Binding(
+                                get: { localEndpointTTSAPIKey },
+                                set: { localEndpointTTSAPIKey = $0 }
                             ),
                             focusGroup: .tts
                         )
@@ -2558,7 +2895,7 @@ struct KlickSettingsView: View {
                             focusGroup: .tts
                         )
                         .disabled(isTTSMethodLocked)
-                        textFieldRow(
+                        modelIDFieldRow(
                             title: "Model ID",
                             subtitle: "Speech model that speaks the answers. Required.",
                             systemImageName: "cpu",
@@ -2569,7 +2906,8 @@ struct KlickSettingsView: View {
                                     cloudTTSModelID = newValue
                                 }
                             ),
-                            focusGroup: .tts
+                            focusGroup: .tts,
+                            target: .cloudTTS
                         )
                         .disabled(isTTSMethodLocked)
                         secureFieldRow(
@@ -2604,7 +2942,7 @@ struct KlickSettingsView: View {
                         .disabled(isTTSMethodLocked)
                         editableFieldRow(
                             title: "Voice",
-                            subtitle: "Voice for the selected language. Automatic picks one from the model's catalog.",
+                            subtitle: "Voice override when a fixed language is selected above. Automatic uses the per-language voice or the model's catalog.",
                             systemImageName: "person.wave.2"
                         ) {
                             HStack(spacing: 8) {
@@ -2626,6 +2964,24 @@ struct KlickSettingsView: View {
                             }
                         }
                         .disabled(isTTSMethodLocked)
+                        ForEach(cloudTTSLanguageOptions, id: \.self) { code in
+                            editableFieldRow(
+                                title: languageName(for: code),
+                                subtitle: "Fixed voice when speaking \(languageName(for: code)). Automatic picks from the model's catalog.",
+                                systemImageName: "person.wave.2"
+                            ) {
+                                Picker("", selection: cloudTTSVoicePinBinding(for: code)) {
+                                    Text("Automatic").tag("")
+                                    ForEach(cloudTTSVoicePinChoices(for: code), id: \.self) { voice in
+                                        Text(voice).tag(voice)
+                                    }
+                                }
+                                .pickerStyle(.menu)
+                                .labelsHidden()
+                                .font(appUIFont(size: max(11, bodyFontSize - 1), weight: .regular))
+                            }
+                            .disabled(isTTSMethodLocked)
+                        }
                     }
                     .onAppear {
                         refreshCloudTTSVoiceCatalog()
@@ -2640,7 +2996,7 @@ struct KlickSettingsView: View {
                     if cloudTTSVoiceOptions.isEmpty && !cloudTTSVoicesLoading {
                         Text(
                             !cloudTTSVoicesReachedEndpoint
-                                ? "Voices could not be loaded from the endpoint. Fill in Base URL and Model ID, then press Edit again."
+                                ? "Voices could not be loaded from the endpoint. Check Base URL and Model ID, then press Apply."
                                 : "This model reports no voices. Automatic picks the voice."
                         )
                         .font(appUIFont(size: subtextFontSize, weight: .regular))
@@ -2706,7 +3062,7 @@ struct KlickSettingsView: View {
                     settingsGroup("Local STT endpoint") {
                         textFieldRow(
                             title: "Base URL",
-                            subtitle: "Address of the local speech server on this Mac. No API key needed.",
+                            subtitle: "Address of the local speech server on this Mac. API key optional.",
                             systemImageName: "network",
                             placeholder: "http://127.0.0.1:11434/v1",
                             text: Binding(
@@ -2718,7 +3074,7 @@ struct KlickSettingsView: View {
                             focusGroup: .stt
                         )
                         .disabled(isSTTMethodLocked)
-                        textFieldRow(
+                        modelIDFieldRow(
                             title: "Model ID",
                             subtitle: "Model name the local server expects.",
                             systemImageName: "cpu",
@@ -2728,6 +3084,19 @@ struct KlickSettingsView: View {
                                 set: { newValue in
                                     localEndpointSTTModelID = newValue
                                 }
+                            ),
+                            focusGroup: .stt,
+                            target: .localSTT
+                        )
+                        .disabled(isSTTMethodLocked)
+                        secureFieldRow(
+                            title: "API key",
+                            subtitle: "Kept on this Mac only. Optional — leave empty when the local server needs no key.",
+                            systemImageName: "key",
+                            placeholder: "sk-…",
+                            text: Binding(
+                                get: { localEndpointSTTAPIKey },
+                                set: { localEndpointSTTAPIKey = $0 }
                             ),
                             focusGroup: .stt
                         )
@@ -2751,7 +3120,7 @@ struct KlickSettingsView: View {
                             focusGroup: .stt
                         )
                         .disabled(isSTTMethodLocked)
-                        textFieldRow(
+                        modelIDFieldRow(
                             title: "Model ID",
                             subtitle: "Model name the server expects. Leave empty to use the main model.",
                             systemImageName: "cpu",
@@ -2762,7 +3131,8 @@ struct KlickSettingsView: View {
                                     cloudSTTModelID = newValue
                                 }
                             ),
-                            focusGroup: .stt
+                            focusGroup: .stt,
+                            target: .cloudSTT
                         )
                         .disabled(isSTTMethodLocked)
                         secureFieldRow(
@@ -2817,6 +3187,10 @@ struct KlickSettingsView: View {
             triggerReasoningEffortRefresh()
         }
         .onChange(of: companionManager.selectedModel) { _, _ in
+            if suppressNextSelectedModelRefresh {
+                suppressNextSelectedModelRefresh = false
+                return
+            }
             triggerReasoningEffortRefresh()
         }
         .onDisappear {
@@ -2933,23 +3307,22 @@ struct KlickSettingsView: View {
 
     private var appliedCustomEndpointStatusText: String {
         let trimmed = codexAgentBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        let host = ClickyCodexBackend.validatedWorkerBaseURL(trimmed)?.host ?? trimmed
+        let host = trimmed.isEmpty
+            ? (ClickyCodexBackend.defaultOpenAIBaseURL.host ?? "api.openai.com")
+            : (ClickyCodexBackend.validatedWorkerBaseURL(trimmed)?.host ?? trimmed)
         let modelID = customProviderModelID.trimmingCharacters(in: .whitespacesAndNewlines)
         let model = modelID.isEmpty ? "the built-in model" : modelID
         return "Applied. Requests go to \(host) with model \(model)."
     }
 
     private var customEndpointStatusText: String {
-        if codexConfigSyncMessage.hasPrefix("Saved to ") {
-            return appliedCustomEndpointStatusText
-        }
         if codexConfigSyncMessage.hasPrefix("Not saved:") {
             return "Not applied. Enter a full http:// or https:// address, then press Apply."
         }
-        if isEndpointLocked {
-            return appliedCustomEndpointStatusText
+        if !isEndpointLocked {
+            return "Not applied yet. Enter the address and model, then press Apply."
         }
-        return "Not applied yet. Enter the address and model, then press Apply."
+        return appliedCustomEndpointStatusText
     }
 
     private var codexAgentEndpointSummary: String {
@@ -3023,11 +3396,6 @@ struct KlickSettingsView: View {
                     statusText: companionManager.hasSystemEventsAutomationPermission ? "Granted for System Events" : "Needs Automation approval",
                     isGranted: companionManager.hasSystemEventsAutomationPermission,
                     settingsURL: KlickMacPrivacyPermissionProbe.automationSettingsURL
-                )
-                valueRow(
-                    title: "System volume commands",
-                    subtitle: "Works without any extra macOS permission.",
-                    systemImageName: "speaker.wave.2"
                 )
             }
             .klickTourAnchor(.settingsPermissionsSection)
@@ -3287,7 +3655,10 @@ struct KlickSettingsView: View {
                 }
 
                 if !gogCLIStatus.isInstalled || !gogCLIStatus.credentialsExist {
-                    actionRow(title: "Copy Google setup commands", systemImageName: "doc.on.doc") {
+                    copyActionRow(
+                        id: "googleWorkspaceSetupCommands",
+                        title: "Copy Google setup commands"
+                    ) {
                         copyGoogleWorkspaceSetupCommands()
                     }
                 }
@@ -3399,11 +3770,11 @@ struct KlickSettingsView: View {
                     subtitle: companionManager.codexHomeManager.learnedSkillsDirectory.path,
                     systemImageName: "wand.and.stars",
                     url: companionManager.codexHomeManager.learnedSkillsDirectory,
-                    showsEditButton: false
+                    showsEditButton: false,
+                    primaryActionIcon: "books.vertical",
+                    primaryActionHelp: "Browse skills",
+                    primaryAction: { companionManager.showMemoryWindow() }
                 )
-                actionRow(title: "Memory browser", systemImageName: "books.vertical") {
-                    companionManager.showMemoryWindow()
-                }
             }
 
             settingsGroup("Logs") {
@@ -3461,14 +3832,25 @@ struct KlickSettingsView: View {
         .padding(.vertical, 12)
     }
 
+    private var isAPIMode: Bool {
+        _ = connectedCLIHarnessID
+        return KlickHarnessAccess.isAPIMode
+    }
+
     private var agentsPanel: some View {
         VStack(alignment: .leading, spacing: 14) {
-            settingsGroup("Harness required") {
-                valueRow(
-                    title: "Agents need a harness",
-                    subtitle: KlickHarnessAccess.harnessOnlyMessage,
-                    systemImageName: "lock.fill"
-                )
+            installedHarnessesSection
+
+            connectHarnessToKlickSection
+
+            if isAPIMode {
+                settingsGroup("Harness required") {
+                    valueRow(
+                        title: "Agents need a harness",
+                        subtitle: KlickHarnessAccess.harnessOnlyMessage,
+                        systemImageName: "lock.fill"
+                    )
+                }
             }
 
             VStack(alignment: .leading, spacing: 14) {
@@ -3523,6 +3905,211 @@ struct KlickSettingsView: View {
         }
     }
 
+    private var installedHarnessesSection: some View {
+        let _ = connectedCLIHarnessID
+        let detected = KlickHarnessAccess.detectedCLIHarnesses()
+        let activeHarnessID = KlickHarnessAccess.connectedCLIHarness?.id
+
+        return settingsGroup("Installed harnesses") {
+            if detected.isEmpty {
+                HStack(spacing: 12) {
+                    rowIcon("terminal")
+                    Text("No supported harness found on this Mac.")
+                        .font(appUIFont(size: subtextFontSize, weight: .regular))
+                        .foregroundColor(.secondary)
+                    Spacer()
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 11)
+            } else {
+                ForEach(Array(detected.enumerated()), id: \.element.id) { index, harness in
+                    if index > 0 {
+                        Divider()
+                            .padding(.leading, 14)
+                    }
+                    let resolvedPath = KlickHarnessAccess.executableURL(for: harness)?.path ?? ""
+                    let isConnected = activeHarnessID == harness.id
+                    HStack(spacing: 12) {
+                        rowIcon("terminal")
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(harness.displayName)
+                                .font(appUIFont(size: bodyFontSize, weight: .medium))
+                            Text(resolvedPath)
+                                .font(appUIFont(size: subtextFontSize, weight: .regular))
+                                .foregroundColor(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                        Spacer(minLength: 8)
+                        if isConnected {
+                            HStack(spacing: 8) {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "checkmark.circle.fill")
+                                        .foregroundColor(.green)
+                                    Text("Connected")
+                                        .font(appUIFont(size: subtextFontSize, weight: .medium))
+                                        .foregroundColor(.secondary)
+                                }
+                                Button("Disconnect") {
+                                    AppBundleConfiguration.setConnectedCLIHarnessID(nil)
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            }
+                        } else {
+                            Button("Connect") {
+                                AppBundleConfiguration.setConnectedCLIHarnessID(harness.id)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 11)
+                }
+            }
+        }
+    }
+
+    private var mcpServerURLString: String {
+        "http://127.0.0.1:\(KlickExternalControlBridgeServer.defaultPort)/mcp"
+    }
+
+    private static func escapeQuotedSnippetValue(_ value: String) -> String {
+        value
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+    }
+
+    private var connectHarnessToKlickSection: some View {
+        let rawToken = savedExternalControlBridgeToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        let interpolatedToken = rawToken.isEmpty ? "<YOUR_TOKEN>" : Self.escapeQuotedSnippetValue(rawToken)
+        let serverURL = mcpServerURLString
+
+        let claudeCodeSnippet = "claude mcp add --transport http klick \(serverURL) --header \"Authorization: Bearer \(interpolatedToken)\""
+        let codexSnippet = """
+        [mcp_servers.klick]
+        url = "\(serverURL)"
+        http_headers = { Authorization = "Bearer \(interpolatedToken)" }
+        """
+        let cursorSnippet = "{\"mcpServers\":{\"klick\":{\"url\":\"\(serverURL)\",\"headers\":{\"Authorization\":\"Bearer \(interpolatedToken)\"}}}}"
+        let openCodeSnippet = "{\"mcp\":{\"klick\":{\"type\":\"remote\",\"url\":\"\(serverURL)\",\"headers\":{\"Authorization\":\"Bearer \(interpolatedToken)\"}}}}"
+        let geminiCLISnippet = "{\"mcpServers\":{\"klick\":{\"httpUrl\":\"\(serverURL)\",\"headers\":{\"Authorization\":\"Bearer \(interpolatedToken)\"}}}}"
+
+        return settingsGroup("Connect a harness to Klick") {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("External harnesses connect in to Klick over local MCP here.")
+                    .font(appUIFont(size: subtextFontSize, weight: .regular))
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 14)
+                    .padding(.top, 11)
+
+                Divider()
+                    .padding(.leading, 14)
+
+                HStack(spacing: 12) {
+                    rowIcon("network")
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Server URL")
+                            .font(appUIFont(size: bodyFontSize, weight: .medium))
+                        Text(serverURL)
+                            .font(.system(size: max(10, subtextFontSize), design: .monospaced))
+                            .foregroundColor(.secondary)
+                            .textSelection(.enabled)
+                    }
+                    Spacer()
+                    Button(copiedActionRowID == "mcp-server-url" ? "Copied" : "Copy") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(serverURL, forType: .string)
+                        showCopiedConfirmation(for: "mcp-server-url")
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 4)
+
+                Divider()
+                    .padding(.leading, 14)
+
+                HStack(alignment: .top, spacing: 12) {
+                    rowIcon("key.fill")
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Bridge token")
+                            .font(appUIFont(size: bodyFontSize, weight: .medium))
+                        Text(
+                            rawToken.isEmpty
+                                ? "Empty — MCP server is closed (returns 401) until a token is saved."
+                                : "Bearer token saved in Keychain. Empty and Save closes /mcp."
+                        )
+                            .font(appUIFont(size: subtextFontSize, weight: .regular))
+                            .foregroundColor(.secondary)
+                        HStack(spacing: 8) {
+                            Group {
+                                if isExternalControlBridgeTokenRevealed {
+                                    TextField("Enter bridge token", text: $externalControlBridgeTokenDraft)
+                                } else {
+                                    SecureField("Enter bridge token", text: $externalControlBridgeTokenDraft)
+                                }
+                            }
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: max(11, bodyFontSize - 1), design: .monospaced))
+
+                            Button(isExternalControlBridgeTokenRevealed ? "Hide" : "Reveal") {
+                                isExternalControlBridgeTokenRevealed.toggle()
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+
+                            Button("Save") {
+                                AppBundleConfiguration.setExternalControlBridgeToken(externalControlBridgeTokenDraft)
+                                let reloaded = AppBundleConfiguration.externalControlBridgeToken() ?? ""
+                                savedExternalControlBridgeToken = reloaded
+                                externalControlBridgeTokenDraft = reloaded
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                        }
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 4)
+
+                Divider()
+                    .padding(.leading, 14)
+
+                mcpSnippetRow(id: "mcp-snippet-claude-code", label: "Claude Code", snippet: claudeCodeSnippet)
+                Divider().padding(.leading, 14)
+                mcpSnippetRow(id: "mcp-snippet-codex", label: "Codex", snippet: codexSnippet)
+                Divider().padding(.leading, 14)
+                mcpSnippetRow(id: "mcp-snippet-cursor", label: "Cursor", snippet: cursorSnippet)
+                Divider().padding(.leading, 14)
+                mcpSnippetRow(id: "mcp-snippet-opencode", label: "OpenCode", snippet: openCodeSnippet)
+                Divider().padding(.leading, 14)
+                mcpSnippetRow(id: "mcp-snippet-gemini", label: "Gemini CLI", snippet: geminiCLISnippet)
+                    .padding(.bottom, 8)
+            }
+        }
+    }
+
+    private func mcpSnippetRow(id: String, label: String, snippet: String) -> some View {
+        HStack(spacing: 12) {
+            Text(label)
+                .font(appUIFont(size: bodyFontSize, weight: .medium))
+            Spacer(minLength: 8)
+            Button(copiedActionRowID == id ? "Copied" : "Copy") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(snippet, forType: .string)
+                showCopiedConfirmation(for: id)
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 4)
+    }
+
     private var mcpCuaDriverEffectiveCommand: String {
         let trimmed = mcpCuaDriverCommand.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty { return trimmed }
@@ -3558,6 +4145,12 @@ struct KlickSettingsView: View {
             throw KlickSettingsValidationError.invalidAgentBaseURL
         }
 
+        if ClickyCodexBackend.isDefaultOpenAIBaseURL(url) {
+            UserDefaults.standard.removeObject(forKey: "clickyAgentBaseURL")
+            codexAgentBaseURL = ""
+            return ClickyCodexBackend.defaultOpenAIBaseURL
+        }
+
         let normalized = url.absoluteString
         UserDefaults.standard.set(normalized, forKey: "clickyAgentBaseURL")
         codexAgentBaseURL = normalized
@@ -3576,13 +4169,17 @@ struct KlickSettingsView: View {
     private func syncCodexProviderSettings() {
         do {
             let workerBaseURL = try commitCodexAgentBaseURLDraft()
+            if !isCloudVoiceModelActive {
+                suppressNextSelectedModelRefresh = true
+                companionManager.setSelectedModel(defaultCloudVoiceModelID)
+            }
+            if customEndpointAPIKey != appliedEndpointAPIKey {
+                companionManager.setCodexAgentAPIKey(customEndpointAPIKey)
+            }
             companionManager.setCustomProviderModelID(customProviderModelID)
             customProviderModelID = companionManager.customProviderModelID
             companionManager.refreshCustomProviderConfiguration(workerBaseURL: workerBaseURL)
             let configFile = try session.syncProviderConfigurationFromCurrentSettings()
-            if customEndpointAPIKey != appliedEndpointAPIKey {
-                companionManager.setCodexAgentAPIKey(customEndpointAPIKey)
-            }
             if let draft = draftReasoningEffort,
                Self.normalizedReasoningEffort(draft) != Self.normalizedReasoningEffort(appliedReasoningEffort) {
                 companionManager.setSelectedReasoningEffort(draft)
@@ -3813,7 +4410,10 @@ struct KlickSettingsView: View {
         subtitle: String,
         systemImageName: String,
         url: URL,
-        showsEditButton: Bool = true
+        showsEditButton: Bool = true,
+        primaryActionIcon: String? = nil,
+        primaryActionHelp: String? = nil,
+        primaryAction: (() -> Void)? = nil
     ) -> some View {
         HStack(spacing: 12) {
             rowIcon(systemImageName)
@@ -3838,6 +4438,16 @@ struct KlickSettingsView: View {
                     .buttonStyle(.borderless)
                     .help("Edit file")
                     .accessibilityLabel("Edit file")
+                }
+                if let primaryActionIcon, let primaryAction {
+                    Button(action: primaryAction) {
+                        Image(systemName: primaryActionIcon)
+                            .font(appUIFont(size: max(11, bodyFontSize - 1), weight: .semibold))
+                            .frame(width: 24, height: 24)
+                    }
+                    .buttonStyle(.borderless)
+                    .help(primaryActionHelp ?? "")
+                    .accessibilityLabel(primaryActionHelp ?? "")
                 }
                 Button {
                     revealSettingsPathInFinder(url)
@@ -3905,12 +4515,473 @@ struct KlickSettingsView: View {
                 applyEditGroupFocus(
                     TextField(placeholder, text: text)
                         .textFieldStyle(.roundedBorder)
+                        .klickWordUndo(text: text)
                         .font(appUIFont(size: max(11, bodyFontSize - 1), weight: .regular)),
                     focusGroup: focusGroup
                 )
                 if let openPath {
                     settingsPathOpenButton(openPath())
                 }
+            }
+        }
+    }
+
+    private func modelIDFieldRow(
+        title: String,
+        subtitle: String,
+        systemImageName: String,
+        placeholder: String,
+        text: Binding<String>,
+        focusGroup: SettingsEditGroup? = nil,
+        target: ModelPickerTarget = .mainModel
+    ) -> some View {
+        let isPopoverPresented = Binding<Bool>(
+            get: { modelPickerIsPresented && modelPickerTarget == target },
+            set: { isPresented in
+                if isPresented {
+                    modelPickerTarget = target
+                    modelPickerIsPresented = true
+                } else if modelPickerTarget == target {
+                    modelPickerIsPresented = false
+                }
+            }
+        )
+
+        return editableFieldRow(title: title, subtitle: subtitle, systemImageName: systemImageName) {
+            HStack(spacing: 8) {
+                applyEditGroupFocus(
+                    TextField(placeholder, text: text)
+                        .textFieldStyle(.roundedBorder)
+                        .klickWordUndo(text: text)
+                        .font(appUIFont(size: max(11, bodyFontSize - 1), weight: .regular)),
+                    focusGroup: focusGroup
+                )
+                Button {
+                    modelPickerTarget = target
+                    modelPickerSearchText = ""
+                    modelPickerIsPresented = true
+                    loadModelPickerModels(for: target)
+                } label: {
+                    HStack(spacing: 4) {
+                        Text("Choose model")
+                        Image(systemName: "chevron.down")
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .popover(isPresented: isPopoverPresented, arrowEdge: .bottom) {
+                    modelPickerPopover(for: target)
+                }
+            }
+        }
+    }
+
+    private func modelPickerEndpoint(for target: ModelPickerTarget) -> (baseURL: URL, apiKey: String) {
+        let mainBaseURL = codexAgentBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let mainAPIKey = customEndpointAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawBaseURL: String
+        let apiKey: String
+
+        switch target {
+        case .mainModel:
+            rawBaseURL = mainBaseURL
+            apiKey = mainAPIKey
+        case .localTTS:
+            rawBaseURL = localEndpointTTSBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            apiKey = localEndpointTTSAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        case .localSTT:
+            rawBaseURL = localEndpointSTTBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            apiKey = localEndpointSTTAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        case .cloudTTS:
+            let ttsBase = cloudTTSBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            let ttsKey = cloudTTSAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            rawBaseURL = ttsBase.isEmpty ? mainBaseURL : ttsBase
+            apiKey = ttsKey.isEmpty ? mainAPIKey : ttsKey
+        case .cloudSTT:
+            let sttBase = cloudSTTBaseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            let sttKey = cloudSTTAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            rawBaseURL = sttBase.isEmpty ? mainBaseURL : sttBase
+            apiKey = sttKey.isEmpty ? mainAPIKey : sttKey
+        }
+
+        let baseURL = ClickyCodexBackend.validatedWorkerBaseURL(rawBaseURL)
+            ?? ClickyCodexBackend.defaultOpenAIBaseURL
+        return (baseURL, apiKey)
+    }
+
+    private func modelPickerCurrentValue(for target: ModelPickerTarget) -> String {
+        switch target {
+        case .mainModel:
+            return customProviderModelID
+        case .localTTS:
+            return localEndpointTTSModelID
+        case .cloudTTS:
+            return cloudTTSModelID
+        case .localSTT:
+            return localEndpointSTTModelID
+        case .cloudSTT:
+            return cloudSTTModelID
+        }
+    }
+
+    private func setModelPickerValue(_ model: String, for target: ModelPickerTarget) {
+        switch target {
+        case .mainModel:
+            customProviderModelID = model
+        case .localTTS:
+            localEndpointTTSModelID = model
+        case .cloudTTS:
+            cloudTTSModelID = model
+        case .localSTT:
+            localEndpointSTTModelID = model
+        case .cloudSTT:
+            cloudSTTModelID = model
+        }
+    }
+
+    private func loadModelPickerModels(for target: ModelPickerTarget) {
+        modelPickerFetchTask?.cancel()
+        modelPickerIsLoading = true
+        modelPickerLoadFailed = false
+        modelPickerModels = []
+        modelPickerDiscoveredModels = []
+        modelPickerPopularModels = []
+
+        let (baseURL, apiKey) = modelPickerEndpoint(for: target)
+
+        modelPickerFetchTask = Task { @MainActor in
+            let discovered: [KlickModelListDiscovery.DiscoveredModel]
+            let models: [String]
+            let popularModels: [String]
+            if target == .mainModel {
+                async let discoveredTask = KlickModelListDiscovery.fetchDiscoveredModels(baseURL: baseURL, apiKey: apiKey)
+                async let rankedSlugsTask = KlickModelListDiscovery.fetchOpenRouterRankedSlugsIfApplicable(baseURL: baseURL)
+                let (fetchedDiscovered, rankedSlugs) = await (discoveredTask, rankedSlugsTask)
+                discovered = fetchedDiscovered
+                models = fetchedDiscovered.map(\.id)
+                let mainLaneModels = Self.laneFilteredModelIDs(
+                    from: fetchedDiscovered,
+                    for: .mainModel,
+                    currentModelID: modelPickerCurrentValue(for: .mainModel)
+                )
+                popularModels = Self.resolvedPopularModels(
+                    from: mainLaneModels,
+                    rankedSlugs: rankedSlugs,
+                    limit: Self.popularModelLimit
+                )
+            } else {
+                discovered = await KlickModelListDiscovery.fetchDiscoveredModels(baseURL: baseURL, apiKey: apiKey)
+                models = discovered.map(\.id)
+                popularModels = []
+            }
+            guard !Task.isCancelled else { return }
+            modelPickerDiscoveredModels = discovered
+            modelPickerModels = models
+            modelPickerPopularModels = popularModels
+            modelPickerIsLoading = false
+            modelPickerLoadFailed = models.isEmpty
+        }
+    }
+
+    private static let popularModelLimit = 5
+
+    private static let popularModelFamilySubstrings: [String] = [
+        "claude-opus",
+        "claude-sonnet",
+        "gpt-5",
+        "gpt-4o",
+        "gemini-2.5-pro",
+        "gemini-3",
+        "gemini-2.5-flash",
+        "gpt-4.1",
+        "claude-haiku",
+        "deepseek",
+        "qwen",
+        "llama-3.3",
+        "mistral",
+    ]
+
+    private static let popularModelDeprioritizedTokens: [String] = [
+        "preview",
+        "mini",
+        "nano",
+        "lite",
+        "beta",
+        "-exp",
+        "audio",
+        "realtime",
+        "search",
+        ":free",
+        "distill",
+    ]
+
+    private static func popularModels(from models: [String], limit: Int = popularModelLimit) -> [String] {
+        guard !models.isEmpty, limit > 0 else { return [] }
+
+        var picked: [String] = []
+        var seen = Set<String>()
+
+        for family in popularModelFamilySubstrings {
+            guard picked.count < limit else { break }
+            let matches = models.filter { candidate in
+                !seen.contains(candidate) && candidate.localizedCaseInsensitiveContains(family)
+            }
+            guard !matches.isEmpty else { continue }
+            let preferred = matches.first { candidate in
+                !popularModelDeprioritizedTokens.contains { token in
+                    candidate.localizedCaseInsensitiveContains(token)
+                }
+            } ?? matches[0]
+            picked.append(preferred)
+            seen.insert(preferred)
+        }
+
+        if picked.count < limit {
+            for model in models where !seen.contains(model) {
+                picked.append(model)
+                seen.insert(model)
+                if picked.count >= limit {
+                    break
+                }
+            }
+        }
+
+        return picked
+    }
+
+    private static func resolvedPopularModels(
+        from models: [String],
+        rankedSlugs: [String],
+        limit: Int = popularModelLimit
+    ) -> [String] {
+        guard !models.isEmpty, limit > 0 else { return [] }
+        let ranked = KlickModelListDiscovery.resolveOpenRouterPopularModels(
+            rankedSlugs: rankedSlugs,
+            availableModels: models,
+            limit: limit
+        )
+        if ranked.count >= limit {
+            return ranked
+        }
+        if ranked.isEmpty {
+            return popularModels(from: models, limit: limit)
+        }
+        var picked = ranked
+        var seen = Set(ranked.map { $0.lowercased() })
+        for candidate in popularModels(from: models, limit: limit + ranked.count)
+        where seen.insert(candidate.lowercased()).inserted {
+            picked.append(candidate)
+            if picked.count >= limit {
+                break
+            }
+        }
+        return picked
+    }
+
+    private static func modelSearchRank(_ model: String, normalizedQuery: String) -> Int {
+        let lower = model.lowercased()
+        if lower == normalizedQuery {
+            return 0
+        }
+        if lower.hasPrefix(normalizedQuery) {
+            return 1
+        }
+        if let slashIndex = lower.lastIndex(of: "/") {
+            let afterSlash = lower[lower.index(after: slashIndex)...]
+            if String(afterSlash) == normalizedQuery {
+                return 2
+            }
+            if afterSlash.hasPrefix(normalizedQuery) {
+                return 3
+            }
+        }
+        let separators: Set<Character> = ["-", "_", ".", ":", " "]
+        var searchStart = lower.startIndex
+        while let range = lower.range(of: normalizedQuery, range: searchStart..<lower.endIndex) {
+            if range.lowerBound > lower.startIndex {
+                let previous = lower[lower.index(before: range.lowerBound)]
+                if separators.contains(previous) {
+                    return 4
+                }
+            }
+            searchStart = lower.index(after: range.lowerBound)
+        }
+        return 5
+    }
+
+    private static func matchingModels(from models: [String], query: String) -> [String] {
+        let normalizedQuery = query.lowercased()
+        return models
+            .filter { $0.localizedCaseInsensitiveContains(query) }
+            .sorted { lhs, rhs in
+                let lhsRank = modelSearchRank(lhs, normalizedQuery: normalizedQuery)
+                let rhsRank = modelSearchRank(rhs, normalizedQuery: normalizedQuery)
+                if lhsRank != rhsRank {
+                    return lhsRank < rhsRank
+                }
+                if lhs.count != rhs.count {
+                    return lhs.count < rhs.count
+                }
+                let order = lhs.localizedCaseInsensitiveCompare(rhs)
+                if order != .orderedSame {
+                    return order == .orderedAscending
+                }
+                return lhs < rhs
+            }
+    }
+
+    private static func modelMatchesLane(
+        _ model: KlickModelListDiscovery.DiscoveredModel,
+        target: ModelPickerTarget
+    ) -> Bool {
+        if model.inputModalities.isEmpty && model.outputModalities.isEmpty {
+            return true
+        }
+        switch target {
+        case .mainModel:
+            return model.outputModalities.contains("text")
+        case .cloudTTS, .localTTS:
+            return model.outputModalities.contains("audio")
+        case .cloudSTT, .localSTT:
+            return model.inputModalities.contains("audio")
+        }
+    }
+
+    private static func laneFilteredModelIDs(
+        from discovered: [KlickModelListDiscovery.DiscoveredModel],
+        for target: ModelPickerTarget,
+        currentModelID: String
+    ) -> [String] {
+        let trimmedCurrent = currentModelID.trimmingCharacters(in: .whitespacesAndNewlines)
+        return discovered.filter { model in
+            if modelMatchesLane(model, target: target) {
+                return true
+            }
+            return !trimmedCurrent.isEmpty
+                && model.id.localizedCaseInsensitiveCompare(trimmedCurrent) == .orderedSame
+        }.map(\.id)
+    }
+
+    private func modelPickerPopover(for target: ModelPickerTarget) -> some View {
+        let selectedModelID = modelPickerCurrentValue(for: target).trimmingCharacters(in: .whitespacesAndNewlines)
+        let laneModels = Self.laneFilteredModelIDs(
+            from: modelPickerDiscoveredModels,
+            for: target,
+            currentModelID: selectedModelID
+        )
+        let query = modelPickerSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let filtered = query.isEmpty
+            ? laneModels
+            : Self.matchingModels(from: laneModels, query: query)
+        let visibleModels: [String]
+        if query.isEmpty {
+            if target == .mainModel {
+                visibleModels = modelPickerPopularModels.isEmpty
+                    ? Self.popularModels(from: filtered, limit: Self.popularModelLimit)
+                    : modelPickerPopularModels
+            } else {
+                visibleModels = Array(filtered.prefix(Self.popularModelLimit))
+            }
+        } else {
+            visibleModels = filtered
+        }
+
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .font(appUIFont(size: subtextFontSize, weight: .medium))
+                    .foregroundColor(.secondary)
+                TextField("Search models", text: $modelPickerSearchText)
+                    .textFieldStyle(.plain)
+                    .klickWordUndo(text: $modelPickerSearchText)
+                    .font(appUIFont(size: max(11, bodyFontSize - 1), weight: .regular))
+                    .focused($modelPickerSearchFocused)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .background(
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(Color.secondary.opacity(0.12))
+            )
+
+            Divider()
+
+            if modelPickerIsLoading {
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("Loading models…")
+                        .font(appUIFont(size: subtextFontSize, weight: .regular))
+                        .foregroundColor(.secondary)
+                }
+                .padding(.vertical, 4)
+            } else if modelPickerLoadFailed {
+                Text("Could not load models. Check the base URL and API key.")
+                    .font(appUIFont(size: subtextFontSize, weight: .regular))
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.vertical, 4)
+            } else if visibleModels.isEmpty {
+                Text("No models found.")
+                    .font(appUIFont(size: subtextFontSize, weight: .regular))
+                    .foregroundColor(.secondary)
+                    .padding(.vertical, 4)
+            } else {
+                ScrollView {
+                    VStack(spacing: 2) {
+                        ForEach(visibleModels, id: \.self) { model in
+                            Button {
+                                setModelPickerValue(model, for: target)
+                                modelPickerIsPresented = false
+                                modelPickerSearchText = ""
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Text(model)
+                                        .font(appUIFont(size: max(11, bodyFontSize - 1), weight: .regular))
+                                        .foregroundColor(.primary)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                    Spacer(minLength: 8)
+                                    if model == selectedModelID {
+                                        Image(systemName: "checkmark")
+                                            .font(appUIFont(size: 11, weight: .semibold))
+                                            .foregroundColor(.accentColor)
+                                    }
+                                }
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 6)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .frame(height: min(180, max(96, CGFloat(visibleModels.count) * 30)))
+
+                if query.isEmpty {
+                    if filtered.count > visibleModels.count {
+                        Text("Showing \(visibleModels.count) of \(filtered.count) — type to search")
+                            .font(appUIFont(size: subtextFontSize, weight: .regular))
+                            .foregroundColor(.secondary)
+                    }
+                } else if filtered.count > Self.popularModelLimit {
+                    Text("\(filtered.count) matches — scroll for more")
+                        .font(appUIFont(size: subtextFontSize, weight: .regular))
+                        .foregroundColor(.secondary)
+                }
+            }
+        }
+        .padding(10)
+        .frame(width: 340)
+        .onAppear {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                modelPickerSearchFocused = true
+            }
+        }
+        .onDisappear {
+            if modelPickerTarget == target {
+                modelPickerFetchTask?.cancel()
+                modelPickerSearchFocused = false
             }
         }
     }
@@ -3945,15 +5016,17 @@ struct KlickSettingsView: View {
         return editableFieldRow(title: title, subtitle: subtitle, systemImageName: systemImageName) {
             VStack(alignment: .leading, spacing: 6) {
                 if isCustomEntry.wrappedValue {
+                    let customBinding = Binding(
+                        get: { selection },
+                        set: { onSelect($0) }
+                    )
                     HStack(spacing: 8) {
                         TextField(
                             customPlaceholder,
-                            text: Binding(
-                                get: { selection },
-                                set: { onSelect($0) }
-                            )
+                            text: customBinding
                         )
                         .textFieldStyle(.roundedBorder)
+                        .klickWordUndo(text: customBinding)
                         .font(appUIFont(size: max(11, bodyFontSize - 1), weight: .regular))
 
                         Button("Show list") {
@@ -4035,6 +5108,7 @@ struct KlickSettingsView: View {
             applyEditGroupFocus(
                 SecureField(placeholder, text: text)
                     .textFieldStyle(.roundedBorder)
+                    .klickWordUndo(text: text)
                     .font(appUIFont(size: max(11, bodyFontSize - 1), weight: .regular)),
                 focusGroup: focusGroup
             )
@@ -4096,6 +5170,37 @@ struct KlickSettingsView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+
+    private func copyActionRow(
+        id: String,
+        title: String,
+        subtitle: String? = nil,
+        systemImageName: String = "doc.on.doc",
+        confirmationTitle: String = "Copied to clipboard",
+        action: @escaping () -> Void
+    ) -> some View {
+        let isCopied = copiedActionRowID == id
+        return actionRow(
+            title: isCopied ? confirmationTitle : title,
+            systemImageName: isCopied ? "checkmark" : systemImageName,
+            subtitle: subtitle
+        ) {
+            action()
+            showCopiedConfirmation(for: id)
+        }
+    }
+
+    private func showCopiedConfirmation(for rowID: String) {
+        copiedActionRowResetTask?.cancel()
+        copiedActionRowID = rowID
+        copiedActionRowResetTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            if copiedActionRowID == rowID {
+                copiedActionRowID = nil
+            }
+        }
     }
 
     private func settingsPathOpenButton(_ rawPath: String) -> some View {
@@ -4406,6 +5511,7 @@ struct KlickSettingsView: View {
 
             TextField("Search loaded OpenPets", text: $openPetsCatalog.searchText)
                 .textFieldStyle(.roundedBorder)
+                .klickWordUndo(text: $openPetsCatalog.searchText)
                 .font(appUIFont(size: bodyFontSize, weight: .regular))
 
             if let error = openPetsCatalog.errorMessage {

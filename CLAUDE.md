@@ -39,7 +39,7 @@ The product identity is Klick:
 - `cursor-buddy/CodexHomeManager.swift`: prepares the local Codex home using Klick bundled resources.
 - `cursor-buddy/ClickyCodexConfigTemplate.swift`: renders Codex configuration for Klick Agent Mode.
 - `cursor-buddy/ClickyNextStageParityModels.swift`: knowledge index, permission guide, response-card, and handoff support models.
-- `AppResources/Klick/`: bundled Agent Mode instructions, skills, wiki seed, runtime, and completion sound.
+- `AppResources/Klick/`: bundled Agent Mode instructions, skills, wiki seed, runtime, completion sound, and `OpenClickySetupReference.md` (setup reference appended to the API-mode main model prompt).
 
 ## Configuration
 

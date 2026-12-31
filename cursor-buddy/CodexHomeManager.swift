@@ -16,17 +16,42 @@ struct CodexHomeLayout: Equatable {
 }
 
 final class CodexHomeManager {
+    private static let formatterLock = NSLock()
+    private static let dayDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter
+    }()
+    private static let archiveTimestampFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        return formatter
+    }()
+    private static let isoDateFormatter: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        return formatter
+    }()
+
     let soulFileName = "SOUL.md"
     let modelInstructionsFileName = "OpenClickyModelInstructions.md"
     let runtimeMapFileName = "OpenClickyRuntimeMap.md"
     let bundledSkillsDirectoryName = "OpenClickyBundledSkills"
-    let learnedSkillsDirectoryName = "OpenClickyLearnedSkills"
+    let learnedSkillsDirectoryName = "Skills"
     let bundledWikiSeedDirectoryName = "OpenClickyBundledWikiSeed"
     let persistentMemoryFileName = "memory.md"
     let persistentMemoryArchivesDirectoryName = "memory"
     /// Single memory budget in characters (default size of the prompt context).
     static let maxPersistentMemoryCharacters = 6_000
-    static let retentionDays = 30
+    /// Maximum size of memory.md on disk after appends (drops oldest whole entries).
+    static let maxPersistentMemoryFileCharacters = 12_000
+    /// Default prompt-injection cap for SOUL.md (head-kept).
+    static let maxSoulCharacters = 12_000
+    nonisolated static let retentionDays = 30
 
     static let soulEditingAllowedDefaultsKey = "openClickyModelCanEditSoul"
 
@@ -59,7 +84,7 @@ final class CodexHomeManager {
     }
 
     var codexHomeDirectory: URL {
-        applicationSupportDirectory.appendingPathComponent("CodexHome", isDirectory: true)
+        applicationSupportDirectory.appendingPathComponent("AgentHome", isDirectory: true)
     }
 
     var modelsCacheFile: URL {
@@ -345,22 +370,37 @@ final class CodexHomeManager {
         return configFile
     }
 
-    func appendPersistentMemoryFact(_ fact: String) throws {
+    @discardableResult
+    func appendPersistentMemoryFact(_ fact: String) throws -> Bool {
         let trimmedFact = fact.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedFact.isEmpty else { return }
+        guard !trimmedFact.isEmpty else { return false }
 
         try fileManager.createDirectory(at: codexHomeDirectory, withIntermediateDirectories: true)
         try ensurePersistentMemoryFile()
 
+        let separator = "\n§\n"
         let existing = ((try? String(contentsOf: persistentMemoryFile, encoding: .utf8)) ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        let updated: String
-        if existing.isEmpty {
-            updated = "\(trimmedFact)\n"
-        } else {
-            updated = "\(existing)\n§\n\(trimmedFact)\n"
+        var entries: [String] = existing.isEmpty
+            ? []
+            : existing
+                .components(separatedBy: separator)
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+
+        if entries.contains(where: { $0.caseInsensitiveCompare(trimmedFact) == .orderedSame }) {
+            return false
         }
+
+        entries.append(trimmedFact)
+        var updated = entries.joined(separator: separator) + "\n"
+        while updated.count > Self.maxPersistentMemoryFileCharacters && entries.count > 1 {
+            entries.removeFirst()
+            updated = entries.joined(separator: separator) + "\n"
+        }
+
         try updated.write(to: persistentMemoryFile, atomically: true, encoding: .utf8)
+        return true
     }
 
     func persistentMemoryContext(maxCharacters: Int = CodexHomeManager.maxPersistentMemoryCharacters) -> String {
@@ -371,17 +411,39 @@ final class CodexHomeManager {
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else { return "" }
             guard text.count > maxCharacters else { return text }
-            let endIndex = text.index(text.startIndex, offsetBy: maxCharacters)
-            return String(text[..<endIndex])
+
+            let separator = "\n§\n"
+            let entries = text.components(separatedBy: separator)
+            guard entries.count > 1 else {
+                return String(text.suffix(maxCharacters))
+            }
+
+            var keptReversed: [String] = []
+            var totalLength = 0
+            for entry in entries.reversed() {
+                let addedLength = keptReversed.isEmpty ? entry.count : separator.count + entry.count
+                if totalLength + addedLength <= maxCharacters {
+                    keptReversed.append(entry)
+                    totalLength += addedLength
+                } else {
+                    break
+                }
+            }
+
+            if keptReversed.isEmpty {
+                return String((entries.last ?? text).suffix(maxCharacters))
+            }
+            return keptReversed.reversed().joined(separator: separator)
         } catch {
             return "Klick persistent memory is not available yet: \(error.localizedDescription)"
         }
     }
 
-    func soulContext(maxCharacters: Int = 6_000) -> String {
+    func soulContext(maxCharacters: Int = CodexHomeManager.maxSoulCharacters) -> String {
         guard let text = try? String(contentsOf: soulFile, encoding: .utf8) else { return "" }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard maxCharacters > 0, trimmed.count > maxCharacters else { return trimmed }
+        guard maxCharacters > 0 else { return "" }
+        guard trimmed.count > maxCharacters else { return trimmed }
         let endIndex = trimmed.index(trimmed.startIndex, offsetBy: maxCharacters)
         return String(trimmed[..<endIndex])
     }
@@ -462,21 +524,17 @@ final class CodexHomeManager {
 
         try fileManager.createDirectory(at: memoriesDirectory, withIntermediateDirectories: true)
 
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        formatter.dateFormat = "yyyy-MM-dd"
-
-        let isoFormatter = ISO8601DateFormatter()
-        isoFormatter.timeZone = TimeZone(secondsFromGMT: 0)
-
         let slug = Self.slug(from: trimmedTitle)
-        let baseFilename = "\(formatter.string(from: createdAt))-\(slug)"
+        Self.formatterLock.lock()
+        let dayString = Self.dayDateFormatter.string(from: createdAt)
+        let isoString = Self.isoDateFormatter.string(from: createdAt)
+        Self.formatterLock.unlock()
+        let baseFilename = "\(dayString)-\(slug)"
         let destinationURL = uniqueMemoryFileURL(baseFilename: baseFilename)
         let markdown = """
         ---
         title: "\(Self.escapeFrontmatterValue(trimmedTitle))"
-        created: \(isoFormatter.string(from: createdAt))
+        created: \(isoString)
         ---
 
         # \(trimmedTitle)
@@ -664,16 +722,17 @@ final class CodexHomeManager {
         let archiveRoot = archivesDirectory.appendingPathComponent(reason, isDirectory: true)
         try fileManager.createDirectory(at: archiveRoot, withIntermediateDirectories: true)
 
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        formatter.dateFormat = "yyyyMMdd-HHmmss"
-
         let baseName = url.lastPathComponent.isEmpty ? "item" : url.lastPathComponent
-        var destination = archiveRoot.appendingPathComponent("\(formatter.string(from: Date()))-\(baseName)", isDirectory: false)
+        Self.formatterLock.lock()
+        let initialStamp = Self.archiveTimestampFormatter.string(from: Date())
+        Self.formatterLock.unlock()
+        var destination = archiveRoot.appendingPathComponent("\(initialStamp)-\(baseName)", isDirectory: false)
         var attempt = 2
         while fileManager.fileExists(atPath: destination.path) {
-            destination = archiveRoot.appendingPathComponent("\(formatter.string(from: Date()))-\(attempt)-\(baseName)", isDirectory: false)
+            Self.formatterLock.lock()
+            let stamp = Self.archiveTimestampFormatter.string(from: Date())
+            Self.formatterLock.unlock()
+            destination = archiveRoot.appendingPathComponent("\(stamp)-\(attempt)-\(baseName)", isDirectory: false)
             attempt += 1
         }
 
@@ -802,7 +861,7 @@ final class CodexHomeManager {
 
         ## Operating Rules
 
-        - Persistent memory (`memory.md`) contains only curated durable fact entries (one fact per entry, separated by a line with `§`), with no dates, timestamps, or task logs. The assistant maintains `memory.md` itself (add, replace, delete) when stable facts change; keep it within the 6,000-character budget by consolidating or pruning stale entries instead of appending. Its current content is embedded in `AGENTS.md` under "## Klick Persistent Memory" — do not re-read `memory.md` unless editing it.
+        - Persistent memory (`memory.md`) contains only curated durable fact entries (one fact per entry, separated by a line with `§`), with no dates, timestamps, or task logs. Klick also appends durable facts automatically from voice/API turns, and agents keep `memory.md` curated (add, replace, delete) when stable facts change; consolidate or prune stale entries to stay within the 6,000-character context budget (the file itself is capped at 12,000 characters, keeping newest entries). Its current content is embedded in `AGENTS.md` under "## Klick Persistent Memory" — do not re-read `memory.md` unless editing it.
         - Klick's persona is inlined into `AGENTS.md` in the Codex home under "## OpenClicky Persona (SOUL)". Treat it as identity; do not open `SOUL.md` separately.
         - SOUL.md belongs to the user: \(isSoulEditingAllowedByUser ? "the user allows the assistant to edit it when asked." : "the assistant must NOT edit SOUL.md; if the user wants a change, tell them to switch on \"Allow the assistant to edit SOUL.md\" in Klick settings (System) — or edit it themselves.")
         - Read `SOUL.md` in addition to the persistent memory; its rules rank above everything else in this runtime map.
@@ -932,10 +991,11 @@ final class CodexHomeManager {
     }
 
     nonisolated static func defaultApplicationSupportDirectory(fileManager: FileManager = .default) -> URL {
+        KlickAppSupportMigration.migrateLegacyLayoutIfNeeded(fileManager: fileManager)
         let base = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? fileManager.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
         return base
-            .appendingPathComponent("OpenClicky", isDirectory: true)
+            .appendingPathComponent("Klick", isDirectory: true)
             .appendingPathComponent("AgentMode", isDirectory: true)
     }
 }

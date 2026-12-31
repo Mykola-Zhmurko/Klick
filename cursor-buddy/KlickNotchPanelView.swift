@@ -65,6 +65,7 @@ struct KlickNotchPanelView: View {
     @AppStorage(AppBundleConfiguration.userAppSubtextFontSizeDefaultsKey) private var appSubtextFontSize = 11.0
     @AppStorage(AppBundleConfiguration.userAppLineSpacingDefaultsKey) private var appLineSpacing = 2.0
     @AppStorage(AppBundleConfiguration.userThemeDefaultsKey) private var clickyTheme = ClickyTheme.system.rawValue
+    @AppStorage(AppBundleConfiguration.connectedCLIHarnessIDDefaultsKey) var connectedCLIHarnessID = ""
     @State var isShowingHatchSheet = false
     @State var hatchPetName = ""
     @State var hatchPetDescription = ""

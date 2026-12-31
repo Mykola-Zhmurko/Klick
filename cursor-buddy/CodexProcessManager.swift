@@ -13,65 +13,80 @@ nonisolated final class CodexProcessManager: @unchecked Sendable {
     private let stateQueue = DispatchQueue(label: "com.jkneen.openclicky.codex-process")
 
     var onNotification: (([String: Any]) -> Void)?
+    var onServerRequest: ((Any, String, [String: Any]) -> Void)?
     var onStderrLine: ((String) -> Void)?
+    #if DEBUG
+    var onOutgoingLineForTesting: ((String) -> Void)?
+    #endif
+
+    static let allowedInheritedEnvironmentKeys: Set<String> = [
+        "PATH",
+        "HOME",
+        "TMPDIR",
+        "LANG",
+        "LC_ALL",
+        "LC_CTYPE",
+        "USER",
+        "LOGNAME",
+        "SHELL",
+        "TERM",
+        "COLORTERM",
+        "XDG_CONFIG_HOME",
+        "XDG_CACHE_HOME",
+        "XDG_DATA_HOME",
+        "XDG_STATE_HOME",
+        "__CF_USER_TEXT_ENCODING"
+    ]
 
     var isRunning: Bool {
         stateQueue.sync { process?.isRunning == true }
     }
 
-    func start(executableURL: URL, codexHome: URL) throws {
-        if isRunning { return }
+    func start(
+        executableURL: URL,
+        codexHome: URL,
+        includeGogEnvironment: Bool = false,
+        includeOpenAIAPIKey: Bool = true
+    ) throws {
+        let environment = Self.buildEnvironment(
+            codexHome: codexHome,
+            runtimeExecutableURL: executableURL,
+            includeGogEnvironment: includeGogEnvironment,
+            includeOpenAIAPIKey: includeOpenAIAPIKey
+        )
 
-        let process = Process()
-        let inputPipe = Pipe()
-        let outputPipe = Pipe()
-        let errorPipe = Pipe()
+        // H5: keep the running check, process launch, buffer reset, and
+        // process/pipe ivar assignment atomic on stateQueue so concurrent
+        // start()/stop()/writeLine calls cannot observe partial state.
+        try stateQueue.sync {
+            if self.process?.isRunning == true { return }
 
-        process.executableURL = executableURL
-        process.arguments = [
-            "app-server",
-            "--listen", "stdio://",
-            // Safer seed defaults for the app-server. These are overridden by
-            // every caller's per-turn `turn/start` params: Agent Mode (a
-            // user-directed coding agent) explicitly requests
-            // `danger-full-access` per-turn where the user wants full power; the
-            // voice session and point detector request `workspace-write`.
-            // Defaulting the seed to `workspace-write` means any future caller
-            // that forgets to set a sandbox gets the confined one, not the whole
-            // volume.
-            "-c", "approval_policy=\"never\"",
-            "-c", "sandbox_mode=\"workspace-write\""
-        ]
-        process.standardInput = inputPipe
-        process.standardOutput = outputPipe
-        process.standardError = errorPipe
+            let process = Process()
+            let inputPipe = Pipe()
+            let outputPipe = Pipe()
+            let errorPipe = Pipe()
 
-        var environment = Self.baseEnvironment(codexHome: codexHome, runtimeExecutableURL: executableURL)
+            process.executableURL = executableURL
+            process.arguments = [
+                "app-server",
+                "--listen", "stdio://",
+                // Confined defaults for the app-server. Agent Mode and
+                // restricted browser tasks request `workspace-write` with
+                // `on-request` approvals; voice sessions request `read-only`
+                // with `on-request` approvals. Defaulting the seed to
+                // `approval_policy="on-request"` and `sandbox_mode="workspace-write"`
+                // ensures any caller that omits policy stays confined.
+                "-c", "approval_policy=\"on-request\"",
+                "-c", "sandbox_mode=\"workspace-write\""
+            ]
+            process.standardInput = inputPipe
+            process.standardOutput = outputPipe
+            process.standardError = errorPipe
 
-        let configFile = codexHome.appendingPathComponent("config.toml", isDirectory: false)
-        let configText = (try? String(contentsOf: configFile, encoding: .utf8)) ?? ""
-        let prefersChatGPTAuth = configText.contains("preferred_auth_method = \"chatgpt\"")
-        if let configuredAPIKey = AppBundleConfiguration.openAIAPIKey(),
-           !configuredAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            environment["OPENAI_API_KEY"] = configuredAPIKey
-        } else if prefersChatGPTAuth {
-            environment.removeValue(forKey: "OPENAI_API_KEY")
-        }
-
-        process.environment = environment
-        process.terminationHandler = { [weak self] terminated in
-            self?.failAllPendingRequests(message: "Codex app-server exited with status \(terminated.terminationStatus).")
-        }
-
-        // H5: assign process/pipe ivars behind stateQueue so concurrent
-        // writeLine/isRunning/stop reads on stateQueue cannot tear. The
-        // readability handlers themselves dispatch back onto stateQueue, so
-        // setting them inside the sync block is safe (closure assignment only).
-        stateQueue.sync {
-            self.process = process
-            self.inputPipe = inputPipe
-            self.outputPipe = outputPipe
-            self.errorPipe = errorPipe
+            process.environment = environment
+            process.terminationHandler = { [weak self] terminated in
+                self?.failAllPendingRequests(message: "Codex app-server exited with status \(terminated.terminationStatus).")
+            }
 
             outputPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
                 let data = handle.availableData
@@ -88,17 +103,50 @@ nonisolated final class CodexProcessManager: @unchecked Sendable {
                     self?.consumeStderr(data)
                 }
             }
-        }
 
-        try process.run()
+            do {
+                try process.run()
+            } catch {
+                outputPipe.fileHandleForReading.readabilityHandler = nil
+                errorPipe.fileHandleForReading.readabilityHandler = nil
+                throw error
+            }
+
+            self.stdoutBuffer.removeAll(keepingCapacity: false)
+            self.stderrBuffer.removeAll(keepingCapacity: false)
+            self.process = process
+            self.inputPipe = inputPipe
+            self.outputPipe = outputPipe
+            self.errorPipe = errorPipe
+        }
     }
 
-    /// Shared subprocess environment (CODEX_HOME, PATH with bundled runtime
-    /// paths prepended, GOG CLI vars) reused by both the persistent
-    /// app-server (`start`) and one-shot `codex exec` callers such as
-    /// `CodexPointDetector`.
-    static func baseEnvironment(codexHome: URL, runtimeExecutableURL: URL) -> [String: String] {
-        var environment = ProcessInfo.processInfo.environment
+    /// Returns only explicitly allowlisted, non-secret environment variables
+    /// copied from `parentEnvironment`. Shared by Codex and local audio child
+    /// processes so secrets from the app environment do not leak broadly.
+    static func filteredBaseEnvironment(
+        from parentEnvironment: [String: String] = ProcessInfo.processInfo.environment,
+        extraAllowedKeys: Set<String> = []
+    ) -> [String: String] {
+        var environment: [String: String] = [:]
+        for key in allowedInheritedEnvironmentKeys.union(extraAllowedKeys) {
+            if let value = parentEnvironment[key] {
+                environment[key] = value
+            }
+        }
+        return environment
+    }
+
+    /// Shared non-secret subprocess environment (allowlisted parent vars,
+    /// `CODEX_HOME`, `PATH` with bundled runtime paths prepended). Secrets such
+    /// as `GOG_*` and `OPENAI_API_KEY` are never added here; callers opt in via
+    /// `buildEnvironment(...)`.
+    static func baseEnvironment(
+        codexHome: URL,
+        runtimeExecutableURL: URL,
+        parentEnvironment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> [String: String] {
+        var environment = filteredBaseEnvironment(from: parentEnvironment)
         environment["CODEX_HOME"] = codexHome.path
         environment["PATH"] = pathForAgentProcess(
             CodexRuntimeLocator.pathByPrependingBundledRuntimePaths(
@@ -106,19 +154,84 @@ nonisolated final class CodexProcessManager: @unchecked Sendable {
                 runtimeExecutableURL: runtimeExecutableURL
             )
         )
-        applyGogCLIEnvironment(to: &environment)
         return environment
+    }
+
+    static func buildEnvironment(
+        codexHome: URL,
+        runtimeExecutableURL: URL,
+        includeGogEnvironment: Bool = false,
+        includeOpenAIAPIKey: Bool = false,
+        parentEnvironment: [String: String] = ProcessInfo.processInfo.environment,
+        configuredOpenAIAPIKey: String? = AppBundleConfiguration.openAIAPIKey()
+    ) -> [String: String] {
+        var environment = baseEnvironment(
+            codexHome: codexHome,
+            runtimeExecutableURL: runtimeExecutableURL,
+            parentEnvironment: parentEnvironment
+        )
+        if includeGogEnvironment {
+            applyGogCLIEnvironment(to: &environment, parentEnvironment: parentEnvironment)
+        }
+        if includeOpenAIAPIKey {
+            applyOpenAIAPIKeyIfRequired(
+                to: &environment,
+                codexHome: codexHome,
+                configuredAPIKey: configuredOpenAIAPIKey
+            )
+        }
+        return environment
+    }
+
+    static func applyOpenAIAPIKeyIfRequired(
+        to environment: inout [String: String],
+        codexHome: URL,
+        configuredAPIKey: String? = AppBundleConfiguration.openAIAPIKey()
+    ) {
+        let configFile = codexHome.appendingPathComponent("config.toml", isDirectory: false)
+        let configText = (try? String(contentsOf: configFile, encoding: .utf8)) ?? ""
+        let requiresAPIKey = configText.contains("preferred_auth_method = \"apikey\"")
+            || configText.contains("env_key = \"OPENAI_API_KEY\"")
+        if requiresAPIKey,
+           let trimmedKey = configuredAPIKey?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !trimmedKey.isEmpty {
+            environment["OPENAI_API_KEY"] = trimmedKey
+        } else {
+            environment.removeValue(forKey: "OPENAI_API_KEY")
+        }
     }
 
     /// Runs a one-shot (non-app-server) Codex subprocess to completion and
     /// returns its trimmed stdout. Shared by callers such as
     /// `CodexPointDetector` that invoke `codex exec` rather than the
     /// persistent `app-server` this manager otherwise drives.
+    private final class OneShotTimeoutState: @unchecked Sendable {
+        private let lock = NSLock()
+        private var didFinish = false
+        private var didTimeOut = false
+
+        func markTimedOutIfActive() -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            guard !didFinish else { return false }
+            didTimeOut = true
+            return true
+        }
+
+        func finish() -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            didFinish = true
+            return didTimeOut
+        }
+    }
+
     static func runOneShotProcess(
         executableURL: URL,
         arguments: [String],
         environment: [String: String],
-        errorDomain: String
+        errorDomain: String,
+        timeoutSeconds: TimeInterval = 120
     ) async throws -> String {
         try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
@@ -132,9 +245,26 @@ nonisolated final class CodexProcessManager: @unchecked Sendable {
                 process.standardError = errorPipe
                 process.environment = environment
 
+                let timeoutState = OneShotTimeoutState()
+                let timeoutWorkItem = DispatchWorkItem {
+                    guard timeoutState.markTimedOutIfActive() else { return }
+                    CodexProcessManager.terminateProcessTree(pid: process.processIdentifier, graceSeconds: 1.0)
+                }
+
                 do {
                     try process.run()
+                    DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + max(0.1, timeoutSeconds), execute: timeoutWorkItem)
                     process.waitUntilExit()
+                    timeoutWorkItem.cancel()
+                    let timedOut = timeoutState.finish()
+
+                    if timedOut {
+                        throw NSError(
+                            domain: errorDomain,
+                            code: -40,
+                            userInfo: [NSLocalizedDescriptionKey: "Codex request timed out after \(Int(timeoutSeconds)) seconds."]
+                        )
+                    }
 
                     let stdout = String(data: outputPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
                     let stderr = String(data: errorPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
@@ -150,6 +280,8 @@ nonisolated final class CodexProcessManager: @unchecked Sendable {
 
                     continuation.resume(returning: stdout.trimmingCharacters(in: .whitespacesAndNewlines))
                 } catch {
+                    timeoutWorkItem.cancel()
+                    _ = timeoutState.finish()
                     continuation.resume(throwing: error)
                 }
             }
@@ -165,29 +297,51 @@ nonisolated final class CodexProcessManager: @unchecked Sendable {
         return components.joined(separator: ":")
     }
 
-    private static func applyGogCLIEnvironment(to environment: inout [String: String]) {
+    static func applyGogCLIEnvironment(
+        to environment: inout [String: String],
+        parentEnvironment: [String: String] = ProcessInfo.processInfo.environment
+    ) {
         environment["GOG_COLOR"] = "never"
-        environment["GOG_GMAIL_NO_SEND"] = environment["GOG_GMAIL_NO_SEND"] ?? "1"
+        environment["GOG_GMAIL_NO_SEND"] = parentEnvironment["GOG_GMAIL_NO_SEND"] ?? "1"
 
-        if environment["OPENCLICKY_GOG_PATH"]?.isEmpty != false,
-           let gogExecutablePath = AppBundleConfiguration.gogExecutablePath() {
-            environment["OPENCLICKY_GOG_PATH"] = gogExecutablePath
+        if environment["OPENCLICKY_GOG_PATH"]?.isEmpty != false {
+            if let parentPath = parentEnvironment["OPENCLICKY_GOG_PATH"], !parentPath.isEmpty {
+                environment["OPENCLICKY_GOG_PATH"] = parentPath
+            } else if let gogExecutablePath = AppBundleConfiguration.gogExecutablePath() {
+                environment["OPENCLICKY_GOG_PATH"] = gogExecutablePath
+            }
         }
 
-        if environment["GOG_KEYRING_PASSWORD"]?.isEmpty != false,
-           let gogKeyringPassword = AppBundleConfiguration.gogKeyringPassword() {
-            environment["GOG_KEYRING_PASSWORD"] = gogKeyringPassword
-            environment["GOG_KEYRING_BACKEND"] = environment["GOG_KEYRING_BACKEND"] ?? "file"
+        let resolvedKeyringPassword: String? = {
+            if let existing = environment["GOG_KEYRING_PASSWORD"], !existing.isEmpty {
+                return existing
+            }
+            if let parentPassword = parentEnvironment["GOG_KEYRING_PASSWORD"], !parentPassword.isEmpty {
+                return parentPassword
+            }
+            return AppBundleConfiguration.gogKeyringPassword()
+        }()
+        if let resolvedKeyringPassword, !resolvedKeyringPassword.isEmpty {
+            environment["GOG_KEYRING_PASSWORD"] = resolvedKeyringPassword
+            environment["GOG_KEYRING_BACKEND"] = environment["GOG_KEYRING_BACKEND"]
+                ?? parentEnvironment["GOG_KEYRING_BACKEND"]
+                ?? "file"
         }
 
-        if environment["GOG_ACCOUNT"]?.isEmpty != false,
-           let gogAccount = AppBundleConfiguration.gogAccount() {
-            environment["GOG_ACCOUNT"] = gogAccount
+        if environment["GOG_ACCOUNT"]?.isEmpty != false {
+            if let parentAccount = parentEnvironment["GOG_ACCOUNT"], !parentAccount.isEmpty {
+                environment["GOG_ACCOUNT"] = parentAccount
+            } else if let gogAccount = AppBundleConfiguration.gogAccount() {
+                environment["GOG_ACCOUNT"] = gogAccount
+            }
         }
 
-        if environment["GOG_CLIENT"]?.isEmpty != false,
-           let gogClient = AppBundleConfiguration.gogClient() {
-            environment["GOG_CLIENT"] = gogClient
+        if environment["GOG_CLIENT"]?.isEmpty != false {
+            if let parentClient = parentEnvironment["GOG_CLIENT"], !parentClient.isEmpty {
+                environment["GOG_CLIENT"] = parentClient
+            } else if let gogClient = AppBundleConfiguration.gogClient() {
+                environment["GOG_CLIENT"] = gogClient
+            }
         }
     }
 
@@ -308,6 +462,8 @@ nonisolated final class CodexProcessManager: @unchecked Sendable {
             } else {
                 pid = nil
             }
+            stdoutBuffer.removeAll(keepingCapacity: false)
+            stderrBuffer.removeAll(keepingCapacity: false)
             process = nil
             inputPipe = nil
             outputPipe = nil
@@ -353,6 +509,7 @@ nonisolated final class CodexProcessManager: @unchecked Sendable {
         let outputPipe = Pipe()
         process.executableURL = URL(fileURLWithPath: "/bin/ps")
         process.arguments = ["-axo", "pid=,ppid="]
+        process.environment = Self.filteredBaseEnvironment()
         process.standardOutput = outputPipe
         process.standardError = FileHandle.nullDevice
 
@@ -397,10 +554,72 @@ nonisolated final class CodexProcessManager: @unchecked Sendable {
         stop()
     }
 
+    func sendResponse(id: Any, result: [String: Any]) {
+        let payload: [String: Any] = [
+            "id": id,
+            "result": result
+        ]
+        guard JSONSerialization.isValidJSONObject(payload),
+              let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys, .withoutEscapingSlashes]),
+              let line = String(data: data, encoding: .utf8) else {
+            return
+        }
+        stateQueue.async { [weak self] in
+            self?.writeLine(line + "\n")
+        }
+    }
+
+    func sendErrorResponse(id: Any, code: Int = -32601, message: String) {
+        let payload: [String: Any] = [
+            "id": id,
+            "error": [
+                "code": code,
+                "message": message
+            ]
+        ]
+        guard JSONSerialization.isValidJSONObject(payload),
+              let data = try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys, .withoutEscapingSlashes]),
+              let line = String(data: data, encoding: .utf8) else {
+            return
+        }
+        stateQueue.async { [weak self] in
+            self?.writeLine(line + "\n")
+        }
+    }
+
     private func writeLine(_ line: String) {
+        #if DEBUG
+        onOutgoingLineForTesting?(line)
+        #endif
         guard let data = line.data(using: .utf8) else { return }
         inputPipe?.fileHandleForWriting.write(data)
     }
+
+    #if DEBUG
+    func handleStdoutLineForTesting(_ line: String) {
+        stateQueue.sync {
+            handleStdoutLine(line)
+        }
+    }
+
+    func registerPendingRequestForTesting(id: Int, continuation: CheckedContinuation<[String: Any], Error>) {
+        stateQueue.sync {
+            pending[id] = continuation
+        }
+    }
+
+    func hasPendingRequestForTesting(id: Int) -> Bool {
+        stateQueue.sync {
+            pending[id] != nil
+        }
+    }
+
+    func removePendingRequestForTesting(id: Int) -> CheckedContinuation<[String: Any], Error>? {
+        stateQueue.sync {
+            pending.removeValue(forKey: id)
+        }
+    }
+    #endif
 
     private func consumeStdout(_ data: Data) {
         stdoutBuffer.append(data)
@@ -458,7 +677,20 @@ nonisolated final class CodexProcessManager: @unchecked Sendable {
                     fields: Self.summarizedMessageFieldsForLog(message)
                 )
             }
-            if let id = CodexJSON.int(message["id"]) {
+            let method = CodexJSON.string(message["method"])?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let hasMethod = method?.isEmpty == false
+            let rawID = message["id"]
+            let hasID = rawID != nil && !(rawID is NSNull)
+
+            if hasID, let method, hasMethod {
+                let params = CodexJSON.dictionary(message["params"]) ?? [:]
+                if let onServerRequest {
+                    onServerRequest(rawID!, method, params)
+                } else {
+                    // Fail closed when no approval/server-request handler is installed.
+                    sendResponse(id: rawID!, result: ["decision": "decline"])
+                }
+            } else if let id = CodexJSON.int(rawID) {
                 let continuation = pending.removeValue(forKey: id)
                 if let error = CodexJSON.dictionary(message["error"]) {
                     var text = CodexRPCErrorMessage.readableMessage(from: error["message"])

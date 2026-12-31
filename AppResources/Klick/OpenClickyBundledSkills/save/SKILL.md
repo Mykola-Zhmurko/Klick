@@ -19,14 +19,14 @@ The tedious part of maintaining a knowledge base is not the reading or the think
 
 ## Wiki location
 
-The wiki lives at: `~/Library/Application Support/OpenClicky/wiki/`
+The wiki lives at: `~/Library/Application Support/Klick/wiki/`
 
 All paths below are relative to that root. Always use the full expanded path when reading/writing files.
 
 ## Three layers
 
 ```
-~/Library/Application Support/OpenClicky/wiki/
+~/Library/Application Support/Klick/wiki/
   raw/          # Immutable source snapshots (what came in)
   wiki/         # The compiled knowledge base (what it means)
 ```

@@ -366,12 +366,19 @@ final class MicrosoftEdgeTTSClient: KlickTTSClient {
             .replacingOccurrences(of: ">", with: "&gt;")
     }
 
-    nonisolated private static func edgeTimestamp() -> String {
+    nonisolated private static let edgeTimestampLock = NSLock()
+    nonisolated private static let edgeTimestampFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = TimeZone(secondsFromGMT: 0)
         formatter.dateFormat = "EEE MMM dd yyyy HH:mm:ss 'GMT+0000 (Coordinated Universal Time)'"
-        return formatter.string(from: Date())
+        return formatter
+    }()
+
+    nonisolated private static func edgeTimestamp() -> String {
+        edgeTimestampLock.lock()
+        defer { edgeTimestampLock.unlock() }
+        return edgeTimestampFormatter.string(from: Date())
     }
 
     nonisolated private static func generateSecMSGEC() -> String {

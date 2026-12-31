@@ -25,7 +25,7 @@ final class KlickAgentStore: ObservableObject {
     let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
       ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
     self.builtinRoot = appSupport
-      .appendingPathComponent("OpenClicky", isDirectory: true)
+      .appendingPathComponent("Klick", isDirectory: true)
       .appendingPathComponent("agents", isDirectory: true)
     self.userRoot = FileManager.default.homeDirectoryForCurrentUser
       .appendingPathComponent(".openclicky", isDirectory: true)

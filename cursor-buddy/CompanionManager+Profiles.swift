@@ -32,8 +32,22 @@ extension CompanionManager {
         if let agentModelID = profile.agentModelID {
             UserDefaults.standard.set(agentModelID, forKey: "clickyCodexModel")
         }
-        // ttsVoiceID is left to KlickProfileCatalog.apply / future voice
-        // wiring; built-in profiles carry nil so there is nothing to set here.
+        if let ttsVoiceID = profile.ttsVoiceID {
+            switch KlickTTSProvider(rawValue: profile.ttsProvider) {
+            case .localMLXAudio, .localEndpoint, .mainModel, .cloud, .systemVoice, .none:
+                setLocalAudioTTSVoice(ttsVoiceID)
+            case .elevenLabs:
+                setElevenLabsVoiceID(ttsVoiceID)
+            case .cartesia:
+                setCartesiaVoiceID(ttsVoiceID)
+            case .openAIRealtime:
+                setOpenAIRealtimeVoiceID(ttsVoiceID)
+            case .microsoftEdge:
+                setMicrosoftEdgeVoiceID(ttsVoiceID)
+            case .deepgram:
+                setDeepgramTTSVoice(ttsVoiceID)
+            }
+        }
     }
 
     /// The profile whose id was last applied (default when none recorded yet).

@@ -122,7 +122,6 @@ final class KlickManagedWindowController<Content: View> {
             center(window, on: targetScreen)
         }
         window.deminiaturize(nil)
-        window.orderFrontRegardless()
         window.makeKeyAndOrderFront(nil)
         window.makeMain()
     }

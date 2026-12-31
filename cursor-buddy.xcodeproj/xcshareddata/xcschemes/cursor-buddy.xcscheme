@@ -16,7 +16,7 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "28F22CBE2F56440300A0FC59"
-               BuildableName = "OpenClicky.app"
+               BuildableName = "Klick.app"
                BlueprintName = "cursor-buddy"
                ReferencedContainer = "container:cursor-buddy.xcodeproj">
             </BuildableReference>
@@ -76,7 +76,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "28F22CBE2F56440300A0FC59"
-            BuildableName = "OpenClicky.app"
+            BuildableName = "Klick.app"
             BlueprintName = "cursor-buddy"
             ReferencedContainer = "container:cursor-buddy.xcodeproj">
          </BuildableReference>
@@ -105,7 +105,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "28F22CBE2F56440300A0FC59"
-            BuildableName = "OpenClicky.app"
+            BuildableName = "Klick.app"
             BlueprintName = "cursor-buddy"
             ReferencedContainer = "container:cursor-buddy.xcodeproj">
          </BuildableReference>

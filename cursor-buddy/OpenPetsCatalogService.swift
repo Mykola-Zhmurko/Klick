@@ -332,6 +332,7 @@ final class OpenPetsCatalogStore: ObservableObject {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: launchPath)
         process.arguments = arguments
+        process.environment = CodexProcessManager.filteredBaseEnvironment()
         let output = Pipe()
         let errors = Pipe()
         process.standardOutput = output

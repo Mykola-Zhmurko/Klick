@@ -84,6 +84,9 @@ enum TTSStreamingPlaybackEngine {
         let deadline = Date().addingTimeInterval(max(expectedDuration + 3.0, 3.0))
 
         while !Task.isCancelled {
+            guard player.engine != nil else {
+                break
+            }
             if let renderedFrame = renderedSampleTime(for: player),
                renderedFrame >= scheduledFrameCount {
                 break

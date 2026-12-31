@@ -124,53 +124,76 @@ nonisolated enum CodexRuntimeLocator {
         .filter { fileManager.isExecutableFile(atPath: $0.path) }
     }
 
-    static func sourceAppResourcesDirectory(fileManager: FileManager = .default) -> URL? {
-        let sourceFile = URL(fileURLWithPath: #filePath)
-        let sourceRoot = sourceFile.deletingLastPathComponent().deletingLastPathComponent()
-        let packageRoot = sourceRoot.deletingLastPathComponent()
-        let bundle = Bundle.main
-        var candidates: [URL] = [
-            sourceRoot
-                .appendingPathComponent("AppResources", isDirectory: true)
-                .appendingPathComponent("Klick", isDirectory: true),
-            sourceRoot
-                .appendingPathComponent("Resources", isDirectory: true)
-                .appendingPathComponent("OpenClicky", isDirectory: true),
-            packageRoot
-                .appendingPathComponent("AppResources", isDirectory: true)
-                .appendingPathComponent("Klick", isDirectory: true),
-            packageRoot
-                .appendingPathComponent("Muxy", isDirectory: true)
-                .appendingPathComponent("Resources", isDirectory: true)
-                .appendingPathComponent("OpenClicky", isDirectory: true),
-        ]
+    static func sourceAppResourcesDirectory(
+        fileManager: FileManager = .default,
+        bundle: Bundle = .main,
+        allowDevelopmentOverrides: Bool = AppBundleConfiguration.defaultAllowDevelopmentOverrides
+    ) -> URL? {
+        var candidates: [URL] = []
+        #if DEBUG
+        if allowDevelopmentOverrides {
+            let sourceFile = URL(fileURLWithPath: #filePath)
+            let sourceRoot = sourceFile.deletingLastPathComponent().deletingLastPathComponent()
+            let packageRoot = sourceRoot.deletingLastPathComponent()
+            candidates.append(contentsOf: [
+                sourceRoot
+                    .appendingPathComponent("AppResources", isDirectory: true)
+                    .appendingPathComponent("Klick", isDirectory: true),
+                sourceRoot
+                    .appendingPathComponent("Resources", isDirectory: true)
+                    .appendingPathComponent("OpenClicky", isDirectory: true),
+                packageRoot
+                    .appendingPathComponent("AppResources", isDirectory: true)
+                    .appendingPathComponent("Klick", isDirectory: true),
+                packageRoot
+                    .appendingPathComponent("Muxy", isDirectory: true)
+                    .appendingPathComponent("Resources", isDirectory: true)
+                    .appendingPathComponent("OpenClicky", isDirectory: true),
+            ])
+        }
+        #endif
 
+        var bundleCandidates: [URL] = []
         if let bundledOpenClicky = bundle.url(forResource: "OpenClicky", withExtension: nil) {
-            candidates.append(bundledOpenClicky)
+            bundleCandidates.append(bundledOpenClicky)
         }
         if let resourceURL = bundle.resourceURL {
-            candidates.append(resourceURL.appendingPathComponent("OpenClicky", isDirectory: true))
-            candidates.append(
+            bundleCandidates.append(resourceURL.appendingPathComponent("OpenClicky", isDirectory: true))
+            bundleCandidates.append(
                 resourceURL
                     .appendingPathComponent("Muxy_Muxy.bundle", isDirectory: true)
                     .appendingPathComponent("OpenClicky", isDirectory: true)
             )
         }
-        candidates.append(
+        bundleCandidates.append(
             bundle.bundleURL
                 .appendingPathComponent("Muxy_Muxy.bundle", isDirectory: true)
                 .appendingPathComponent("OpenClicky", isDirectory: true)
         )
-        candidates.append(
+        bundleCandidates.append(
             bundle.bundleURL
                 .appendingPathComponent("Contents/Resources/Muxy_Muxy.bundle", isDirectory: true)
                 .appendingPathComponent("OpenClicky", isDirectory: true)
         )
 
+        let resolvedBundleRoot = bundle.bundleURL.standardizedFileURL.resolvingSymlinksInPath()
+        let bundlePrefix = resolvedBundleRoot.path.hasSuffix("/")
+            ? resolvedBundleRoot.path
+            : resolvedBundleRoot.path + "/"
+
         for candidate in candidates {
             var isDirectory: ObjCBool = false
             if fileManager.fileExists(atPath: candidate.path, isDirectory: &isDirectory), isDirectory.boolValue {
                 return candidate
+            }
+        }
+
+        for candidate in bundleCandidates {
+            let resolved = candidate.standardizedFileURL.resolvingSymlinksInPath()
+            guard resolved.path.hasPrefix(bundlePrefix) else { continue }
+            var isDirectory: ObjCBool = false
+            if fileManager.fileExists(atPath: resolved.path, isDirectory: &isDirectory), isDirectory.boolValue {
+                return resolved
             }
         }
 
@@ -245,6 +268,7 @@ nonisolated enum CodexRuntimeLocator {
         let process = Process()
         process.executableURL = executableURL
         process.arguments = ["--version"]
+        process.environment = CodexProcessManager.filteredBaseEnvironment()
 
         let outputPipe = Pipe()
         let errorPipe = Pipe()

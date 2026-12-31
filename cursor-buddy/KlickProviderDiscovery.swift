@@ -131,44 +131,169 @@ nonisolated enum KlickProviderDiscovery {
     }
 }
 
-/// Detects whether Klick runs on plain API endpoints instead of a coding
-/// harness. Harness-only settings are hidden entirely when no harness is
-/// present; runtime features elsewhere still gate on the Codex runtime via
-/// `isAPIMode`.
-nonisolated enum KlickHarnessAccess {
-    /// True when the Codex harness runtime is missing. Agent Mode, chat,
-    /// sessions, specialist agents, automations, MCP config and the chat
-    /// context meter cannot run then.
-    static var isAPIMode: Bool {
-        !CodexRuntimeLocator.isRuntimeAvailable()
+/// Describes a known external coding-agent CLI harness that Klick can detect
+/// and invoke headlessly with a single prompt argv element.
+nonisolated struct KlickCLIHarness: Identifiable, Equatable, Sendable {
+    let id: String
+    let displayName: String
+    let executableNames: [String]
+    /// Fixed argv elements placed before the single prompt argument.
+    let argumentsBeforePrompt: [String]
+    /// Optional fixed argv elements placed after the single prompt argument.
+    let argumentsAfterPrompt: [String]
+
+    init(
+        id: String,
+        displayName: String,
+        executableNames: [String],
+        argumentsBeforePrompt: [String],
+        argumentsAfterPrompt: [String] = []
+    ) {
+        self.id = id
+        self.displayName = displayName
+        self.executableNames = executableNames
+        self.argumentsBeforePrompt = argumentsBeforePrompt
+        self.argumentsAfterPrompt = argumentsAfterPrompt
     }
 
-    static let harnessOnlyMessage = "Works only when Claude Code or Codex is installed."
+    /// Builds the Process arguments array with the prompt always placed as a single argv element.
+    func arguments(forPrompt prompt: String) -> [String] {
+        argumentsBeforePrompt + [prompt] + argumentsAfterPrompt
+    }
+}
 
-    /// True when any supported coding-agent harness is installed. The "codex"
-    /// PATH probe is display detection only; nothing is executed.
+/// Detects installed coding-agent harnesses and tracks whether the user has
+/// explicitly connected a headless CLI harness in Settings → Agents.
+/// Harness-only settings are shown when any harness is detected; API mode is
+/// active only when neither the bundled Codex runtime nor a connected CLI
+/// harness is available.
+nonisolated enum KlickHarnessAccess {
+    /// Known external CLI harnesses. Each entry invokes its executable directly
+    /// with Process.arguments (never a shell string) and passes the prompt as a
+    /// single argv element.
+    ///
+    /// Note: The `codex-cli` entry executes `codex exec` from PATH only after
+    /// the user explicitly connects it in Settings → Agents. Release builds
+    /// otherwise execute only the bundled Codex runtime.
+    static let cliHarnessCatalog: [KlickCLIHarness] = [
+        KlickCLIHarness(
+            id: "opencode",
+            displayName: "OpenCode",
+            executableNames: ["opencode"],
+            argumentsBeforePrompt: ["run"]
+        ),
+        KlickCLIHarness(
+            id: "gemini",
+            displayName: "Gemini CLI",
+            executableNames: ["gemini"],
+            argumentsBeforePrompt: ["-p"]
+        ),
+        KlickCLIHarness(
+            id: "aider",
+            displayName: "Aider",
+            executableNames: ["aider"],
+            argumentsBeforePrompt: ["--message"]
+        ),
+        KlickCLIHarness(
+            id: "cursor-agent",
+            displayName: "Cursor Agent",
+            executableNames: ["cursor-agent"],
+            argumentsBeforePrompt: ["-p"]
+        ),
+        KlickCLIHarness(
+            id: "agy",
+            displayName: "Antigravity CLI",
+            executableNames: ["agy"],
+            argumentsBeforePrompt: ["--dangerously-skip-permissions", "-p"]
+        ),
+        KlickCLIHarness(
+            id: "codex-cli",
+            displayName: "Codex (CLI)",
+            executableNames: ["codex"],
+            argumentsBeforePrompt: ["exec"]
+        )
+    ]
+
+    /// True only when neither the bundled Codex runtime is available nor a
+    /// detected CLI harness is connected.
+    static var isAPIMode: Bool {
+        !CodexRuntimeLocator.isRuntimeAvailable() && connectedCLIHarness == nil
+    }
+
+    /// True when agent tasks can run via the bundled Codex runtime or a
+    /// connected CLI harness.
+    static var hasAgentExecutionBackend: Bool {
+        CodexRuntimeLocator.isRuntimeAvailable() || connectedCLIHarness != nil
+    }
+
+    static let harnessOnlyMessage = "Agent Mode requires a supported harness (Codex, Claude Code, OpenCode, Gemini CLI, Aider, Cursor Agent, or Antigravity CLI)."
+
+    /// True when any supported coding-agent harness is installed (bundled Codex
+    /// runtime, Claude Code CLI, or any entry in `cliHarnessCatalog`).
     static var hasAnyHarness: Bool {
         CodexRuntimeLocator.isRuntimeAvailable()
             || KlickProviderDiscovery.hasClaudeCodeCLI()
-            || ["agy", "gemini", "aider", "opencode", "cursor-agent", "codex"].contains { executableExists($0) }
+            || !detectedCLIHarnesses().isEmpty
     }
 
     /// Harness-only settings (Agents, MCP servers) are shown only when a harness exists.
     static var showsHarnessSettings: Bool { hasAnyHarness }
 
-    private static func executableExists(_ name: String, fileManager: FileManager = .default) -> Bool {
+    /// Returns the persisted CLI harness entry if it exists in the catalog and
+    /// its executable is currently found, otherwise `nil`.
+    static var connectedCLIHarness: KlickCLIHarness? {
+        connectedCLIHarness()
+    }
+
+    static func connectedCLIHarness(
+        defaults: UserDefaults = .standard,
+        fileManager: FileManager = .default
+    ) -> KlickCLIHarness? {
+        guard let id = AppBundleConfiguration.connectedCLIHarnessID(defaults: defaults),
+              let harness = cliHarness(withID: id),
+              executableURL(for: harness, fileManager: fileManager) != nil else {
+            return nil
+        }
+        return harness
+    }
+
+    static func cliHarness(withID id: String) -> KlickCLIHarness? {
+        cliHarnessCatalog.first { $0.id == id }
+    }
+
+    static func detectedCLIHarnesses(fileManager: FileManager = .default) -> [KlickCLIHarness] {
+        cliHarnessCatalog.filter { executableURL(for: $0, fileManager: fileManager) != nil }
+    }
+
+    static func executableURL(for harness: KlickCLIHarness, fileManager: FileManager = .default) -> URL? {
+        for name in harness.executableNames {
+            if let url = executableURL(named: name, fileManager: fileManager) {
+                return url
+            }
+        }
+        return nil
+    }
+
+    static func executableURL(named name: String, fileManager: FileManager = .default) -> URL? {
         let environment = ProcessInfo.processInfo.environment
         let pathCandidates = (environment["PATH"] ?? "")
             .split(separator: ":")
             .map { URL(fileURLWithPath: String($0)).appendingPathComponent(name, isDirectory: false) }
 
+        let home = fileManager.homeDirectoryForCurrentUser
         let fixedCandidates = [
-            fileManager.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin", isDirectory: true).appendingPathComponent(name, isDirectory: false),
+            home.appendingPathComponent(".local/bin", isDirectory: true).appendingPathComponent(name, isDirectory: false),
             URL(fileURLWithPath: "/opt/homebrew/bin", isDirectory: true).appendingPathComponent(name, isDirectory: false),
-            URL(fileURLWithPath: "/usr/local/bin", isDirectory: true).appendingPathComponent(name, isDirectory: false)
+            URL(fileURLWithPath: "/usr/local/bin", isDirectory: true).appendingPathComponent(name, isDirectory: false),
+            home.appendingPathComponent(".opencode/bin", isDirectory: true).appendingPathComponent(name, isDirectory: false),
+            home.appendingPathComponent(".npm-global/bin", isDirectory: true).appendingPathComponent(name, isDirectory: false),
+            home.appendingPathComponent(".bun/bin", isDirectory: true).appendingPathComponent(name, isDirectory: false),
+            home.appendingPathComponent(".volta/bin", isDirectory: true).appendingPathComponent(name, isDirectory: false),
+            home.appendingPathComponent(".asdf/shims", isDirectory: true).appendingPathComponent(name, isDirectory: false),
+            home.appendingPathComponent(".local/share/mise/shims", isDirectory: true).appendingPathComponent(name, isDirectory: false)
         ]
 
-        return (pathCandidates + fixedCandidates).contains {
+        return (pathCandidates + fixedCandidates).first {
             fileManager.isExecutableFile(atPath: $0.path)
         }
     }
@@ -693,5 +818,310 @@ nonisolated enum KlickReasoningEffortDiscovery {
                 discoveryFailed: true
             )
         }
+    }
+}
+
+nonisolated enum KlickModelListDiscovery {
+    private static let fetchTimeoutSeconds: TimeInterval = 8.0
+    private static let rankingsTimeoutSeconds: TimeInterval = 4.0
+    private static let openRouterRankingsURL = URL(
+        string: "https://openrouter.ai/api/frontend/v1/public/stats/rankings/models"
+    )!
+
+    private static let discoverySession: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = fetchTimeoutSeconds
+        configuration.timeoutIntervalForResource = fetchTimeoutSeconds + 1.0
+        configuration.waitsForConnectivity = false
+        configuration.urlCache = nil
+        configuration.httpCookieStorage = nil
+        return URLSession(configuration: configuration)
+    }()
+
+    static func parseModelIDs(fromModelsPayload data: Data) -> [String] {
+        guard let json = try? JSONSerialization.jsonObject(with: data) else {
+            return []
+        }
+
+        let rawItems: [Any]
+        if let dict = json as? [String: Any], let dataArray = dict["data"] as? [Any] {
+            rawItems = dataArray
+        } else if let dict = json as? [String: Any], let modelsArray = dict["models"] as? [Any] {
+            rawItems = modelsArray
+        } else if let array = json as? [Any] {
+            rawItems = array
+        } else {
+            return []
+        }
+
+        var result: [String] = []
+        var seen = Set<String>()
+        for element in rawItems {
+            let rawID: String?
+            if let dict = element as? [String: Any] {
+                rawID = dict["id"] as? String
+            } else if let string = element as? String {
+                rawID = string
+            } else {
+                rawID = nil
+            }
+            guard let rawID else { continue }
+            let trimmed = rawID.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, seen.insert(trimmed.lowercased()).inserted else {
+                continue
+            }
+            result.append(trimmed)
+        }
+
+        return result.sorted { lhs, rhs in
+            let comparison = lhs.localizedCaseInsensitiveCompare(rhs)
+            if comparison == .orderedSame {
+                return lhs < rhs
+            }
+            return comparison == .orderedAscending
+        }
+    }
+
+    static func fetchModelIDs(baseURL: URL, apiKey: String?) async -> [String] {
+        let effectiveBase = OpenAIEndpointResolver.effectiveBaseURL(workerBaseURL: baseURL)
+        let endpoint = OpenAIEndpointResolver.ResolvedEndpoint(
+            baseURL: effectiveBase,
+            modelID: "",
+            usesCustomBaseURL: true
+        )
+        var request = URLRequest(url: endpoint.modelsURL)
+        request.httpMethod = "GET"
+        request.timeoutInterval = fetchTimeoutSeconds
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let trimmedKey = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !trimmedKey.isEmpty {
+            request.setValue("Bearer \(trimmedKey)", forHTTPHeaderField: "Authorization")
+        }
+
+        do {
+            let (data, response) = try await discoverySession.data(for: request)
+            guard let httpResponse = response as? HTTPURLResponse,
+                  (200...299).contains(httpResponse.statusCode) else {
+                return []
+            }
+            return parseModelIDs(fromModelsPayload: data)
+        } catch {
+            return []
+        }
+    }
+
+    struct DiscoveredModel: Equatable, Sendable {
+        let id: String
+        let inputModalities: [String]
+        let outputModalities: [String]
+    }
+
+    private static func normalizedModalities(_ raw: Any?) -> [String] {
+        guard let array = raw as? [Any] else {
+            return []
+        }
+        return array.compactMap { item in
+            guard let string = item as? String else { return nil }
+            let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return trimmed.isEmpty ? nil : trimmed
+        }
+    }
+
+    static func parseDiscoveredModels(fromModelsPayload data: Data) -> [DiscoveredModel] {
+        guard let json = try? JSONSerialization.jsonObject(with: data) else {
+            return []
+        }
+
+        let rawItems: [Any]
+        if let dict = json as? [String: Any], let dataArray = dict["data"] as? [Any] {
+            rawItems = dataArray
+        } else if let dict = json as? [String: Any], let modelsArray = dict["models"] as? [Any] {
+            rawItems = modelsArray
+        } else if let array = json as? [Any] {
+            rawItems = array
+        } else {
+            return []
+        }
+
+        var result: [DiscoveredModel] = []
+        var seen = Set<String>()
+        for element in rawItems {
+            let rawID: String?
+            let inputModalities: [String]
+            let outputModalities: [String]
+            if let dict = element as? [String: Any] {
+                rawID = dict["id"] as? String
+                let architecture = dict["architecture"] as? [String: Any]
+                inputModalities = normalizedModalities(architecture?["input_modalities"])
+                outputModalities = normalizedModalities(architecture?["output_modalities"])
+            } else if let string = element as? String {
+                rawID = string
+                inputModalities = []
+                outputModalities = []
+            } else {
+                rawID = nil
+                inputModalities = []
+                outputModalities = []
+            }
+            guard let rawID else { continue }
+            let trimmed = rawID.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, seen.insert(trimmed.lowercased()).inserted else {
+                continue
+            }
+            result.append(
+                DiscoveredModel(
+                    id: trimmed,
+                    inputModalities: inputModalities,
+                    outputModalities: outputModalities
+                )
+            )
+        }
+
+        return result.sorted { lhs, rhs in
+            let comparison = lhs.id.localizedCaseInsensitiveCompare(rhs.id)
+            if comparison == .orderedSame {
+                return lhs.id < rhs.id
+            }
+            return comparison == .orderedAscending
+        }
+    }
+
+    static func fetchDiscoveredModels(baseURL: URL, apiKey: String?) async -> [DiscoveredModel] {
+        let effectiveBase = OpenAIEndpointResolver.effectiveBaseURL(workerBaseURL: baseURL)
+        let endpoint = OpenAIEndpointResolver.ResolvedEndpoint(
+            baseURL: effectiveBase,
+            modelID: "",
+            usesCustomBaseURL: true
+        )
+        var request = URLRequest(url: endpoint.modelsURL)
+        request.httpMethod = "GET"
+        request.timeoutInterval = fetchTimeoutSeconds
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let trimmedKey = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !trimmedKey.isEmpty {
+            request.setValue("Bearer \(trimmedKey)", forHTTPHeaderField: "Authorization")
+        }
+
+        do {
+            let (data, response) = try await discoverySession.data(for: request)
+            guard let httpResponse = response as? HTTPURLResponse,
+                  (200...299).contains(httpResponse.statusCode) else {
+                return []
+            }
+            return parseDiscoveredModels(fromModelsPayload: data)
+        } catch {
+            return []
+        }
+    }
+
+    static func isOpenRouterBaseURL(_ baseURL: URL) -> Bool {
+        baseURL.host?.lowercased() == "openrouter.ai"
+    }
+
+    static func parseOpenRouterRankedSlugs(fromRankingsPayload data: Data) -> [String] {
+        guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let dataArray = json["data"] as? [Any] else {
+            return []
+        }
+
+        var slugs: [String] = []
+        for element in dataArray {
+            guard let dict = element as? [String: Any],
+                  let rawSlug = dict["model_permaslug"] as? String else {
+                continue
+            }
+            let trimmed = rawSlug.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                slugs.append(trimmed)
+            }
+        }
+        return slugs
+    }
+
+    private static func isASCIIDigit(_ character: Character) -> Bool {
+        character.isASCII && character.isNumber
+    }
+
+    private static func strippingTrailingDateSuffix(_ slug: String) -> String {
+        let chars = Array(slug)
+        if chars.count > 9,
+           chars[chars.count - 9] == "-",
+           chars[(chars.count - 8)...].allSatisfy(isASCIIDigit) {
+            return String(chars[..<(chars.count - 9)])
+        }
+        if chars.count > 11,
+           chars[chars.count - 11] == "-",
+           chars[chars.count - 6] == "-",
+           chars[chars.count - 3] == "-",
+           chars[(chars.count - 10)..<(chars.count - 6)].allSatisfy(isASCIIDigit),
+           chars[(chars.count - 5)..<(chars.count - 3)].allSatisfy(isASCIIDigit),
+           chars[(chars.count - 2)...].allSatisfy(isASCIIDigit) {
+            return String(chars[..<(chars.count - 11)])
+        }
+        return slug
+    }
+
+    static func resolveOpenRouterPopularModels(
+        rankedSlugs: [String],
+        availableModels: [String],
+        limit: Int
+    ) -> [String] {
+        guard !rankedSlugs.isEmpty, !availableModels.isEmpty, limit > 0 else { return [] }
+
+        var catalogByLowercased: [String: String] = [:]
+        catalogByLowercased.reserveCapacity(availableModels.count)
+        for model in availableModels {
+            let key = model.lowercased()
+            if catalogByLowercased[key] == nil {
+                catalogByLowercased[key] = model
+            }
+        }
+
+        var picked: [String] = []
+        var seen = Set<String>()
+        for rawSlug in rankedSlugs {
+            let trimmed = rawSlug.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let withoutVariant: String
+            if let colonIndex = trimmed.firstIndex(of: ":") {
+                withoutVariant = String(trimmed[..<colonIndex])
+            } else {
+                withoutVariant = trimmed
+            }
+            let normalized = strippingTrailingDateSuffix(withoutVariant)
+            guard let matched = catalogByLowercased[normalized.lowercased()]
+                ?? catalogByLowercased[withoutVariant.lowercased()] else {
+                continue
+            }
+            guard seen.insert(matched.lowercased()).inserted else { continue }
+            picked.append(matched)
+            if picked.count >= limit {
+                break
+            }
+        }
+        return picked
+    }
+
+    static func fetchOpenRouterRankedSlugs() async -> [String] {
+        var request = URLRequest(url: openRouterRankingsURL)
+        request.httpMethod = "GET"
+        request.timeoutInterval = rankingsTimeoutSeconds
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+
+        do {
+            let (data, response) = try await discoverySession.data(for: request)
+            guard let httpResponse = response as? HTTPURLResponse,
+                  httpResponse.statusCode == 200 else {
+                return []
+            }
+            return parseOpenRouterRankedSlugs(fromRankingsPayload: data)
+        } catch {
+            return []
+        }
+    }
+
+    static func fetchOpenRouterRankedSlugsIfApplicable(baseURL: URL) async -> [String] {
+        guard isOpenRouterBaseURL(baseURL) else { return [] }
+        return await fetchOpenRouterRankedSlugs()
     }
 }

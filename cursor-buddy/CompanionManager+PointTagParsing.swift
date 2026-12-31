@@ -24,8 +24,10 @@ extension CompanionManager {
 
     /// Result of parsing a [POINT:...] tag from Claude's response.
     struct PointingParseResult {
-        /// The response text with the [POINT:...] tag removed — this is what gets spoken.
+        /// The response text with the [POINT:...] tag, coordinate mentions, and code removed — this is what gets spoken.
         let spokenText: String
+        /// The response text with the [POINT:...] tag and coordinate mentions removed, keeping code/commands for on-screen display.
+        let displayText: String
         /// The parsed pixel coordinate, or nil if Claude said "none" or no tag was found.
         let coordinate: CGPoint?
         /// Short label describing the element (e.g. "run button"), or "none".
@@ -39,6 +41,7 @@ extension CompanionManager {
 
         init(
             spokenText: String,
+            displayText: String? = nil,
             coordinate: CGPoint?,
             elementLabel: String?,
             screenNumber: Int?,
@@ -46,6 +49,7 @@ extension CompanionManager {
             elementRef: String? = nil
         ) {
             self.spokenText = spokenText
+            self.displayText = displayText ?? spokenText
             self.coordinate = coordinate
             self.elementLabel = elementLabel
             self.screenNumber = screenNumber
@@ -72,6 +76,34 @@ extension CompanionManager {
         }
         guard isPartialVisualTag else { return text }
         return String(text[..<openBracket]).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Holds back an incomplete trailing inline code span or partial fence opener
+    /// on the last line during streaming so TTS never speaks half-formed backticks
+    /// or code before the closing delimiter arrives.
+    static func stripTrailingStreamingCodeFragment(_ text: String) -> String {
+        let lineStart = text.lastIndex(of: "\n").map { text.index(after: $0) } ?? text.startIndex
+        guard let backtickIndex = text[lineStart...].firstIndex(of: "`") else {
+            return text
+        }
+        return String(text[..<backtickIndex])
+    }
+
+    /// Computes the next unemitted TTS delta for streaming spoken text.
+    /// Tolerates trailing horizontal whitespace being trimmed from an earlier
+    /// emitted chunk once a following code block is stripped.
+    static func streamingSpokenDelta(safeSpoken: String, emittedSoFar: String) -> (delta: String, nextEmitted: String)? {
+        if safeSpoken.hasPrefix(emittedSoFar) {
+            guard safeSpoken.count > emittedSoFar.count else { return nil }
+            return (String(safeSpoken.dropFirst(emittedSoFar.count)), safeSpoken)
+        }
+        let trimmedEmitted = emittedSoFar.trimmingCharacters(in: CharacterSet(charactersIn: " \t"))
+        guard !trimmedEmitted.isEmpty,
+              safeSpoken.hasPrefix(trimmedEmitted),
+              safeSpoken.count > trimmedEmitted.count else {
+            return nil
+        }
+        return (String(safeSpoken.dropFirst(trimmedEmitted.count)), safeSpoken)
     }
 
     static func combinedVoiceResponseText(prefill: String, continuation: String) -> String {
@@ -157,16 +189,118 @@ extension CompanionManager {
         return cleaned
     }
 
+    private static let singleLineTripleBacktickSpanRegex = try? NSRegularExpression(
+        pattern: #"`{3,}[^`\n]*`{3,}"#,
+        options: []
+    )
+
+    private static let inlineCodeSpanRegex = try? NSRegularExpression(
+        pattern: #"`[^`\n]+`"#,
+        options: []
+    )
+
+    private static let speechCodeCleanupReplacements: [(regex: NSRegularExpression, template: String)] = {
+        let specs: [(pattern: String, template: String)] = [
+            (#"(?m)[ \t]+$"#, ""),
+            (#"[ \t]{2,}"#, " "),
+            (#"[ \t]+([.,!?)\]])"#, "$1"),
+            (#"\n{3,}"#, "\n\n")
+        ]
+        return specs.compactMap { spec in
+            guard let regex = try? NSRegularExpression(pattern: spec.pattern, options: []) else {
+                return nil
+            }
+            return (regex: regex, template: spec.template)
+        }
+    }()
+
+    /// Removes fenced code blocks (including unterminated trailing fences from
+    /// streaming chunks) and single-line backtick inline code spans from text
+    /// destined for TTS. Answers without backticks are returned unchanged.
+    static func removingCodeForSpeech(from text: String) -> String {
+        guard text.contains("`") else {
+            return text
+        }
+
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        var inFence = false
+        var removedAnyCode = false
+        var keptLines: [Substring] = []
+
+        for rawLine in lines {
+            let trimmed = rawLine.trimmingCharacters(in: CharacterSet(charactersIn: " \t\r"))
+            if !inFence {
+                if trimmed.hasPrefix("```") {
+                    let afterOpeningTicks = trimmed.drop { $0 == "`" }
+                    if afterOpeningTicks.contains("```") {
+                        keptLines.append(rawLine)
+                    } else {
+                        inFence = true
+                        removedAnyCode = true
+                        continue
+                    }
+                } else {
+                    keptLines.append(rawLine)
+                }
+            } else {
+                removedAnyCode = true
+                if trimmed.hasPrefix("```") {
+                    inFence = false
+                }
+                continue
+            }
+        }
+
+        var working = keptLines.joined(separator: "\n")
+
+        if let regex = singleLineTripleBacktickSpanRegex {
+            let before = working
+            let range = NSRange(working.startIndex..., in: working)
+            working = regex.stringByReplacingMatches(in: working, options: [], range: range, withTemplate: "")
+            if working != before {
+                removedAnyCode = true
+            }
+        }
+
+        if let regex = inlineCodeSpanRegex {
+            let before = working
+            let range = NSRange(working.startIndex..., in: working)
+            working = regex.stringByReplacingMatches(in: working, options: [], range: range, withTemplate: "")
+            if working != before {
+                removedAnyCode = true
+            }
+        }
+
+        guard removedAnyCode else {
+            return text
+        }
+
+        for entry in speechCodeCleanupReplacements {
+            let range = NSRange(working.startIndex..., in: working)
+            working = entry.regex.stringByReplacingMatches(
+                in: working,
+                options: [],
+                range: range,
+                withTemplate: entry.template
+            )
+        }
+
+        return working.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     /// Parses a [POINT:x,y:label:screenN], [POINT:none], [REF:rN:label], or [REF:none] tag from the end of Claude's response.
-    /// Returns the spoken text (tag and coordinate mentions removed) and the optional coordinate + label + screen number + element ref.
+    /// Returns the display text (tag and coordinate mentions removed, code preserved), the spoken text (also stripped of code),
+    /// and the optional coordinate + label + screen number + element ref.
     static func parsePointingCoordinates(from responseText: String) -> PointingParseResult {
         let raw = parsePointingCoordinatesRaw(from: responseText)
-        let sanitizedSpokenText = removingCoordinateMentions(from: raw.spokenText)
-        if sanitizedSpokenText != raw.spokenText {
+        let sanitizedDisplayText = removingCoordinateMentions(from: raw.spokenText)
+        if sanitizedDisplayText != raw.spokenText {
             print("[OpenClicky][Output] coordinate mention removed from user text")
         }
+        let sanitizedSpokenText = removingCodeForSpeech(from: sanitizedDisplayText)
         return PointingParseResult(
             spokenText: sanitizedSpokenText,
+            displayText: sanitizedDisplayText,
             coordinate: raw.coordinate,
             elementLabel: raw.elementLabel,
             screenNumber: raw.screenNumber,

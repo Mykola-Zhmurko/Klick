@@ -178,6 +178,7 @@ private struct AutomationEditorSheet: View {
             VStack(alignment: .leading, spacing: 3) {
               TextField("0 9 * * MON  (m h dom mon dow)", text: $cronExpr)
                 .textFieldStyle(.roundedBorder)
+                .klickWordUndo(text: $cronExpr)
                 .clickyInterfaceFont(size: 12, design: .monospaced)
               Text("Standard 5-field cron. Numbers, lists (1,3), ranges (1-5), steps (*/5), or *.")
                 .clickyInterfaceFont(size: 10)
@@ -240,7 +241,7 @@ private struct AutomationEditorSheet: View {
   private func labeled(_ label: String, placeholder: String, text: Binding<String>) -> some View {
     VStack(alignment: .leading, spacing: 3) {
       Text(label).clickyInterfaceFont(size: 11, weight: .medium)
-      TextField(placeholder, text: text).textFieldStyle(.roundedBorder).clickyInterfaceFont(size: 12)
+      TextField(placeholder, text: text).textFieldStyle(.roundedBorder).klickWordUndo(text: text).clickyInterfaceFont(size: 12)
     }
   }
 

@@ -39,13 +39,55 @@ final class KlickAgentManager: ObservableObject {
     nonisolated private static let streamReadIdleTimeout: TimeInterval = 90
     nonisolated private static let firstTokenTimeout: TimeInterval = 20
 
+    private nonisolated enum IPCSocketSecurity {
+        static func ensurePrivateDirectory(at url: URL, fileManager: FileManager = .default) throws {
+            let attributes: [FileAttributeKey: Any] = [.posixPermissions: NSNumber(value: 0o700)]
+            try fileManager.createDirectory(
+                at: url,
+                withIntermediateDirectories: true,
+                attributes: attributes
+            )
+            try fileManager.setAttributes(attributes, ofItemAtPath: url.path)
+        }
+
+        static func isOwnedUnixSocket(at path: String, expectedUID: uid_t = Darwin.getuid()) -> Bool {
+            var st = stat()
+            guard Darwin.lstat(path, &st) == 0 else { return false }
+            return (st.st_mode & mode_t(S_IFMT)) == mode_t(S_IFSOCK) && st.st_uid == expectedUID
+        }
+
+        @discardableResult
+        static func removeOwnedSocketIfPresent(at path: String, expectedUID: uid_t = Darwin.getuid()) -> Bool {
+            guard isOwnedUnixSocket(at: path, expectedUID: expectedUID) else { return false }
+            return Darwin.unlink(path) == 0
+        }
+
+        static func isPeerOwnedByCurrentUser(fd: Int32, expectedUID: uid_t = Darwin.getuid()) -> Bool {
+            var cred = xucred()
+            var credSize = socklen_t(MemoryLayout<xucred>.size)
+            let result = Darwin.getsockopt(
+                fd,
+                Int32(SOL_LOCAL),
+                Int32(LOCAL_PEERCRED),
+                &cred,
+                &credSize
+            )
+            guard result == 0,
+                  credSize == socklen_t(MemoryLayout<xucred>.size),
+                  cred.cr_version == UInt32(XUCRED_VERSION) else {
+                return false
+            }
+            return cred.cr_uid == expectedUID
+        }
+    }
+
     // MARK: - Paths
 
     var agentBinaryName: String { "openclicky-agent" }
 
     var supportDirectory: URL {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        return appSupport.appendingPathComponent("OpenClicky/agent", isDirectory: true)
+        return appSupport.appendingPathComponent("Klick/agent", isDirectory: true)
     }
 
     var ipcSocketPath: String {
@@ -219,14 +261,15 @@ final class KlickAgentManager: ObservableObject {
         // install cannot accidentally preserve a stale executable.
         _ = try? runLaunchctlStatic(["bootout", "gui/\(getuid())/com.jkneen.openclicky.agent"])
         _ = try? runLaunchctlStatic(["unload", plistPath])
-        try FileManager.default.createDirectory(at: supportDir, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(at: supportDir.appendingPathComponent("logs"), withIntermediateDirectories: true)
+        try IPCSocketSecurity.ensurePrivateDirectory(at: supportDir)
+        try IPCSocketSecurity.ensurePrivateDirectory(at: supportDir.appendingPathComponent("logs"))
         try plistData.write(to: URL(fileURLWithPath: plistPath))
         installLog.info("performInstall: plist written, running launchctl load")
 
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/launchctl")
         process.arguments = ["load", plistPath]
+        process.environment = CodexProcessManager.filteredBaseEnvironment()
         let errorPipe = Pipe()
         process.standardError = errorPipe
         try process.run()
@@ -285,6 +328,7 @@ final class KlickAgentManager: ObservableObject {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/launchctl")
         process.arguments = ["unload", launchAgentPlistPath.path]
+        process.environment = CodexProcessManager.filteredBaseEnvironment()
         try? process.run()
         process.waitUntilExit()
 
@@ -298,15 +342,17 @@ final class KlickAgentManager: ObservableObject {
         // connect on the @MainActor (invoked from .onAppear), beachballing the
         // UI. The performInstall/ensureRunning paths already move launchctl
         // off-main; mirror that here.
+        let socketPath = ipcSocketPath
         Task { @MainActor in
             let next = await Task.detached(priority: .userInitiated) { () -> ServiceStatus in
-                if await Self.canConnectToDaemonSocket(path: self.ipcSocketPath) {
+                if Self.canConnectToDaemonSocket(path: socketPath) {
                     return .running
                 }
 
                 let process = Process()
                 process.executableURL = URL(fileURLWithPath: "/bin/launchctl")
                 process.arguments = ["list", "com.jkneen.openclicky.agent"]
+                process.environment = CodexProcessManager.filteredBaseEnvironment()
 
                 let pipe = Pipe()
                 process.standardOutput = pipe
@@ -569,6 +615,14 @@ final class KlickAgentManager: ObservableObject {
     }
 
     nonisolated private static func openConnectedSocketHandle(path socketPath: String) throws -> FileHandle {
+        guard IPCSocketSecurity.isOwnedUnixSocket(at: socketPath) else {
+            throw NSError(
+                domain: "OpenClickyAgent",
+                code: 10,
+                userInfo: [NSLocalizedDescriptionKey: "Refusing to connect to IPC path that is not a Unix domain socket owned by the current user."]
+            )
+        }
+
         let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else {
             throw Self.posixSocketError("Could not create agent IPC socket")
@@ -605,6 +659,15 @@ final class KlickAgentManager: ObservableObject {
             let error = Self.posixSocketError("Could not connect to the Klick agent IPC socket")
             Darwin.close(fd)
             throw error
+        }
+
+        guard IPCSocketSecurity.isPeerOwnedByCurrentUser(fd: fd) else {
+            Darwin.close(fd)
+            throw NSError(
+                domain: "OpenClickyAgent",
+                code: 11,
+                userInfo: [NSLocalizedDescriptionKey: "Refusing IPC connection whose peer UID does not match the current user."]
+            )
         }
 
         return FileHandle(fileDescriptor: fd, closeOnDealloc: true)
@@ -785,7 +848,7 @@ final class KlickAgentManager: ObservableObject {
             // permitted binary. Never bootstrap whatever a stale plist names.
             Self.unloadAndRemoveLaunchAgent(plistPath: plistPath)
             Self.terminateAgentProcesses(modes: ["run"])
-            try? FileManager.default.removeItem(atPath: socketPath)
+            Self.IPCSocketSecurity.removeOwnedSocketIfPresent(at: socketPath)
 
             do {
                 try Self.performInstall(binaryPath: binaryPath, plistPath: plistPath, supportDir: supportDir)
@@ -814,7 +877,7 @@ final class KlickAgentManager: ObservableObject {
             _ = try? Self.runLaunchctlStatic(["bootout", "gui/\(getuid())/com.jkneen.openclicky.agent"])
             _ = try? Self.runLaunchctlStatic(["unload", plistPath])
             Self.terminateAgentProcesses(modes: ["run"])
-            try? FileManager.default.removeItem(atPath: socketPath)
+            Self.IPCSocketSecurity.removeOwnedSocketIfPresent(at: socketPath)
         }.value
 
         status = .stopped
@@ -830,12 +893,13 @@ final class KlickAgentManager: ObservableObject {
         try Self.runLaunchctlStatic(arguments)
     }
 
-    /// Removes a stale unix-domain socket file at `path` if it exists and is
-    /// not currently bound. Safe to call even when the file is absent.
+    /// Removes a stale unix-domain socket file at `path` if it exists, is owned
+    /// by the current user, and is not currently bound. Safe to call even when
+    /// the file is absent or not a socket.
     nonisolated static func clearStaleSocket(at path: String) {
-        guard FileManager.default.fileExists(atPath: path) else { return }
+        guard IPCSocketSecurity.isOwnedUnixSocket(at: path) else { return }
         if canConnectToDaemonSocket(path: path) { return }
-        try? FileManager.default.removeItem(atPath: path)
+        IPCSocketSecurity.removeOwnedSocketIfPresent(at: path)
     }
 
     @discardableResult
@@ -843,6 +907,7 @@ final class KlickAgentManager: ObservableObject {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/launchctl")
         process.arguments = arguments
+        process.environment = CodexProcessManager.filteredBaseEnvironment()
         try process.run()
         process.waitUntilExit()
         return process.terminationStatus
@@ -866,6 +931,7 @@ final class KlickAgentManager: ObservableObject {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/ps")
         process.arguments = ["-axo", "pid=,command="]
+        process.environment = CodexProcessManager.filteredBaseEnvironment()
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = Pipe()
@@ -1003,7 +1069,7 @@ final class KlickAgentManager: ObservableObject {
         guard changed else { return false }
 
         do {
-            try FileManager.default.createDirectory(at: supportDirectory, withIntermediateDirectories: true)
+            try IPCSocketSecurity.ensurePrivateDirectory(at: supportDirectory)
             let data = try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys])
             try data.write(to: configPath, options: [.atomic])
             logger.info("Synced provider keys into agent config at \(self.configPath.path)")
@@ -1015,3 +1081,28 @@ final class KlickAgentManager: ObservableObject {
         }
     }
 }
+
+#if DEBUG
+extension KlickAgentManager {
+    nonisolated static func testEnsurePrivateSupportDirectory(at url: URL) throws {
+        try IPCSocketSecurity.ensurePrivateDirectory(at: url)
+    }
+
+    nonisolated static func testIsOwnedUnixSocket(at path: String, expectedUID: uid_t = Darwin.getuid()) -> Bool {
+        IPCSocketSecurity.isOwnedUnixSocket(at: path, expectedUID: expectedUID)
+    }
+
+    @discardableResult
+    nonisolated static func testRemoveOwnedSocketIfPresent(at path: String, expectedUID: uid_t = Darwin.getuid()) -> Bool {
+        IPCSocketSecurity.removeOwnedSocketIfPresent(at: path, expectedUID: expectedUID)
+    }
+
+    nonisolated static func testIsPeerOwnedByCurrentUser(fd: Int32, expectedUID: uid_t = Darwin.getuid()) -> Bool {
+        IPCSocketSecurity.isPeerOwnedByCurrentUser(fd: fd, expectedUID: expectedUID)
+    }
+
+    nonisolated static func testOpenConnectedSocketHandle(path: String) throws -> FileHandle {
+        try openConnectedSocketHandle(path: path)
+    }
+}
+#endif

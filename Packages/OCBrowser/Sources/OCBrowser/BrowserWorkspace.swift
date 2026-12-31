@@ -10,6 +10,7 @@
 import AppKit
 import Combine
 import CommonCrypto
+import Darwin
 import Security
 import SQLite3
 import SwiftUI
@@ -2822,6 +2823,25 @@ private struct KlickBrowserResearchPlan {
     }
 }
 
+private final class ResearchRedirectGuardDelegate: NSObject, URLSessionTaskDelegate {
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        guard let url = request.url,
+              KlickBrowserResearchRunner.isAllowedPublicResearchURL(url),
+              let host = url.host,
+              KlickBrowserResearchRunner.resolvesOnlyToPublicAddresses(host: host) else {
+            completionHandler(nil)
+            return
+        }
+        completionHandler(request)
+    }
+}
+
 private struct KlickBrowserResearchItem {
     let title: String
     let url: URL
@@ -2870,17 +2890,29 @@ private enum KlickBrowserResearchRunner {
     }
 
     private static func fetchText(from url: URL, limit: Int) async throws -> String {
-        // SSRF / local-file-read guard: only fetch http(s). Search-result URLs
-        // are attacker-influenceable (any site DuckDuckGo indexes), and without
-        // this check a crafted result could direct the app at file:///etc/... ,
-        // http://127.0.0.1/... , or cloud-metadata IPs (169.254.169.254).
-        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else {
-            throw NSError(domain: "OpenClickyBrowserResearch", code: -1, userInfo: [NSLocalizedDescriptionKey: "Refused to fetch non-http(s) URL: \(url.absoluteString)"])
+        // SSRF / local-file-read guard: only fetch public http(s) targets.
+        // Search-result URLs and HTTP redirects are attacker-influenceable, so
+        // block non-http(s) schemes, local hostnames, private/loopback/reserved
+        // IPs, and hosts resolving to any private/reserved address.
+        guard isAllowedPublicResearchURL(url),
+              let host = url.host,
+              resolvesOnlyToPublicAddresses(host: host) else {
+            throw NSError(
+                domain: "OpenClickyBrowserResearch",
+                code: -1,
+                userInfo: [NSLocalizedDescriptionKey: "Refused to fetch disallowed URL: \(url.absoluteString)"]
+            )
         }
         var request = URLRequest(url: url)
         request.timeoutInterval = 18
         request.setValue("Mozilla/5.0 AppleWebKit/605.1.15 OpenClickyBrowserWorkspace/1.0", forHTTPHeaderField: "User-Agent")
-        let (data, _) = try await URLSession.shared.data(for: request)
+        let session = URLSession(
+            configuration: .ephemeral,
+            delegate: ResearchRedirectGuardDelegate(),
+            delegateQueue: nil
+        )
+        defer { session.finishTasksAndInvalidate() }
+        let (data, _) = try await session.data(for: request)
         let clipped = data.prefix(limit)
         return String(data: clipped, encoding: .utf8)
             ?? String(data: clipped, encoding: .isoLatin1)
@@ -2921,10 +2953,122 @@ private enum KlickBrowserResearchRunner {
         return URL(string: decoded).flatMap { Self.sanitizedResultURL($0) }
     }
 
-    /// Reject non-http(s) result URLs (defense-in-depth alongside `fetchText`).
+    /// Reject non-http(s) and non-public result URLs (defense-in-depth alongside `fetchText`).
     private static func sanitizedResultURL(_ url: URL) -> URL? {
-        guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return nil }
-        return url
+        isAllowedPublicResearchURL(url) ? url : nil
+    }
+
+    fileprivate static func isAllowedPublicResearchURL(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let host = url.host else {
+            return false
+        }
+        let normalizedHost = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]")).lowercased()
+        guard !normalizedHost.isEmpty else { return false }
+
+        if normalizedHost == "localhost"
+            || normalizedHost.hasSuffix(".localhost")
+            || normalizedHost.hasSuffix(".local")
+            || normalizedHost.hasSuffix(".internal")
+            || normalizedHost == "metadata.google.internal" {
+            return false
+        }
+
+        var ipv4 = in_addr()
+        if inet_pton(AF_INET, normalizedHost, &ipv4) == 1 {
+            return !isPrivateOrReservedIPv4(UInt32(bigEndian: ipv4.s_addr))
+        }
+        // Catch legacy/encoded IPv4 literals such as 2130706433, 0x7f000001, or 127.1.
+        var legacyIPv4 = in_addr()
+        if inet_aton(normalizedHost, &legacyIPv4) == 1 {
+            return !isPrivateOrReservedIPv4(UInt32(bigEndian: legacyIPv4.s_addr))
+        }
+
+        var ipv6 = in6_addr()
+        if inet_pton(AF_INET6, normalizedHost, &ipv6) == 1 {
+            let bytes = withUnsafeBytes(of: ipv6) { Array($0) }
+            return !isPrivateOrReservedIPv6(bytes)
+        }
+
+        return true
+    }
+
+    fileprivate static func resolvesOnlyToPublicAddresses(host: String) -> Bool {
+        let normalizedHost = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]")).lowercased()
+        guard !normalizedHost.isEmpty else { return false }
+
+        var hints = addrinfo()
+        hints.ai_family = AF_UNSPEC
+        hints.ai_socktype = SOCK_STREAM
+
+        var resultPointer: UnsafeMutablePointer<addrinfo>?
+        guard getaddrinfo(normalizedHost, nil, &hints, &resultPointer) == 0,
+              let first = resultPointer else {
+            return false
+        }
+        defer { freeaddrinfo(first) }
+
+        var sawAddress = false
+        var current: UnsafeMutablePointer<addrinfo>? = first
+        while let entry = current {
+            guard let addr = entry.pointee.ai_addr else {
+                current = entry.pointee.ai_next
+                continue
+            }
+            if entry.pointee.ai_family == AF_INET {
+                var sin = sockaddr_in()
+                memcpy(&sin, addr, MemoryLayout<sockaddr_in>.size)
+                sawAddress = true
+                if isPrivateOrReservedIPv4(UInt32(bigEndian: sin.sin_addr.s_addr)) {
+                    return false
+                }
+            } else if entry.pointee.ai_family == AF_INET6 {
+                var sin6 = sockaddr_in6()
+                memcpy(&sin6, addr, MemoryLayout<sockaddr_in6>.size)
+                let bytes = withUnsafeBytes(of: sin6.sin6_addr) { Array($0) }
+                sawAddress = true
+                if isPrivateOrReservedIPv6(bytes) {
+                    return false
+                }
+            }
+            current = entry.pointee.ai_next
+        }
+        return sawAddress
+    }
+
+    private static func isPrivateOrReservedIPv4(_ ip: UInt32) -> Bool {
+        if (ip & 0xFF00_0000) == 0x0000_0000 { return true } // 0.0.0.0/8
+        if (ip & 0xFF00_0000) == 0x0A00_0000 { return true } // 10.0.0.0/8
+        if (ip & 0xFFC0_0000) == 0x6440_0000 { return true } // 100.64.0.0/10 (CGNAT)
+        if (ip & 0xFF00_0000) == 0x7F00_0000 { return true } // 127.0.0.0/8 (loopback)
+        if (ip & 0xFFFF_0000) == 0xA9FE_0000 { return true } // 169.254.0.0/16 (link-local / metadata)
+        if (ip & 0xFFF0_0000) == 0xAC10_0000 { return true } // 172.16.0.0/12
+        if (ip & 0xFFFF_FF00) == 0xC000_0000 { return true } // 192.0.0.0/24
+        if (ip & 0xFFFF_FF00) == 0xC000_0200 { return true } // 192.0.2.0/24
+        if (ip & 0xFFFF_0000) == 0xC0A8_0000 { return true } // 192.168.0.0/16
+        if (ip & 0xFFFE_0000) == 0xC612_0000 { return true } // 198.18.0.0/15
+        if (ip & 0xFFFF_FF00) == 0xC633_6400 { return true } // 198.51.100.0/24
+        if (ip & 0xFFFF_FF00) == 0xCB00_7100 { return true } // 203.0.113.0/24
+        if ip >= 0xE000_0000 { return true }                 // 224.0.0.0/4 multicast + 240.0.0.0/4 reserved
+        return false
+    }
+
+    private static func isPrivateOrReservedIPv6(_ bytes: [UInt8]) -> Bool {
+        guard bytes.count == 16 else { return true }
+        if bytes.allSatisfy({ $0 == 0 }) { return true }                         // ::
+        if bytes.prefix(15).allSatisfy({ $0 == 0 }) && bytes[15] == 1 { return true } // ::1
+        if (bytes[0] & 0xFE) == 0xFC { return true }                             // fc00::/7
+        if bytes[0] == 0xFE && (bytes[1] & 0xC0) == 0x80 { return true }         // fe80::/10
+        if bytes[0] == 0xFF { return true }                                      // ff00::/8
+        if bytes.prefix(10).allSatisfy({ $0 == 0 }) && bytes[10] == 0xFF && bytes[11] == 0xFF {
+            let mapped = (UInt32(bytes[12]) << 24)
+                | (UInt32(bytes[13]) << 16)
+                | (UInt32(bytes[14]) << 8)
+                | UInt32(bytes[15])
+            return isPrivateOrReservedIPv4(mapped)
+        }
+        return false
     }
 
     private static func pageTitle(from html: String) -> String {
@@ -3477,14 +3621,17 @@ private struct KlickWorkspaceWebView: NSViewRepresentable {
         context.coordinator.loadedRequestID = loadRequest.id
 
         if let url = loadRequest.url {
+            context.coordinator.loadedRequestURL = url
             webView.load(URLRequest(url: url))
         } else if let html = loadRequest.html {
+            context.coordinator.loadedRequestURL = nil
             webView.loadHTMLString(html, baseURL: nil)
         }
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
         var loadedRequestID: UUID?
+        var loadedRequestURL: URL?
         var onMetadataChange: (KlickBrowserPageMetadata) -> Void
         var onInspectorSelection: ([String: Any]) -> Void
 
@@ -3505,12 +3652,14 @@ private struct KlickWorkspaceWebView: NSViewRepresentable {
         // file disclosure via injected content.
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
             let scheme = navigationAction.request.url?.scheme?.lowercased()
-            let isUserInitiated = navigationAction.navigationType == .linkActivated || navigationAction.navigationType == .formSubmitted || navigationAction.navigationType == .formResubmitted
             switch scheme {
             case "http", "https":
                 decisionHandler(.allow)
-            case "file" where isUserInitiated:
-                decisionHandler(.allow)
+            case "file":
+                let isExplicitAppLoad = navigationAction.navigationType == .other
+                    && navigationAction.request.url?.standardizedFileURL == loadedRequestURL?.standardizedFileURL
+                let isFromFileOrigin = navigationAction.sourceFrame.request.url?.scheme?.lowercased() == "file"
+                decisionHandler((isExplicitAppLoad || isFromFileOrigin) ? .allow : .cancel)
             case "open-clicky":
                 decisionHandler(.allow)
             default:
@@ -3521,7 +3670,9 @@ private struct KlickWorkspaceWebView: NSViewRepresentable {
         // Open target=_blank / window.open() in the same tab instead of handing
         // it to the system (which could launch an arbitrary handler).
         func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-            if let url = navigationAction.request.url {
+            if let url = navigationAction.request.url,
+               let scheme = url.scheme?.lowercased(),
+               scheme == "http" || scheme == "https" {
                 webView.load(URLRequest(url: url))
             }
             return nil
@@ -3533,7 +3684,7 @@ private struct KlickWorkspaceWebView: NSViewRepresentable {
                 DispatchQueue.main.async {
                     self?.onMetadataChange(
                         KlickBrowserPageMetadata(
-                            title: title?.isEmpty == false ? title! : "Untitled page",
+                            title: title.flatMap { $0.isEmpty ? nil : $0 } ?? "Untitled page",
                             url: webView?.url,
                             canGoBack: webView?.canGoBack ?? false,
                             canGoForward: webView?.canGoForward ?? false

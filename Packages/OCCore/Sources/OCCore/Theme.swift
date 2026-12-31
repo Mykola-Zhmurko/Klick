@@ -231,3 +231,60 @@ extension Color {
         return Color(red: red, green: green, blue: blue)
     }
 }
+
+/// Key-specific UserDefaults KVO observer so views/window managers only wake
+/// when the exact theme/glass keys they care about change, instead of on
+/// every unrelated UserDefaults write app-wide.
+public final class KlickUserDefaultsKeyObserver: NSObject, @unchecked Sendable {
+    private let defaults: UserDefaults
+    private let keys: [String]
+    private let onChange: @MainActor @Sendable () -> Void
+    private var isObserving = false
+
+    public init(
+        defaults: UserDefaults = .standard,
+        keys: [String],
+        onChange: @MainActor @Sendable @escaping () -> Void
+    ) {
+        self.defaults = defaults
+        self.keys = keys
+        self.onChange = onChange
+        super.init()
+        for key in keys {
+            defaults.addObserver(self, forKeyPath: key, options: [], context: nil)
+        }
+        isObserving = true
+    }
+
+    deinit {
+        invalidate()
+    }
+
+    public func invalidate() {
+        guard isObserving else { return }
+        isObserving = false
+        for key in keys {
+            defaults.removeObserver(self, forKeyPath: key)
+        }
+    }
+
+    public override func observeValue(
+        forKeyPath keyPath: String?,
+        of object: Any?,
+        change: [NSKeyValueChangeKey: Any]?,
+        context: UnsafeMutableRawPointer?
+    ) {
+        guard let keyPath, keys.contains(keyPath) else {
+            super.observeValue(forKeyPath: keyPath, of: object, change: change, context: context)
+            return
+        }
+        let handler = onChange
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { handler() }
+        } else {
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { handler() }
+            }
+        }
+    }
+}

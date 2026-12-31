@@ -345,7 +345,12 @@ struct KlickComputerUseTests {
     @Test func codexPointDetectorDoesNotUseRemovedApprovalFlag() throws {
         let arguments = CodexPointDetector.testCodexExecArguments()
         #expect(!arguments.contains("--ask-for-approval"))
+        #expect(!arguments.contains("--dangerously-bypass-approvals-and-sandbox"))
+        #expect(!arguments.contains("danger-full-access"))
+        #expect(arguments.contains("--sandbox"))
+        #expect(arguments.contains("read-only"))
         #expect(arguments.contains("-c"))
-        #expect(arguments.contains("approval_policy=\"never\""))
+        #expect(arguments.contains("approval_policy=\"on-request\""))
+        #expect(!arguments.contains("approval_policy=\"never\""))
     }
 }

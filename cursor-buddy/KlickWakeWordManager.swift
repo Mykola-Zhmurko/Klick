@@ -60,7 +60,6 @@ final class KlickWakeWordManager: NSObject, ObservableObject {
     @Published private(set) var wakePhrase: String = KlickWakeWordManager.storedWakePhrase()
     @Published private(set) var isListening = false
     @Published private(set) var isStarting = false
-    @Published private(set) var lastErrorMessage: String?
     @Published private(set) var latestTranscript = ""
 
     private static func storedWakePhrase() -> String {
@@ -100,27 +99,37 @@ final class KlickWakeWordManager: NSObject, ObservableObject {
     private var hasInstalledInputTap = false
     private var sessionID = UUID()
     private var restartTask: Task<Void, Never>?
+    private var audioWatchdogTask: Task<Void, Never>?
+    private var pendingVoiceProcessingDisableTask: Task<Void, Never>?
     private var carryOverTranscript = ""
     private var wakePlaybackGeneration: UInt64 = 0
+    private var isPlaybackVoiceProcessingEnabled = false
+    private var lastAudioTapRebuildDate: Date?
 
     override init() {
         super.init()
         Self.shared = self
     }
 
-    var isVoiceProcessingActive: Bool {
-        audioEngine?.isRunning == true && audioEngine?.inputNode.isVoiceProcessingEnabled == true
+    /// Playback through the wake engine is available while the wake listener is
+    /// running. Voice processing (echo cancellation) is switched on only for the
+    /// duration of a playback, because macOS ducks other audio for as long as a
+    /// voice processing unit runs.
+    var isWakePlaybackAvailable: Bool {
+        audioEngine?.isRunning == true && playbackNode != nil
     }
 
     var isWakePlaybackActive: Bool {
         playbackNode?.engine != nil && playbackNode?.isPlaying == true
     }
 
-    func stopWakePlayback() {
+    func stopWakePlayback(resumeListening: Bool = true) {
+        cancelPendingVoiceProcessingDisable()
         wakePlaybackGeneration &+= 1
         if let playbackNode, playbackNode.engine != nil {
             playbackNode.stop()
         }
+        disablePlaybackVoiceProcessingIfNeeded(reason: "playback_stopped", resumeListening: resumeListening)
     }
 
     @discardableResult
@@ -130,9 +139,8 @@ final class KlickWakeWordManager: NSObject, ObservableObject {
         waitUntilFinished: Bool,
         onPlaybackStarted: (() -> Void)?
     ) async throws -> Double {
-        guard let playbackNode,
-              let audioEngine,
-              audioEngine.isRunning,
+        guard audioEngine?.isRunning == true,
+              playbackNode != nil,
               let playbackFormat = Self.playbackFormat else {
             throw WakeWordError("wake playback engine is not running")
         }
@@ -140,8 +148,40 @@ final class KlickWakeWordManager: NSObject, ObservableObject {
         let buffer = try Self.decodeWAVBuffer(wavData, targetFormat: playbackFormat)
         let seconds = Double(buffer.frameLength) / playbackFormat.sampleRate
 
+        cancelPendingVoiceProcessingDisable()
         wakePlaybackGeneration &+= 1
         let generation = wakePlaybackGeneration
+
+        if !isPlaybackVoiceProcessingEnabled {
+            do {
+                try rebuildAudioEngine(voiceProcessing: true)
+            } catch {
+                // Keep the idle listener alive; the TTS client falls back to AVAudioPlayer.
+                try? rebuildAudioEngine(voiceProcessing: false)
+                KlickMessageLogStore.shared.append(
+                    lane: "voice",
+                    direction: "error",
+                    event: "voice.wake_listener.voice_processing_failed",
+                    fields: ["error": error.localizedDescription]
+                )
+                if isListening {
+                    scheduleRecognitionRestart(afterMilliseconds: 500, sessionID: sessionID)
+                }
+                throw error
+            }
+            isPlaybackVoiceProcessingEnabled = true
+            KlickMessageLogStore.shared.append(
+                lane: "voice",
+                direction: "internal",
+                event: "voice.wake_listener.voice_processing_enabled",
+                fields: ["reason": "playback_started"]
+            )
+        }
+
+        guard let playbackNode, let audioEngine, audioEngine.isRunning else {
+            disablePlaybackVoiceProcessingIfNeeded(reason: "playback_finished")
+            throw WakeWordError("wake playback engine is not running")
+        }
 
         playbackNode.volume = volume
         playbackNode.stop()
@@ -156,42 +196,101 @@ final class KlickWakeWordManager: NSObject, ObservableObject {
             fields: ["durationSeconds": seconds]
         )
 
+        let targetFrames = AVAudioFramePosition(buffer.frameLength)
+        let deadline = Date().addingTimeInterval(seconds + 3.0)
+
         if !waitUntilFinished {
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                try? await self.waitForWakePlaybackToFinish(
+                    playbackNode: playbackNode,
+                    audioEngine: audioEngine,
+                    targetFrames: targetFrames,
+                    deadline: deadline,
+                    generation: generation
+                )
+                self.finishWakePlayback(playbackNode: playbackNode, generation: generation)
+            }
             return seconds
         }
 
-        let targetFrames = AVAudioFramePosition(buffer.frameLength)
-        let deadline = Date().addingTimeInterval(seconds + 3.0)
         do {
-            while true {
-                try Task.checkCancellation()
-                guard wakePlaybackGeneration == generation else {
-                    throw CancellationError()
-                }
-                guard audioEngine.isRunning, playbackNode.engine != nil, playbackNode.isPlaying else {
-                    break
-                }
-                if let nodeTime = playbackNode.lastRenderTime,
-                   let playerTime = playbackNode.playerTime(forNodeTime: nodeTime),
-                   playerTime.sampleTime >= targetFrames {
-                    break
-                }
-                if Date() >= deadline {
-                    break
-                }
-                try await Task.sleep(for: .milliseconds(40))
-            }
+            try await waitForWakePlaybackToFinish(
+                playbackNode: playbackNode,
+                audioEngine: audioEngine,
+                targetFrames: targetFrames,
+                deadline: deadline,
+                generation: generation
+            )
         } catch is CancellationError {
-            if wakePlaybackGeneration == generation, playbackNode.engine != nil {
-                playbackNode.stop()
-            }
+            finishWakePlayback(playbackNode: playbackNode, generation: generation)
             throw CancellationError()
+        } catch {
+            finishWakePlayback(playbackNode: playbackNode, generation: generation)
+            throw error
         }
+        finishWakePlayback(playbackNode: playbackNode, generation: generation)
+        return seconds
+    }
 
-        if wakePlaybackGeneration == generation, playbackNode.engine != nil {
+    private func waitForWakePlaybackToFinish(
+        playbackNode: AVAudioPlayerNode,
+        audioEngine: AVAudioEngine,
+        targetFrames: AVAudioFramePosition,
+        deadline: Date,
+        generation: UInt64
+    ) async throws {
+        while true {
+            try Task.checkCancellation()
+            guard wakePlaybackGeneration == generation else {
+                throw CancellationError()
+            }
+            guard audioEngine.isRunning, playbackNode.engine != nil, playbackNode.isPlaying else {
+                break
+            }
+            if let nodeTime = playbackNode.lastRenderTime,
+               let playerTime = playbackNode.playerTime(forNodeTime: nodeTime),
+               playerTime.sampleTime >= targetFrames {
+                break
+            }
+            if Date() >= deadline {
+                break
+            }
+            try await Task.sleep(for: .milliseconds(40))
+        }
+    }
+
+    /// Stops the player and schedules voice-processing teardown after 3 s if this
+    /// playback is still the current one; a newer playback, stopWakePlayback or tearDown
+    /// cancels or supersedes the pending teardown.
+    private func finishWakePlayback(playbackNode: AVAudioPlayerNode, generation: UInt64) {
+        guard wakePlaybackGeneration == generation else { return }
+        if playbackNode.engine != nil {
             playbackNode.stop()
         }
-        return seconds
+        schedulePlaybackVoiceProcessingDisable(afterMilliseconds: 3000, generation: generation)
+    }
+
+    private func cancelPendingVoiceProcessingDisable() {
+        pendingVoiceProcessingDisableTask?.cancel()
+        pendingVoiceProcessingDisableTask = nil
+    }
+
+    private func schedulePlaybackVoiceProcessingDisable(afterMilliseconds delay: Int, generation: UInt64) {
+        cancelPendingVoiceProcessingDisable()
+        guard isPlaybackVoiceProcessingEnabled else { return }
+        pendingVoiceProcessingDisableTask = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(for: .milliseconds(delay))
+            } catch {
+                return
+            }
+            guard let self,
+                  !Task.isCancelled,
+                  self.wakePlaybackGeneration == generation else { return }
+            self.pendingVoiceProcessingDisableTask = nil
+            self.disablePlaybackVoiceProcessingIfNeeded(reason: "playback_finished")
+        }
     }
 
     func start() async {
@@ -200,7 +299,6 @@ final class KlickWakeWordManager: NSObject, ObservableObject {
         restartTask?.cancel()
         restartTask = nil
         isStarting = true
-        lastErrorMessage = nil
         latestTranscript = ""
         carryOverTranscript = ""
         let nextSessionID = UUID()
@@ -210,21 +308,39 @@ final class KlickWakeWordManager: NSObject, ObservableObject {
             guard await requestMicrophonePermission() else {
                 throw WakeWordError("Microphone permission is required for Hey Klick listening.")
             }
-            guard isCurrentStart(nextSessionID) else { return }
+            guard isCurrentStart(nextSessionID) else {
+                if sessionID == nextSessionID {
+                    isStarting = false
+                }
+                return
+            }
             guard await requestSpeechPermission() else {
                 throw WakeWordError("Speech Recognition permission is required for Hey Klick listening.")
             }
-            guard isCurrentStart(nextSessionID) else { return }
+            guard isCurrentStart(nextSessionID) else {
+                if sessionID == nextSessionID {
+                    isStarting = false
+                }
+                return
+            }
             guard let speechRecognizer = Self.makeBestAvailableSpeechRecognizer() else {
                 throw WakeWordError("On-device wake-word listening is not available on this Mac.")
             }
             guard speechRecognizer.supportsOnDeviceRecognition else {
                 throw WakeWordError("This Mac does not expose on-device Speech recognition for the current locale, so Klick will not run an always-listening remote gate.")
             }
-            guard isCurrentStart(nextSessionID) else { return }
+            guard isCurrentStart(nextSessionID) else {
+                if sessionID == nextSessionID {
+                    isStarting = false
+                }
+                return
+            }
 
             try startRecognitionSession(speechRecognizer: speechRecognizer, sessionID: nextSessionID)
             guard isCurrentStart(nextSessionID) else {
+                if sessionID == nextSessionID {
+                    isStarting = false
+                }
                 tearDownRecognition(cancelTask: true)
                 return
             }
@@ -239,6 +355,8 @@ final class KlickWakeWordManager: NSObject, ObservableObject {
                     "wakePhrase": wakePhrase
                 ]
             )
+            lastAudioTapRebuildDate = nil
+            startAudioWatchdog()
         } catch {
             // Stop may have happened while macOS was showing a permission
             // prompt. That invalidates this start; it must not tear down or
@@ -246,7 +364,6 @@ final class KlickWakeWordManager: NSObject, ObservableObject {
             guard sessionID == nextSessionID else { return }
             isStarting = false
             isListening = false
-            lastErrorMessage = error.localizedDescription
             tearDownRecognition(cancelTask: true)
             KlickMessageLogStore.shared.append(
                 lane: "voice",
@@ -260,6 +377,8 @@ final class KlickWakeWordManager: NSObject, ObservableObject {
     func stop(reason: String = "stopped") {
         restartTask?.cancel()
         restartTask = nil
+        audioWatchdogTask?.cancel()
+        audioWatchdogTask = nil
         carryOverTranscript = ""
         let hadActiveSession = isListening || isStarting || recognitionTask != nil || (audioEngine?.isRunning ?? false)
         // Invalidate an in-flight async permission/start sequence before
@@ -298,25 +417,150 @@ final class KlickWakeWordManager: NSObject, ObservableObject {
             playbackNode = node
         }
 
-        if !engine.isRunning, !engine.inputNode.isVoiceProcessingEnabled {
-            do {
-                try engine.inputNode.setVoiceProcessingEnabled(true)
-            } catch {
-                KlickMessageLogStore.shared.append(
-                    lane: "voice",
-                    direction: "error",
-                    event: "voice.wake_listener.voice_processing_failed",
-                    fields: ["error": error.localizedDescription]
-                )
-            }
+        installInputTapIfNeeded(on: engine)
+    }
+
+    private func installInputTapIfNeeded(on engine: AVAudioEngine) {
+        guard !hasInstalledInputTap else { return }
+        let inputFormat = engine.inputNode.outputFormat(forBus: 0)
+        engine.inputNode.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) { [requestBox] buffer, _ in
+            requestBox.append(buffer)
+        }
+        requestBox.markAudioEpoch()
+        hasInstalledInputTap = true
+    }
+
+    /// Replaces the wake engine with a fresh instance. Voice processing is never
+    /// toggled on a reused engine: macOS ducks other audio for as long as a voice
+    /// processing unit runs, so it is only enabled while Klick speaks.
+    private func rebuildAudioEngine(voiceProcessing: Bool) throws {
+        requestBox.set(nil)
+        recognitionTask?.cancel()
+        recognitionTask = nil
+        recognitionRequest = nil
+
+        if let playbackNode, playbackNode.engine != nil {
+            playbackNode.stop()
+        }
+        if let audioEngine, audioEngine.isRunning {
+            audioEngine.stop()
+        }
+        if hasInstalledInputTap {
+            audioEngine?.inputNode.removeTap(onBus: 0)
+        }
+        audioEngine = nil
+        playbackNode = nil
+        hasInstalledInputTap = false
+
+        guard let playbackFormat = Self.playbackFormat else {
+            throw WakeWordError("Could not initialize wake playback audio format.")
+        }
+        let created = AVAudioEngine()
+        let node = AVAudioPlayerNode()
+        created.attach(node)
+        created.connect(node, to: created.mainMixerNode, format: playbackFormat)
+
+        if voiceProcessing {
+            try created.inputNode.setVoiceProcessingEnabled(true)
+            created.inputNode.voiceProcessingOtherAudioDuckingConfiguration = AVAudioVoiceProcessingOtherAudioDuckingConfiguration(
+                enableAdvancedDucking: true,
+                duckingLevel: .min
+            )
         }
 
-        if !hasInstalledInputTap {
-            let inputFormat = engine.inputNode.outputFormat(forBus: 0)
-            engine.inputNode.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) { [requestBox] buffer, _ in
-                requestBox.current()?.append(buffer)
+        let inputFormat = created.inputNode.outputFormat(forBus: 0)
+        created.inputNode.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) { [requestBox] buffer, _ in
+            requestBox.append(buffer)
+        }
+        requestBox.markAudioEpoch()
+        created.prepare()
+        do {
+            try created.start()
+        } catch {
+            created.inputNode.removeTap(onBus: 0)
+            throw error
+        }
+        audioEngine = created
+        playbackNode = node
+        hasInstalledInputTap = true
+        if isListening {
+            if let recognizer = Self.makeBestAvailableSpeechRecognizer() {
+                beginRecognitionRequest(speechRecognizer: recognizer, sessionID: sessionID)
+            } else {
+                scheduleRecognitionRestart(afterMilliseconds: 0, sessionID: sessionID)
             }
-            hasInstalledInputTap = true
+        }
+    }
+
+    private func disablePlaybackVoiceProcessingIfNeeded(reason: String, resumeListening: Bool = true) {
+        cancelPendingVoiceProcessingDisable()
+        guard isPlaybackVoiceProcessingEnabled else { return }
+        isPlaybackVoiceProcessingEnabled = false
+        let shouldResumeListening = isListening
+        tearDownRecognition(cancelTask: true)
+        isListening = false
+        KlickMessageLogStore.shared.append(
+            lane: "voice",
+            direction: "internal",
+            event: "voice.wake_listener.voice_processing_disabled",
+            fields: ["reason": reason]
+        )
+        if shouldResumeListening && resumeListening {
+            scheduleFreshListenerRestart(afterMilliseconds: 400)
+        }
+    }
+
+    private func startAudioWatchdog() {
+        audioWatchdogTask?.cancel()
+        audioWatchdogTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(1500))
+                guard !Task.isCancelled, let self else { return }
+                guard self.isListening, !self.isStarting, !self.isPlaybackVoiceProcessingEnabled else { continue }
+                if (self.requestBox.secondsSinceLastBuffer() ?? .infinity) > 2.0 {
+                    self.recoverFromSilentAudioTapIfNeeded()
+                }
+            }
+        }
+    }
+
+    /// macOS stops delivering input-tap buffers after a voice-processing engine is
+    /// torn down; the recognizer then fails instantly with "No speech detected" in a
+    /// loop. Restart the whole listener when no buffer has arrived (at most once per 3 s).
+    private func recoverFromSilentAudioTapIfNeeded() {
+        guard isListening, !isPlaybackVoiceProcessingEnabled, !isStarting, (requestBox.secondsSinceLastBuffer() ?? .infinity) > 2.0 else { return }
+        if let last = lastAudioTapRebuildDate, Date().timeIntervalSince(last) < 3.0 { return }
+        lastAudioTapRebuildDate = Date()
+        requestBox.markAudioEpoch()
+        tearDownRecognition(cancelTask: true)
+        isListening = false
+        KlickMessageLogStore.shared.append(
+            lane: "voice",
+            direction: "internal",
+            event: "voice.wake_listener.audio_tap_rebuilt",
+            fields: ["reason": "no_audio_buffers"]
+        )
+        scheduleFreshListenerRestart(afterMilliseconds: 300)
+    }
+
+    /// After voice processing has run, macOS leaves the input tap silent on a fresh
+    /// engine; only a full stop/start of the listener brings audio back.
+    private func scheduleFreshListenerRestart(afterMilliseconds delay: Int) {
+        restartTask?.cancel()
+        let scheduledSessionID = sessionID
+        restartTask = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(for: .milliseconds(delay))
+            } catch {
+                return
+            }
+            guard let self,
+                  !Task.isCancelled,
+                  self.sessionID == scheduledSessionID,
+                  !self.isListening,
+                  !self.isStarting else { return }
+            self.restartTask = nil
+            await self.start()
         }
     }
 
@@ -381,8 +625,14 @@ final class KlickWakeWordManager: NSObject, ObservableObject {
 
         if let error {
             let message = error.localizedDescription
-            if !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                lastErrorMessage = message
+            if Self.isNoSpeechDetectedError(error) {
+                KlickMessageLogStore.shared.append(
+                    lane: "voice",
+                    direction: "internal",
+                    event: "voice.wake_listener.recognition_error",
+                    fields: ["error": message, "benign": true]
+                )
+            } else if !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 KlickMessageLogStore.shared.append(
                     lane: "voice",
                     direction: "error",
@@ -391,30 +641,49 @@ final class KlickWakeWordManager: NSObject, ObservableObject {
                 )
             }
             let rawCarrySource = result?.bestTranscription.formattedString
-            let carrySource = (rawCarrySource?.isEmpty == false ? rawCarrySource! : latestTranscript)
+            let carrySource = rawCarrySource.flatMap { $0.isEmpty ? nil : $0 } ?? latestTranscript
             carryOverTranscript = String(carrySource.suffix(60))
+            recoverFromSilentAudioTapIfNeeded()
             scheduleRecognitionRestart(afterMilliseconds: 500, sessionID: sessionID)
         } else if result?.isFinal == true {
             let rawCarrySource = result?.bestTranscription.formattedString
-            let carrySource = (rawCarrySource?.isEmpty == false ? rawCarrySource! : latestTranscript)
+            let carrySource = rawCarrySource.flatMap { $0.isEmpty ? nil : $0 } ?? latestTranscript
             carryOverTranscript = String(carrySource.suffix(60))
             scheduleRecognitionRestart(afterMilliseconds: 200, sessionID: sessionID)
         }
+    }
+
+    private static func isNoSpeechDetectedError(_ error: Error) -> Bool {
+        let nsError = error as NSError
+        if nsError.domain == "kAFAssistantErrorDomain", nsError.code == 1110 {
+            return true
+        }
+        return error.localizedDescription
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+            .contains("no speech detected")
     }
 
     private func scheduleRecognitionRestart(afterMilliseconds delay: Int, sessionID: UUID) {
         guard self.sessionID == sessionID, isListening else { return }
         restartTask?.cancel()
         restartTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(delay))
-            guard let self, self.sessionID == sessionID, self.isListening, !self.isStarting else { return }
+            do {
+                try await Task.sleep(for: .milliseconds(delay))
+            } catch {
+                return
+            }
+            guard let self,
+                  !Task.isCancelled,
+                  self.sessionID == sessionID,
+                  self.isListening,
+                  !self.isStarting else { return }
             self.restartTask = nil
             do {
                 guard let recognizer = Self.makeBestAvailableSpeechRecognizer() else {
                     throw WakeWordError("On-device wake-word listening is not available on this Mac.")
                 }
                 try self.startRecognitionSession(speechRecognizer: recognizer, sessionID: sessionID)
-                self.lastErrorMessage = nil
                 KlickMessageLogStore.shared.append(
                     lane: "voice",
                     direction: "internal",
@@ -422,7 +691,6 @@ final class KlickWakeWordManager: NSObject, ObservableObject {
                     fields: ["wakePhrase": self.wakePhrase]
                 )
             } catch {
-                self.lastErrorMessage = error.localizedDescription
                 self.isListening = false
                 self.tearDownRecognition(cancelTask: true)
                 KlickMessageLogStore.shared.append(
@@ -439,7 +707,10 @@ final class KlickWakeWordManager: NSObject, ObservableObject {
         let callback = onWakeWordDetected
         // Suppress any queued recognition callbacks from the completed
         // listener before handing control back to the app.
+        restartTask?.cancel()
+        restartTask = nil
         sessionID = UUID()
+        isStarting = false
         isListening = false
         carryOverTranscript = ""
         tearDownRecognition(cancelTask: true)
@@ -460,18 +731,28 @@ final class KlickWakeWordManager: NSObject, ObservableObject {
     }
 
     private func tearDownRecognition(cancelTask: Bool) {
-        stopWakePlayback()
+        cancelPendingVoiceProcessingDisable()
+        audioWatchdogTask?.cancel()
+        audioWatchdogTask = nil
+        wakePlaybackGeneration &+= 1
+        if let playbackNode, playbackNode.engine != nil {
+            playbackNode.stop()
+        }
         requestBox.set(nil)
         if hasInstalledInputTap {
             audioEngine?.inputNode.removeTap(onBus: 0)
             hasInstalledInputTap = false
         }
-        if let audioEngine, audioEngine.inputNode.isVoiceProcessingEnabled {
-            try? audioEngine.inputNode.setVoiceProcessingEnabled(false)
-        }
         if let audioEngine, audioEngine.isRunning {
             audioEngine.stop()
         }
+        if let audioEngine, audioEngine.inputNode.isVoiceProcessingEnabled {
+            try? audioEngine.inputNode.setVoiceProcessingEnabled(false)
+        }
+        isPlaybackVoiceProcessingEnabled = false
+        audioEngine = nil
+        playbackNode = nil
+        hasInstalledInputTap = false
         if cancelTask {
             recognitionTask?.cancel()
         } else {
@@ -566,71 +847,59 @@ final class KlickWakeWordManager: NSObject, ObservableObject {
         let transcriptNorm = normalizedForMatching(transcript)
         guard !transcriptNorm.isEmpty else { return false }
 
-        if (" " + transcriptNorm + " ").contains(" " + phraseNorm + " ") {
+        let paddedTranscript = " " + transcriptNorm + " "
+        if paddedTranscript.contains(" " + phraseNorm + " ") {
             return true
         }
 
+        // Default phrase ("Hey Klick"): only the fixed alias pairs below count
+        // as misrecognitions, checked at word boundaries. No generic fuzzy
+        // matching — the former compact edit-distance rule also fired on
+        // similar-sounding everyday words ("hey clock", "hey gluck",
+        // "hey kick", "they click").
         if phraseNorm == normalizedForMatching(defaultWakePhrase) {
-            if transcriptNorm.contains("hey clicky")
-                || transcriptNorm.contains("hay clicky")
-                || transcriptNorm.contains("hey cliquey")
-                || transcriptNorm.contains("hay cliquey")
-                || transcriptNorm.contains("hay klick")
-                || transcriptNorm.contains("hey click")
-                || transcriptNorm.contains("hay click")
-                || transcriptNorm.contains("hei klick")
-                || transcriptNorm.contains("hey klik") {
-                return true
-            }
+            let aliases = [
+                "hey clicky", "hay clicky",
+                "hey cliquey", "hay cliquey",
+                "hay klick", "hey click", "hay click",
+                "hei klick", "hey klik"
+            ]
+            return aliases.contains { paddedTranscript.contains(" " + $0 + " ") }
         }
 
-        guard phraseNorm.count >= 8 else { return false }
-
+        // Custom phrase: token window of exactly the phrase length, at most
+        // one token off by a single character (tokens of 5+ characters only).
         let phraseTokens = phraseNorm.split(separator: " ").map(String.init)
         let transcriptTokens = transcriptNorm.split(separator: " ").map(String.init)
-        guard !phraseTokens.isEmpty, !transcriptTokens.isEmpty else { return false }
+        guard phraseTokens.count >= 2,
+              phraseTokens.joined().count >= 8,
+              transcriptTokens.count >= phraseTokens.count else { return false }
 
-        let phraseCompact = phraseTokens.joined()
-        let minWindowSize = max(1, phraseTokens.count - 1)
-        let maxWindowSize = phraseTokens.count + 1
-
-        for windowSize in minWindowSize...maxWindowSize where windowSize <= transcriptTokens.count {
-            for start in 0...(transcriptTokens.count - windowSize) {
-                let window = Array(transcriptTokens[start..<(start + windowSize)])
-
-                if windowSize == phraseTokens.count {
-                    var allMatchWithCloseRule = true
-                    var relaxedCount = 0
-                    var nonExactCount = 0
-
-                    for (pTok, tTok) in zip(phraseTokens, window) {
-                        if pTok == tTok {
-                            continue
-                        }
-                        nonExactCount += 1
-                        let dist = levenshteinDistance(pTok, tTok)
-                        if !(pTok.count >= 4 && dist <= 1) {
-                            allMatchWithCloseRule = false
-                        }
-                        if pTok.count >= 6 && dist <= 2 {
-                            relaxedCount += 1
-                        }
-                    }
-
-                    if allMatchWithCloseRule || (nonExactCount == 1 && relaxedCount == 1) {
-                        return true
-                    }
-                }
-
-                let windowCompact = window.joined()
-                if abs(windowCompact.count - phraseCompact.count) <= 2,
-                   levenshteinDistance(windowCompact, phraseCompact) <= 2 {
-                    return true
+        for start in 0...(transcriptTokens.count - phraseTokens.count) {
+            var nonExactCount = 0
+            var matches = true
+            for (phraseToken, transcriptToken) in zip(phraseTokens, transcriptTokens[start..<(start + phraseTokens.count)]) {
+                if phraseToken == transcriptToken { continue }
+                nonExactCount += 1
+                if nonExactCount > 1 || phraseToken.count < 5 || levenshteinDistance(phraseToken, transcriptToken) > 1 {
+                    matches = false
+                    break
                 }
             }
+            if matches { return true }
         }
 
         return false
+    }
+
+    static func transcriptIsOnlyWakePhrase(_ transcript: String, phrase: String) -> Bool {
+        let phraseNorm = normalizedForMatching(phrase)
+        let transcriptNorm = normalizedForMatching(transcript)
+        guard !phraseNorm.isEmpty, !transcriptNorm.isEmpty else { return false }
+        guard Self.transcript(transcript, containsWakePhrase: phrase) else { return false }
+        let phraseCompact = phraseNorm.replacingOccurrences(of: " ", with: "")
+        let transcriptCompact = transcriptNorm.replacingOccurrences(of: " ", with: "")
+        return abs(transcriptCompact.count - phraseCompact.count) <= 2
     }
 
     private static func levenshteinDistance(_ lhs: String, _ rhs: String) -> Int {
@@ -695,6 +964,7 @@ final class KlickWakeWordManager: NSObject, ObservableObject {
 private final class WakeRecognitionRequestBox: @unchecked Sendable {
     private let lock = NSLock()
     private var storedRequest: SFSpeechAudioBufferRecognitionRequest?
+    private var lastBufferDate: Date?
 
     func set(_ request: SFSpeechAudioBufferRecognitionRequest?) {
         lock.lock()
@@ -706,6 +976,29 @@ private final class WakeRecognitionRequestBox: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return storedRequest
+    }
+
+    func append(_ buffer: AVAudioPCMBuffer) {
+        lock.lock()
+        let request = storedRequest
+        if request != nil {
+            lastBufferDate = Date()
+        }
+        lock.unlock()
+        request?.append(buffer)
+    }
+
+    func markAudioEpoch() {
+        lock.lock()
+        lastBufferDate = nil
+        lock.unlock()
+    }
+
+    func secondsSinceLastBuffer() -> TimeInterval? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let lastBufferDate else { return nil }
+        return Date().timeIntervalSince(lastBufferDate)
     }
 }
 

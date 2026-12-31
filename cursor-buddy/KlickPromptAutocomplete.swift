@@ -203,3 +203,72 @@ struct KlickPromptAutocompletePanel: View {
     return rows + spacing + Self.chromePadding
   }
 }
+
+// MARK: - Word-based undo for prompt text fields
+
+/// Word-by-word undo/redo for SwiftUI text fields: Cmd+Z removes the last word,
+/// Cmd+Shift+Z restores it. A snapshot is stored whenever a word is completed
+/// (text ends with whitespace) or the field is cleared.
+struct KlickWordUndoHistory {
+  private var snapshots: [String] = [""]
+  private var redoStack: [String] = []
+
+  mutating func record(_ text: String) {
+    guard text != snapshots.last else { return }
+    redoStack.removeAll()
+    guard text.isEmpty || text.last?.isWhitespace == true else { return }
+    guard text.count > (snapshots.last?.count ?? 0) else { return }
+    snapshots.append(text)
+  }
+
+  mutating func undo(_ text: inout String) -> Bool {
+    guard let last = snapshots.last else { return false }
+    if text != last {
+      redoStack.append(text)
+      text = last
+      return true
+    }
+    guard snapshots.count > 1 else { return false }
+    redoStack.append(text)
+    snapshots.removeLast()
+    text = snapshots.last ?? ""
+    return true
+  }
+
+  mutating func redo(_ text: inout String) -> Bool {
+    guard let next = redoStack.popLast() else { return false }
+    if snapshots.last != text { snapshots.append(text) }
+    snapshots.append(next)
+    text = next
+    return true
+  }
+}
+
+private struct KlickWordUndoModifier: ViewModifier {
+  @Binding var text: String
+  @State private var history = KlickWordUndoHistory()
+
+  func body(content: Content) -> some View {
+    content
+      .onChange(of: text) { _, newValue in
+        history.record(newValue)
+      }
+      .onKeyPress(phases: .down) { keyPress in
+        guard keyPress.modifiers.contains(.command) else { return .ignored }
+        guard keyPress.key == "z" || keyPress.characters.lowercased() == "z" else { return .ignored }
+        if keyPress.modifiers.contains(.shift) {
+          _ = history.redo(&text)
+        } else {
+          _ = history.undo(&text)
+        }
+        return .handled
+      }
+  }
+}
+
+extension View {
+  /// Cmd+Z removes the last word, Cmd+Shift+Z restores it.
+  func klickWordUndo(text: Binding<String>) -> some View {
+    modifier(KlickWordUndoModifier(text: text))
+  }
+}

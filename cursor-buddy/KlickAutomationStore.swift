@@ -3,7 +3,7 @@
 //  OpenClicky
 //
 //  JSON-backed automation registry + a single 30-second tick scheduler.
-//  Persists to ~/Library/Application Support/OpenClicky/automations.json.
+//  Persists to ~/Library/Application Support/Klick/automations.json.
 //  Uses CompanionManager.submitAgentPromptFromUI(_:) to fire prompts;
 //  routes through createAndSelectNewCodexAgentSession(asAgent:) when an
 //  automation is bound to a specialist agent slug.
@@ -24,7 +24,7 @@ final class KlickAutomationStore: ObservableObject {
     let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
       ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
     return appSupport
-      .appendingPathComponent("OpenClicky", isDirectory: true)
+      .appendingPathComponent("Klick", isDirectory: true)
       .appendingPathComponent("skill-discovery-suggestions.json", isDirectory: false)
   }
 
@@ -32,7 +32,7 @@ final class KlickAutomationStore: ObservableObject {
     let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
       ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
     return appSupport
-      .appendingPathComponent("OpenClicky", isDirectory: true)
+      .appendingPathComponent("Klick", isDirectory: true)
       .appendingPathComponent("skill-suggestion-rules.json", isDirectory: false)
   }
 
@@ -44,7 +44,7 @@ final class KlickAutomationStore: ObservableObject {
 
     Be efficient:
     1. Identify likely active apps/workflows from the current screen/window context, the last few foreground apps recorded by Klick, recent Klick logs, and obvious local project folders. Keep Klick's default suggestions available, but when recent apps are visible, include suggestions tailored to those apps using known skills, MCP/connectors, gog routes, browser automation, or screen-context workflows. Do not overfit to only the immediately previous app, and do not scan huge folders blindly.
-    2. Search local skills first under ~/Library/Application Support/OpenClicky/AgentMode/CodexHome/OpenClickyBundledSkills, ~/Library/Application Support/OpenClicky/AgentMode/CodexHome/OpenClickyLearnedSkills, ~/.codex/skills, ~/.agents/skills, ~/Documents/GitHub/*/skills, and any directly relevant repo skill folders. Prefer `find`/metadata over reading every large file.
+    2. Search local skills first under ~/Library/Application Support/Klick/AgentMode/AgentHome/OpenClickyBundledSkills, ~/Library/Application Support/Klick/AgentMode/AgentHome/Skills, ~/.codex/skills, ~/.agents/skills, ~/Documents/GitHub/*/skills, and any directly relevant repo skill folders. Prefer `find`/metadata over reading every large file.
     3. Only then do targeted web research for public skills or official app integrations that match those apps. Use current sources and avoid broad marketplace scraping.
     4. Recommend only practical, low-risk options that Klick can install locally or connect through existing app/tool routes.
 
@@ -76,7 +76,7 @@ final class KlickAutomationStore: ObservableObject {
   private init() {
     let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
       ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
-    let dir = appSupport.appendingPathComponent("OpenClicky", isDirectory: true)
+    let dir = appSupport.appendingPathComponent("Klick", isDirectory: true)
     try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
     self.storeURL = dir.appendingPathComponent("automations.json")
     load()
@@ -367,11 +367,27 @@ private struct KlickSkillSuggestionRegistry: Codable, Equatable {
   }
 
   private static func decodeRegistry(at url: URL) -> KlickSkillSuggestionRegistry? {
-    guard let data = try? Data(contentsOf: url),
+    guard let data = KlickSkillDiscoveryStore.readBoundedRegularFileData(from: url),
           let decoded = try? JSONDecoder().decode(KlickSkillSuggestionRegistry.self, from: data) else {
       return nil
     }
-    return decoded
+    return KlickSkillSuggestionRegistry(
+      rulesVersion: decoded.rulesVersion,
+      defaultSuggestions: decoded.defaultSuggestions.compactMap(KlickSkillDiscoveryStore.sanitizeUntrustedSuggestion),
+      appRules: decoded.appRules.map { rule in
+        KlickSkillSuggestionRule(
+          id: KlickSkillDiscoveryStore.sanitizeUntrustedText(
+            rule.id,
+            maxLength: KlickSkillDiscoveryStore.maxIdentifierCharacters,
+            allowNewlines: false
+          ),
+          appMatches: rule.appMatches.map {
+            KlickSkillDiscoveryStore.sanitizeUntrustedText($0, maxLength: KlickSkillDiscoveryStore.maxIdentifierCharacters, allowNewlines: false)
+          }.filter { !$0.isEmpty },
+          suggestions: rule.suggestions.compactMap(KlickSkillDiscoveryStore.sanitizeUntrustedSuggestion)
+        )
+      }
+    )
   }
 
   private static func reseedUserConfig(at url: URL, with bundledData: Data) {
@@ -450,6 +466,12 @@ private struct KlickSkillSuggestionRegistry: Codable, Equatable {
 @MainActor
 final class KlickSkillDiscoveryStore: ObservableObject {
   static let shared = KlickSkillDiscoveryStore()
+  nonisolated static let maxSuggestionsFileBytes = 262_144
+  nonisolated static let maxSavedSuggestionsCount = 32
+  nonisolated static let maxInstallPromptCharacters = 2_000
+  nonisolated static let maxTitleCharacters = 140
+  nonisolated static let maxDetailCharacters = 400
+  nonisolated static let maxIdentifierCharacters = 120
 
   @Published private(set) var suggestions: [KlickSkillDiscoverySuggestion] = []
   @Published private(set) var activeApplicationName: String?
@@ -473,12 +495,152 @@ final class KlickSkillDiscoveryStore: ObservableObject {
     )
   }
 
-  private func loadSavedSuggestions() -> [KlickSkillDiscoverySuggestion] {
-    guard let data = try? Data(contentsOf: storeURL),
+  nonisolated static func readBoundedRegularFileData(from url: URL, fileManager: FileManager = .default) -> Data? {
+    guard url.isFileURL else { return nil }
+    guard let attributes = try? fileManager.attributesOfItem(atPath: url.path),
+          (attributes[.type] as? FileAttributeType) == .typeRegular,
+          let fileSize = (attributes[.size] as? NSNumber)?.intValue,
+          fileSize >= 0,
+          fileSize <= maxSuggestionsFileBytes else {
+      return nil
+    }
+    guard let data = try? Data(contentsOf: url), data.count <= maxSuggestionsFileBytes else {
+      return nil
+    }
+    return data
+  }
+
+  nonisolated static func sanitizeUntrustedText(_ text: String, maxLength: Int, allowNewlines: Bool) -> String {
+    let normalized = text
+      .replacingOccurrences(of: "\r\n", with: "\n")
+      .replacingOccurrences(of: "\r", with: "\n")
+    var scalars = String.UnicodeScalarView()
+    scalars.reserveCapacity(min(normalized.unicodeScalars.count, maxLength))
+    for scalar in normalized.unicodeScalars {
+      if isBidiControlScalar(scalar) { continue }
+      if scalar.value < 0x20 || scalar.value == 0x7F {
+        if allowNewlines && (scalar.value == 0x0A || scalar.value == 0x09) {
+          scalars.append(scalar)
+        } else if !allowNewlines && scalar.value == 0x0A {
+          scalars.append(" ")
+        }
+        continue
+      }
+      scalars.append(scalar)
+    }
+    let trimmed = String(scalars).trimmingCharacters(in: .whitespacesAndNewlines)
+    guard trimmed.count > maxLength else { return trimmed }
+    return String(trimmed.prefix(maxLength)).trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+
+  nonisolated static func sanitizeUntrustedSuggestion(_ suggestion: KlickSkillDiscoverySuggestion) -> KlickSkillDiscoverySuggestion? {
+    let id = sanitizeUntrustedText(suggestion.id, maxLength: maxIdentifierCharacters, allowNewlines: false)
+    let title = sanitizeUntrustedText(suggestion.title, maxLength: maxTitleCharacters, allowNewlines: false)
+    guard !id.isEmpty, !title.isEmpty else { return nil }
+    let detail = sanitizeUntrustedText(suggestion.detail, maxLength: maxDetailCharacters, allowNewlines: false)
+    let source = sanitizeUntrustedText(suggestion.source, maxLength: 40, allowNewlines: false)
+    let installPrompt = sanitizeUntrustedText(
+      suggestion.installPrompt,
+      maxLength: maxInstallPromptCharacters,
+      allowNewlines: true
+    )
+    let chipTitle = suggestion.chipTitle.flatMap { value -> String? in
+      let cleaned = sanitizeUntrustedText(value, maxLength: 80, allowNewlines: false)
+      return cleaned.isEmpty ? nil : cleaned
+    }
+    let systemImage = suggestion.systemImage.flatMap { value -> String? in
+      let cleaned = sanitizeUntrustedText(value, maxLength: 80, allowNewlines: false)
+      return cleaned.isEmpty ? nil : cleaned
+    }
+    return KlickSkillDiscoverySuggestion(
+      id: id,
+      title: title,
+      detail: detail,
+      source: source,
+      installPrompt: installPrompt,
+      chipTitle: chipTitle,
+      systemImage: systemImage
+    )
+  }
+
+  nonisolated static func loadUntrustedSuggestions(
+    from url: URL,
+    fileManager: FileManager = .default
+  ) -> [KlickSkillDiscoverySuggestion] {
+    guard let data = readBoundedRegularFileData(from: url, fileManager: fileManager),
           let decoded = try? JSONDecoder().decode([KlickSkillDiscoverySuggestion].self, from: data) else {
       return []
     }
     return decoded
+      .prefix(maxSavedSuggestionsCount)
+      .compactMap(sanitizeUntrustedSuggestion)
+  }
+
+  static func resolvedInstallPrompt(for suggestion: KlickSkillDiscoverySuggestion) -> String {
+    let sanitizedPrompt = sanitizeUntrustedText(
+      suggestion.installPrompt,
+      maxLength: maxInstallPromptCharacters,
+      allowNewlines: true
+    )
+    if !sanitizedPrompt.isEmpty {
+      return sanitizedPrompt
+    }
+    let safeTitle = sanitizeUntrustedText(suggestion.title, maxLength: maxTitleCharacters, allowNewlines: false)
+    return "Install or connect the \(safeTitle) skill for Klick Agent Mode, preserving local skill and memory rules."
+  }
+
+  static func confirmInstallPrompt(
+    for suggestion: KlickSkillDiscoverySuggestion,
+    prompt: String,
+    presenter: ((_ title: String, _ fullPrompt: String) -> Bool)? = nil
+  ) -> Bool {
+    let safeTitle = sanitizeUntrustedText(suggestion.title, maxLength: maxTitleCharacters, allowNewlines: false)
+    let displayTitle = safeTitle.isEmpty ? "Skill" : safeTitle
+    if let presenter {
+      return presenter(displayTitle, prompt)
+    }
+
+    let alert = NSAlert()
+    alert.alertStyle = .warning
+    alert.messageText = safeTitle.isEmpty ? "Skill installieren?" : "„\(displayTitle)“ installieren?"
+    alert.informativeText = "Dieser Vorschlag stammt aus einer externen Datei und startet im Agent Mode folgenden Prompt. Bitte prüfe den vollständigen Text vor dem Ausführen:"
+
+    let scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: 440, height: 180))
+    scrollView.hasVerticalScroller = true
+    scrollView.borderType = .bezelBorder
+
+    let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 422, height: 180))
+    textView.isEditable = false
+    textView.isSelectable = true
+    textView.isRichText = false
+    textView.font = NSFont.monospacedSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
+    textView.textContainerInset = NSSize(width: 6, height: 6)
+    textView.isVerticallyResizable = true
+    textView.isHorizontallyResizable = false
+    textView.autoresizingMask = [.width]
+    textView.textContainer?.widthTracksTextView = true
+    textView.string = prompt
+    scrollView.documentView = textView
+    alert.accessoryView = scrollView
+
+    let installButton = alert.addButton(withTitle: "Installieren")
+    installButton.keyEquivalent = ""
+    let cancelButton = alert.addButton(withTitle: "Abbrechen")
+    cancelButton.keyEquivalent = "\u{1b}"
+    return alert.runModal() == .alertFirstButtonReturn
+  }
+
+  private nonisolated static func isBidiControlScalar(_ scalar: Unicode.Scalar) -> Bool {
+    let value = scalar.value
+    return (0x202A...0x202E).contains(value)
+      || (0x2066...0x2069).contains(value)
+      || value == 0x200E
+      || value == 0x200F
+      || value == 0x061C
+  }
+
+  private func loadSavedSuggestions() -> [KlickSkillDiscoverySuggestion] {
+    Self.loadUntrustedSuggestions(from: storeURL)
   }
 
   private func mergeSuggestions(_ prioritized: [KlickSkillDiscoverySuggestion],

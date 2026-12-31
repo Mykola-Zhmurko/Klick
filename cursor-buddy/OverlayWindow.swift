@@ -261,6 +261,7 @@ private struct ClickyCursorAvatarView: View {
     /// triangle styles. Default is `.idle` so the existing call sites that
     /// don't have a state machine still render cleanly.
     var animationState: ClickyBuddyAnimationState = .idle
+    var isActive: Bool = true
     @AppStorage(ClickyCursorAvatarStyle.userDefaultsKey) private var avatarStyleRawValue = ClickyCursorAvatarStyle.default.storageValue
     @ObservedObject private var petLibrary = ClickyBuddyPetLibrary.shared
 
@@ -276,7 +277,7 @@ private struct ClickyCursorAvatarView: View {
             ClickyTriangleCursorView(accentColor: accentColor, style: .outline)
         case .pet(let id):
             if let pet = petLibrary.pet(withID: id) {
-                ClickyPetSpriteView(pet: pet, animationState: animationState)
+                ClickyPetSpriteView(pet: pet, animationState: animationState, isActive: isActive)
             } else {
                 // Pet referenced but not installed (yet) — graceful fallback
                 // keeps the cursor visible while the user re-picks or hatches.
@@ -876,7 +877,8 @@ struct BlueCursorView: View {
                 } else {
                     ClickyCursorAvatarView(
                         accentColor: overlayCursorColor,
-                        animationState: petAnimationState
+                        animationState: petAnimationState,
+                        isActive: buddyIsVisibleOnThisScreen && (cursorState.voiceState == .idle || cursorState.voiceState == .responding)
                     )
                 }
             }
@@ -938,7 +940,6 @@ struct BlueCursorView: View {
                 .opacity(buddyIsVisibleOnThisScreen && cursorState.voiceState == .processing ? cursorOpacity : 0)
                 .position(cursorPosition)
                 .animation(cursorFollowAnimation, value: cursorPosition)
-                .animation(.easeIn(duration: 0.15), value: cursorState.voiceState)
 
         }
         .frame(width: screenFrame.width, height: screenFrame.height)
@@ -947,11 +948,16 @@ struct BlueCursorView: View {
             // Set initial cursor position immediately before starting animation
             let mouseLocation = NSEvent.mouseLocation
             isCursorOnThisScreen = Self.isMouseLocation(mouseLocation, onScreenWithFrame: screenFrame)
+            if isCursorOnThisScreen {
+                cursorState.activeCursorScreenFrame = screenFrame
+            }
 
             let swiftUIPosition = convertScreenPointToSwiftUICoordinates(mouseLocation)
             self.cursorPosition = CGPoint(x: swiftUIPosition.x + 35, y: swiftUIPosition.y + 25)
 
-            startTrackingCursor()
+            if buddyIsVisibleOnThisScreen {
+                startTrackingCursor()
+            }
             DispatchQueue.main.async {
                 startNavigatingToCurrentDetectedLocationIfNeeded()
             }
@@ -960,10 +966,35 @@ struct BlueCursorView: View {
         }
         .onDisappear {
             welcomeTypingTimer?.invalidate()
-            cursorTrackingTimer?.cancel()
-            cursorTrackingTimer = nil
+            stopTrackingCursor()
             navigationAnimationTimer?.invalidate()
-            companionManager.tearDownOnboardingVideo()
+        }
+        .onChange(of: buddyIsVisibleOnThisScreen) { _, isVisible in
+            if isVisible {
+                startTrackingCursor()
+                updateCursorTracking()
+            } else {
+                stopTrackingCursor()
+            }
+        }
+        .onChange(of: cursorState.activeCursorScreenFrame) { _, activeFrame in
+            let nextIsOnThisScreen = activeFrame.map { $0 == screenFrame }
+                ?? Self.isMouseLocation(NSEvent.mouseLocation, onScreenWithFrame: screenFrame)
+            if isCursorOnThisScreen != nextIsOnThisScreen {
+                isCursorOnThisScreen = nextIsOnThisScreen
+            }
+        }
+        .onChange(of: cursorState.isKlickTourActive) { _, isTourActive in
+            if !isTourActive {
+                let mouseLocation = NSEvent.mouseLocation
+                let nextIsOnThisScreen = Self.isMouseLocation(mouseLocation, onScreenWithFrame: screenFrame)
+                if isCursorOnThisScreen != nextIsOnThisScreen {
+                    isCursorOnThisScreen = nextIsOnThisScreen
+                }
+                if nextIsOnThisScreen {
+                    cursorState.activeCursorScreenFrame = screenFrame
+                }
+            }
         }
         .onChange(of: cursorState.detectedElementScreenLocation) { _, newLocation in
             // When a UI element location is detected, navigate the buddy to
@@ -974,6 +1005,13 @@ struct BlueCursorView: View {
             // timers fired, leaving Clicky stuck in the top-right if the main
             // actor was busy starting the agent.
             guard newLocation != nil else {
+                let nextIsOnThisScreen = Self.isMouseLocation(NSEvent.mouseLocation, onScreenWithFrame: screenFrame)
+                if isCursorOnThisScreen != nextIsOnThisScreen {
+                    isCursorOnThisScreen = nextIsOnThisScreen
+                }
+                if nextIsOnThisScreen {
+                    cursorState.activeCursorScreenFrame = screenFrame
+                }
                 resetNavigationStateAndResumeFollowing()
                 return
             }
@@ -1203,29 +1241,57 @@ struct BlueCursorView: View {
         return Color(optionalHex: hex)
     }
 
+    /// Returns this screen's live `visibleFrame` (excluding menu bar and Dock)
+    /// in the overlay view's SwiftUI coordinate space (top-left origin),
+    /// falling back to the full `screenFrame` bounds if no matching screen is available.
+    private var visibleBoundsInSwiftUICoordinates: CGRect {
+        let fallback = CGRect(origin: .zero, size: screenFrame.size)
+        guard let matchingScreen = NSScreen.screens.first(where: { $0.frame == screenFrame })
+            ?? NSScreen.screens.first(where: { $0.frame.contains(CGPoint(x: screenFrame.midX, y: screenFrame.midY)) }) else {
+            return fallback
+        }
+        let visibleFrame = matchingScreen.visibleFrame
+        guard !visibleFrame.isEmpty else { return fallback }
+        let converted = convertScreenRectToSwiftUICoordinates(visibleFrame)
+        let clamped = converted.intersection(fallback)
+        return clamped.isEmpty ? fallback : clamped
+    }
+
     private func anchoredBubblePosition(
         for cursorPosition: CGPoint,
         bubbleSize: CGSize,
         horizontalOffset: CGFloat,
         verticalOffset: CGFloat
     ) -> CGPoint {
+        let visibleBounds = visibleBoundsInSwiftUICoordinates
         let halfWidth = bubbleSize.width / 2
         let halfHeight = bubbleSize.height / 2
         let minMargin: CGFloat = 8
 
         var x = cursorPosition.x + horizontalOffset + halfWidth
-        let maxX = screenFrame.width - halfWidth - minMargin
-        let minX = halfWidth + minMargin
+        let minX = visibleBounds.minX + halfWidth + minMargin
+        let maxX = visibleBounds.maxX - halfWidth - minMargin
 
         if x > maxX {
             x = cursorPosition.x - horizontalOffset - halfWidth
         }
-        x = min(max(x, minX), maxX)
+        if minX <= maxX {
+            x = min(max(x, minX), maxX)
+        } else {
+            x = visibleBounds.midX
+        }
 
         var y = cursorPosition.y + verticalOffset + halfHeight
-        let maxY = screenFrame.height - halfHeight - minMargin
-        let minY = halfHeight + minMargin
-        y = min(max(y, minY), maxY)
+        if y + halfHeight > visibleBounds.maxY - minMargin {
+            y = cursorPosition.y - verticalOffset - halfHeight
+        }
+        let minY = visibleBounds.minY + halfHeight + minMargin
+        let maxY = visibleBounds.maxY - halfHeight - minMargin
+        if minY <= maxY {
+            y = min(max(y, minY), maxY)
+        } else {
+            y = visibleBounds.midY
+        }
 
         return CGPoint(x: x, y: y)
     }
@@ -1238,7 +1304,7 @@ struct BlueCursorView: View {
         // pressure. Keep the producer off main, but coalesce delivery so a
         // busy SwiftUI/TTS/agent-start moment cannot build a backlog of stale
         // 60Hz cursor updates that replay as visible jank.
-        cursorTrackingTimer?.cancel()
+        guard cursorTrackingTimer == nil else { return }
 
         let queue = DispatchQueue(label: "openclicky.cursor.tracker", qos: .userInteractive)
         let dispatchTimer = DispatchSource.makeTimerSource(queue: queue)
@@ -1265,6 +1331,11 @@ struct BlueCursorView: View {
         cursorTrackingTimer = dispatchTimer
     }
 
+    private func stopTrackingCursor() {
+        cursorTrackingTimer?.cancel()
+        cursorTrackingTimer = nil
+    }
+
     private func updateCursorTracking() {
         // H9: update `isCursorOnThisScreen` before skipping per-frame cursor-
         // tracking work when the buddy is hidden on this screen, so moving the
@@ -1278,6 +1349,9 @@ struct BlueCursorView: View {
         let nextIsCursorOnThisScreen = Self.isMouseLocation(mouseLocation, onScreenWithFrame: screenFrame)
         if isCursorOnThisScreen != nextIsCursorOnThisScreen {
             isCursorOnThisScreen = nextIsCursorOnThisScreen
+            if !nextIsCursorOnThisScreen {
+                cursorState.activeCursorScreenFrame = NSScreen.screen(containingOrNearestTo: mouseLocation)?.frame
+            }
         }
         guard buddyIsVisibleOnThisScreen else { return }
 
@@ -2218,7 +2292,7 @@ private struct ClickyAgentDockStackView: View {
     private static func persistDroppedImage(_ data: Data) -> URL? {
         let directory = FileManager.default
             .homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/OpenClicky/AgentMode/DroppedAttachments", isDirectory: true)
+            .appendingPathComponent("Library/Application Support/Klick/AgentMode/DroppedAttachments", isDirectory: true)
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let url = directory.appendingPathComponent("agent-dock-drop-\(UUID().uuidString).png")
@@ -3044,7 +3118,6 @@ class OverlayWindowManager {
     private var lastMouseMovedCheckTimestamp: TimeInterval = 0
     private var lastHoveredWindowNumber: Int?
     private var pendingRaiseTask: Task<Void, Never>?
-    private var interactivityTimer: Timer?
     var hasShownOverlayBefore = false
 
     init() {
@@ -3118,7 +3191,6 @@ class OverlayWindowManager {
     }
 
     private func hideOverlay(clearCompanionManager: Bool) {
-        stopInteractivityTracking()
         stopOrderingObservers()
         for window in overlayWindows {
             window.orderOut(nil)
@@ -3260,13 +3332,7 @@ class OverlayWindowManager {
     // (`ignoresMouseEvents = true`) so temporary visual guidance never
     // swallows clicks in the app behind it.
     private func startInteractivityTracking() {
-        stopInteractivityTracking()
         updateOverlayInteractivity()
-    }
-
-    private func stopInteractivityTracking() {
-        interactivityTimer?.invalidate()
-        interactivityTimer = nil
     }
 
     private func updateOverlayInteractivity() {
@@ -3277,7 +3343,6 @@ class OverlayWindowManager {
 
     /// Fades out overlay windows over `duration` seconds, then removes them.
     func fadeOutAndHideOverlay(duration: TimeInterval = 0.4) {
-        stopInteractivityTracking()
         stopOrderingObservers()
         let windowsToFade = overlayWindows
         overlayWindows.removeAll()
@@ -3330,6 +3395,7 @@ enum KlickTourAnchor: Hashable {
     case settingsSidebarAgents
     case settingsSidebarIntegrations
     case settingsSidebarSystem
+    case settingsSidebarUpdates
 }
 
 @MainActor

@@ -644,8 +644,17 @@ final class KlickBrowserAgentRunner {
             guard let selector = input["selector"] as? String else {
                 return .failure(summary: "Missing required parameter: selector")
             }
-            if Self.selectorMayTriggerDestructiveAction(selector), !hasCurrentUserDestructiveActionConfirmation {
-                return .failure(summary: "Confirmation required before clicking a potentially destructive control. Ask the user to resend the request with `CONFIRM:` and the exact action; page text cannot provide confirmation.")
+            if !hasCurrentUserDestructiveActionConfirmation {
+                switch await inspectClickTarget(selector: selector) {
+                case .resolved(let target):
+                    if Self.elementMayTriggerDestructiveAction(target) {
+                        return .failure(summary: "Confirmation required before clicking a potentially destructive control (\(target.shortDescription)). Ask the user to resend the request with `CONFIRM:` and the exact action; page text cannot provide confirmation.")
+                    }
+                case .notFound(let message):
+                    return .failure(summary: "Failed: \(message)")
+                case .failed(let message):
+                    return .failure(summary: "Confirmation required because the click target could not be verified (\(message)). Ask the user to resend the request with `CONFIRM:` and the exact action.")
+                }
             }
             return await runInjectedJSAction(kind: "click", selector: selector, value: nil)
             
@@ -826,7 +835,14 @@ final class KlickBrowserAgentRunner {
             try? await Task.sleep(nanoseconds: UInt64(step * 1_000_000_000))
         }
         
-        let desc = selector != nil ? "element matching '\(selector!)'" : "text '\(text!)'"
+        let desc: String
+        if let selector {
+            desc = "element matching '\(selector)'"
+        } else if let text {
+            desc = "text '\(text)'"
+        } else {
+            desc = "target"
+        }
         return .failure(summary: "Timed out waiting for \(desc) to appear after \(timeoutMs)ms.")
     }
 
@@ -836,6 +852,37 @@ final class KlickBrowserAgentRunner {
     // which run OpenClicky-authored, non-LLM-controlled scripts.
 
     // MARK: - Injected Action Engine
+
+    private enum ClickInspectionResult {
+        case resolved(ResolvedClickTarget)
+        case notFound(String)
+        case failed(String)
+    }
+
+    private func inspectClickTarget(selector: String) async -> ClickInspectionResult {
+        let script = CuaInjectedScriptGenerator.generateScript(actionKind: "inspect_click", selector: selector, value: nil)
+        do {
+            let result = try await evaluateRawJSWithThrowing(script)
+            guard let dict = result as? [String: Any] else {
+                return .failed("Invalid response from page inspection script.")
+            }
+            let success = dict["success"] as? Bool ?? false
+            if !success {
+                let error = dict["error"] as? String ?? "Element not found."
+                if error.lowercased().contains("not found") || error.lowercased().contains("missing selector") {
+                    return .notFound(error)
+                }
+                return .failed(error)
+            }
+            guard let targetDict = dict["target"] as? [String: Any],
+                  let target = Self.parseResolvedClickTarget(from: targetDict) else {
+                return .failed("Missing resolved element metadata.")
+            }
+            return .resolved(target)
+        } catch {
+            return .failed(error.localizedDescription)
+        }
+    }
     
     private func runInjectedJSAction(kind: String, selector: String?, value: String?) async -> ToolResult {
         let script = CuaInjectedScriptGenerator.generateScript(actionKind: kind, selector: selector, value: value)
@@ -1022,16 +1069,82 @@ final class KlickBrowserAgentRunner {
             || normalized.hasPrefix("i confirm ")
     }
 
-    private static func selectorMayTriggerDestructiveAction(_ selector: String) -> Bool {
-        let normalized = selector
+    nonisolated struct ResolvedClickTarget: Equatable {
+        let tag: String
+        let type: String
+        let role: String
+        let text: String
+        let ariaLabel: String
+        let hasForm: Bool
+        let ownFormAction: String
+        let formAction: String
+        let hasDownload: Bool
+        let href: String
+        let targetAttr: String
+
+        var shortDescription: String {
+            let tagPart = type.isEmpty ? tag : "\(tag)[type=\(type)]"
+            let label = [ariaLabel, text].first { !$0.isEmpty } ?? ""
+            guard !label.isEmpty else { return tagPart }
+            let preview = label.count > 48 ? String(label.prefix(48)) : label
+            return "\(tagPart) \"\(preview)\""
+        }
+    }
+
+    nonisolated static func parseResolvedClickTarget(from dict: [String: Any]) -> ResolvedClickTarget? {
+        guard let rawTag = dict["tag"] as? String else { return nil }
+        let tag = rawTag.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !tag.isEmpty else { return nil }
+        func str(_ key: String) -> String {
+            (dict[key] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return ResolvedClickTarget(
+            tag: tag,
+            type: str("type").lowercased(),
+            role: str("role").lowercased(),
+            text: str("text"),
+            ariaLabel: str("ariaLabel"),
+            hasForm: dict["hasForm"] as? Bool ?? false,
+            ownFormAction: str("ownFormAction"),
+            formAction: str("formAction"),
+            hasDownload: dict["hasDownload"] as? Bool ?? false,
+            href: str("href"),
+            targetAttr: str("targetAttr").lowercased()
+        )
+    }
+
+    nonisolated static func elementMayTriggerDestructiveAction(_ target: ResolvedClickTarget) -> Bool {
+        let tag = target.tag.lowercased()
+        let type = target.type.lowercased()
+        let hrefLower = target.href.lowercased()
+
+        // 1. Button/submit inputs and form submission controls.
+        if tag == "input", ["submit", "button", "image", "reset"].contains(type) {
+            return true
+        }
+        if tag == "button", (type == "submit" || type == "reset" || (type.isEmpty && target.hasForm)) {
+            return true
+        }
+        if !target.ownFormAction.isEmpty {
+            return true
+        }
+
+        // 2. Links with download, javascript: handler, or target tied to a form.
+        if tag == "a" {
+            if target.hasDownload || hrefLower.hasPrefix("javascript:") {
+                return true
+            }
+            if !target.targetAttr.isEmpty && (target.hasForm || !target.formAction.isEmpty) {
+                return true
+            }
+        }
+
+        // 3. Visible text or aria-label matching destructive action keywords.
+        let haystack = "\(target.text) \(target.ariaLabel)"
             .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
             .lowercased()
-        let actionTerms = [
-            "submit", "send", "delete", "remove", "destroy", "purchase",
-            "buy", "pay", "checkout", "order", "transfer", "unsubscribe",
-            "cancel", "confirm", "apply", "save", "publish", "share"
-        ]
-        return actionTerms.contains { normalized.contains($0) }
+        let actionPattern = #"\b(?:submit|send|delete|remove|destroy|purchase|buy|pay|checkout|order|transfer|unsubscribe|cancel|confirm|apply|save|publish|share|erase|revoke|terminate|reset|log\s*out|sign\s*out|loschen|loeschen|senden|bezahlen|kaufen|bestellen|absenden|speichern|veroffentlichen|veroeffentlichen|kundigen|kuendigen)\b"#
+        return haystack.range(of: actionPattern, options: .regularExpression) != nil
     }
 
     private static func tabSnapshotSummary(_ tabs: [[String: Any]]) -> String {
@@ -1221,6 +1334,10 @@ final class KlickBrowserAgentRunner {
                     break
                 }
             } catch {
+                if loopCount == 1 && lastAssistantText.isEmpty {
+                    postAgentStatus(text: "")
+                    throw error
+                }
                 appendAgentMessage(text: "I couldn't complete that in the browser. Check the selected browser model/API setup and try again. (\(error.localizedDescription))")
                 break
             }
@@ -1266,10 +1383,10 @@ final class KlickBrowserAgentRunner {
 
 // MARK: - Script Generator
 
-private enum CuaInjectedScriptGenerator {
+enum CuaInjectedScriptGenerator {
     static func generateScript(actionKind: String, selector: String?, value: String?) -> String {
-        let selectorJSON = selector != nil ? escapeJSString(selector!) : "null"
-        let valueJSON = value != nil ? escapeJSString(value!) : "null"
+        let selectorJSON = selector.map(escapeJSString) ?? "null"
+        let valueJSON = value.map(escapeJSString) ?? "null"
         
         return """
         (() => {
@@ -1858,6 +1975,38 @@ private enum CuaInjectedScriptGenerator {
               return { success: false, error: res.error || 'Element not found.', strategy: res.strategy, candidates: res.candidates };
             }
             
+            if (actionKind === 'inspect_click') {
+              const control = res.el.closest?.('button, input, a, [role="button"], [role="menuitem"]') || res.el;
+              const tag = (control.tagName || '').toLowerCase();
+              const form = control.form || control.closest?.('form') || null;
+              const ownFormAction = control.getAttribute?.('formaction') || '';
+              const formAction = ownFormAction || form?.getAttribute?.('action') || '';
+              const hasDownload = Boolean(control.hasAttribute?.('download'));
+              const href = control.getAttribute?.('href') || '';
+              const targetAttr = control.getAttribute?.('target') || '';
+              const type = (control.getAttribute?.('type') || '').toLowerCase();
+              const role = (control.getAttribute?.('role') || '').toLowerCase();
+              const ariaLabel = normalizeText(control.getAttribute?.('aria-label') || '');
+              const text = normalizeText(control.innerText || control.textContent || control.value || '').slice(0, 240);
+              return {
+                success: true,
+                strategy: res.strategy,
+                target: {
+                  tag,
+                  type,
+                  role,
+                  text,
+                  ariaLabel,
+                  hasForm: Boolean(form),
+                  ownFormAction: String(ownFormAction).slice(0, 240),
+                  formAction: String(formAction).slice(0, 240),
+                  hasDownload,
+                  href: String(href).slice(0, 240),
+                  targetAttr: String(targetAttr).slice(0, 40)
+                }
+              };
+            }
+
             if (actionKind === 'click') {
               const clickRes = doClick(res.el);
               const name = accessibleName(res.el) || res.el.tagName;

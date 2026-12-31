@@ -22,6 +22,8 @@ extension Notification.Name {
 struct cursor_buddyApp: App {
     @NSApplicationDelegateAdaptor(CompanionAppDelegate.self) var appDelegate
 
+    init() { KlickAppSupportMigration.migrateLegacyLayoutIfNeeded() }
+
     var body: some Scene {
         // The app lives entirely in the menu bar panel managed by the AppDelegate.
         // This empty Settings scene satisfies SwiftUI's requirement for at least
@@ -176,6 +178,7 @@ final class CompanionAppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDel
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        KlickAppSupportMigration.migrateLegacyLayoutIfNeeded()
         Self.shared = self
         KlickLocalVoiceAvailability.shared.startMonitoring()
         print("OpenClicky: Starting...")
@@ -207,6 +210,7 @@ final class CompanionAppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDel
 
         UserDefaults.standard.register(defaults: ["NSInitialToolTipDelay": 0])
         AppBundleConfiguration.registerDefaults()
+        KlickUpdateChecker.shared.startAutomaticChecks()
         KlickSelectionHighlight.install()
 
         startDataRetentionSchedule()
@@ -391,6 +395,14 @@ final class CompanionAppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDel
             return .terminateNow
         }
 
+        // A quit request without the ⌘ key held is an explicit quit (Dock "Quit") → really quit.
+        // Only the ⌘Q shortcut itself keeps the old close-windows-only behaviour.
+        if !NSEvent.modifierFlags.contains(.command) {
+            print("[OpenClicky][Quit] Quit without ⌘ modifier (e.g. Dock Quit); starting real quit.")
+            quitApplication(reason: "dock_quit")
+            return .terminateCancel
+        }
+
         let closedWindowCount = closeAndHideVisibleWindows()
         activationPolicyController.scheduleRecompute(reason: "⌘Q, no window left")
         print("[OpenClicky][Quit] Window-close only (⌘Q / standard terminate intercepted in applicationShouldTerminate): closed/hid \(closedWindowCount) visible window(s) and kept the status pill visible; returning .terminateCancel (OpenClicky, menu-bar item, hotkeys, and local mlx-audio server remain running).")
@@ -484,7 +496,16 @@ final class CompanionAppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDel
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
-        urls.forEach { companionManager.handleApplicationOpenURL($0) }
+        for url in urls {
+            if url.isFileURL {
+                guard let validatedURL = CompanionManager.validatedOpenableDocumentURL(from: url) else {
+                    continue
+                }
+                companionManager.handleApplicationOpenURL(validatedURL)
+            } else {
+                companionManager.handleApplicationOpenURL(url)
+            }
+        }
     }
 
     func showSettingsWindowFromApplicationMenu() {
@@ -511,18 +532,26 @@ final class CompanionAppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDel
         NSWorkspace.shared.open(companionManager.codexHomeManager.learnedSkillsDirectory)
     }
 
-    /// Registers the app as a login item so it launches automatically on
-    /// startup. Uses SMAppService which shows the app in System Settings >
-    /// General > Login Items, letting the user toggle it off if they want.
+    private static let didAttemptInitialLoginItemRegistrationDefaultsKey = "openClickyDidAttemptInitialLoginItemRegistration"
+
+    /// Registers the app as a login item once on first launch so it starts
+    /// automatically without overriding subsequent user changes in System
+    /// Settings > General > Login Items.
     private func registerAsLoginItemIfNeeded() {
+        guard !UserDefaults.standard.bool(forKey: Self.didAttemptInitialLoginItemRegistrationDefaultsKey) else {
+            return
+        }
         let loginItemService = SMAppService.mainApp
-        if loginItemService.status != .enabled {
-            do {
-                try loginItemService.register()
-                print("OpenClicky: Registered as login item")
-            } catch {
-                print("OpenClicky: Failed to register as login item: \(error)")
-            }
+        if loginItemService.status == .enabled {
+            UserDefaults.standard.set(true, forKey: Self.didAttemptInitialLoginItemRegistrationDefaultsKey)
+            return
+        }
+        do {
+            try loginItemService.register()
+            UserDefaults.standard.set(true, forKey: Self.didAttemptInitialLoginItemRegistrationDefaultsKey)
+            print("OpenClicky: Registered as login item")
+        } catch {
+            print("OpenClicky: Failed to register as login item: \(error)")
         }
     }
 

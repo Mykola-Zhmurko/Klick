@@ -17,9 +17,9 @@ Use this skill when the user asks OpenClicky to create a new specialist, expert 
 ## Workflow
 
 1. Inspect existing agents before writing:
-   - Built-ins: `~/Library/Application Support/OpenClicky/agents/`
+   - Built-ins: `~/Library/Application Support/Klick/agents/`
    - User agents: `~/.openclicky/agents/`
-   - Runtime map: `~/Library/Application Support/OpenClicky/AgentMode/CodexHome/OpenClickyRuntimeMap.md`
+   - Runtime map: `~/Library/Application Support/Klick/AgentMode/AgentHome/OpenClickyRuntimeMap.md`
 2. Choose a compact slug and create or update one agent folder with:
    - `agent.json`
    - `soul.md`

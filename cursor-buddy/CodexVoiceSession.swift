@@ -17,10 +17,30 @@ final class CodexVoiceSession {
         var didReceiveFirstDelta: Bool
     }
 
+    static let voiceApprovalPolicy = "on-request"
+    static let voiceSandboxMode = "read-only"
+
     private let homeManager: CodexHomeManager
     private let processManager: CodexProcessManager
     private let fileManager: FileManager
     private let workingDirectory: URL
+    private let ownsWorkingDirectory: Bool
+
+    var sessionWorkingDirectoryURL: URL {
+        workingDirectory
+    }
+
+    static func makeSessionWorkspaceDirectory(fileManager: FileManager = .default) -> URL {
+        let directory = fileManager.temporaryDirectory
+            .appendingPathComponent("OpenClickyCodexVoice", isDirectory: true)
+            .appendingPathComponent("session-\(UUID().uuidString)", isDirectory: true)
+        try? fileManager.createDirectory(
+            at: directory,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: NSNumber(value: 0o700)]
+        )
+        return directory
+    }
     var model: String {
         didSet {
             guard oldValue != model else { return }
@@ -43,9 +63,16 @@ final class CodexVoiceSession {
         }
     }
 
+    private struct BufferedTurnEvents {
+        var accumulatedText: String = ""
+        var completedStatus: String?
+        var failureMessage: String?
+    }
+
     private var activeThreadID: String?
     private var hasInitializedProcess = false
     private var pendingTurn: PendingTurn?
+    private var bufferedTurnEvents: [String: BufferedTurnEvents] = [:]
     private var isWarmUpInFlight = false
     private var didWarmUpCurrentThread = false
     /// Latest context occupancy reported by the Codex app-server for this
@@ -64,17 +91,29 @@ final class CodexVoiceSession {
         self.homeManager = homeManager
         self.processManager = processManager ?? CodexProcessManager()
         self.fileManager = fileManager
-        self.workingDirectory = workingDirectory ?? fileManager.homeDirectoryForCurrentUser
+        self.ownsWorkingDirectory = workingDirectory == nil
+        self.workingDirectory = workingDirectory ?? Self.makeSessionWorkspaceDirectory(fileManager: fileManager)
 
         self.processManager.onNotification = { [weak self] notification in
             Task { @MainActor in
                 self?.handleNotification(notification)
             }
         }
+        self.processManager.onServerRequest = { [weak self] requestID, method, params in
+            Task { @MainActor in
+                self?.handleServerRequest(id: requestID, method: method, params: params)
+            }
+        }
         self.processManager.onStderrLine = { [weak self] line in
             Task { @MainActor in
                 self?.handleStderrLine(line)
             }
+        }
+    }
+
+    deinit {
+        if ownsWorkingDirectory {
+            try? FileManager.default.removeItem(at: workingDirectory)
         }
     }
 
@@ -178,6 +217,7 @@ final class CodexVoiceSession {
         processManager.stop()
         activeThreadID = nil
         latestTokenUsage = nil
+        bufferedTurnEvents.removeAll()
         hasInitializedProcess = false
         isWarmUpInFlight = false
         didWarmUpCurrentThread = false
@@ -244,30 +284,15 @@ final class CodexVoiceSession {
                 ])
             )
 
-            let turnStart = try await processManager.sendRequest(method: "turn/start", params: [
-                "threadId": activeThreadID,
-                "input": input,
-                "cwd": workingDirectory.path,
-                "approvalPolicy": "never",
-                // SECURITY: voice turns consume untrusted content (transcribed
-                // speech + full-screen screenshots that may contain adversarial
-                // prompt-injection text). Previously this was `danger-full-access`
-                // which granted arbitrary shell/filesystem reach to a model
-                // driven by screen pixels. `workspace-write` confines the turn
-                // to the temporary working directory (image attachments live
-                // there). approval_policy stays "never" because voice turns are
-                // non-interactive (no human to approve prompts), but the sandbox
-                // now bounds the blast radius.
-                "sandbox": "workspace-write",
-                "model": resolvedModel,
-                // Voice responses should prioritize first-token latency;
-                // Agent Mode keeps the user-selected reasoning effort.
-                "effort": "low",
-                "config": [
-                    "approval_policy": "never",
-                    "sandbox_mode": "workspace-write"
-                ]
-            ])
+            let turnStartedAt = Date()
+            let turnStart = try await processManager.sendRequest(
+                method: "turn/start",
+                params: makeTurnStartParams(
+                    threadID: activeThreadID,
+                    input: input,
+                    model: resolvedModel
+                )
+            )
 
             guard let turn = CodexJSON.dictionary(turnStart["turn"]),
                   let turnID = CodexJSON.string(turn["id"]) else {
@@ -275,25 +300,74 @@ final class CodexVoiceSession {
             }
 
             try Task.checkCancellation()
-            // M3: register `pendingTurn` BEFORE awaiting the continuation body
-            // so a `turn/completed` / `item/completed` notification delivered
-            // during the await window finds a registered turn instead of being
-            // dropped (which would hang the continuation). The previous code set
-            // pendingTurn inside the continuation closure, after a fresh-Task
-            // hop to the main actor, leaving a window where notifications were
-            // dropped because pendingTurn was nil.
+            let buffered = bufferedTurnEvents.removeValue(forKey: turnID)
+            if let buffered, let status = buffered.completedStatus {
+                if !buffered.accumulatedText.isEmpty {
+                    onTextChunk(buffered.accumulatedText)
+                }
+                if status == "failed" {
+                    let message = buffered.failureMessage ?? "Codex voice turn failed."
+                    KlickMessageLogStore.shared.append(
+                        lane: "voice",
+                        direction: "error",
+                        event: "codex_voice.query.failed",
+                        fields: logFields(extra: [
+                            "requestID": requestID,
+                            "turnID": turnID,
+                            "error": message
+                        ])
+                    )
+                    throw CodexRPCError(message: message)
+                }
+                if status == "interrupted" {
+                    KlickMessageLogStore.shared.append(
+                        lane: "voice",
+                        direction: "error",
+                        event: "codex_voice.query.interrupted",
+                        fields: logFields(extra: [
+                            "requestID": requestID,
+                            "turnID": turnID,
+                            "error": CancellationError().localizedDescription
+                        ])
+                    )
+                    throw CancellationError()
+                }
+                let text = buffered.accumulatedText.trimmingCharacters(in: .whitespacesAndNewlines)
+                let duration = Date().timeIntervalSince(turnStartedAt)
+                cleanupTemporaryDirectory(temporaryDirectory)
+                KlickMessageLogStore.shared.append(
+                    lane: "voice",
+                    direction: "incoming",
+                    event: kind == "warmup" ? "codex_voice.warmup.ready" : "codex_voice.query.response",
+                    fields: logFields(extra: [
+                        "requestID": requestID,
+                        "turnID": turnID,
+                        "responseLength": text.count,
+                        "durationMs": Int((duration * 1000).rounded())
+                    ])
+                )
+                return (text: text, duration: duration)
+            }
+
+            // M3: notifications that arrived while awaiting `turn/start` were
+            // buffered by turnID above and replayed into `PendingTurn` here so
+            // early completions/deltas cannot hang the continuation.
             return try await withCheckedThrowingContinuation { (continuation: ResponseContinuation) in
+                let preText = buffered?.accumulatedText ?? ""
                 pendingTurn = PendingTurn(
                     id: requestID,
                     kind: kind,
                     turnID: turnID,
-                    startedAt: Date(),
+                    startedAt: turnStartedAt,
                     temporaryDirectory: temporaryDirectory,
                     onTextChunk: onTextChunk,
                     continuation: continuation,
-                    accumulatedText: "",
-                    didReceiveFirstDelta: false
+                    accumulatedText: preText,
+                    didReceiveFirstDelta: !preText.isEmpty
                 )
+                if !preText.isEmpty {
+                    onTextChunk(preText)
+                }
             }
         } catch {
             cleanupTemporaryDirectory(temporaryDirectory)
@@ -316,12 +390,22 @@ final class CodexVoiceSession {
             return
         }
 
+        try fileManager.createDirectory(
+            at: workingDirectory,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: NSNumber(value: 0o700)]
+        )
         homeManager.workerBaseURL = ClickyCodexBackend.configuredWorkerBaseURL()
         let effectiveModel = resolvedModel
         homeManager.model = effectiveModel
         let layout = try homeManager.prepare(bundle: .main)
         let executable = try CodexRuntimeLocator.codexExecutableURL(bundle: .main)
-        try processManager.start(executableURL: executable, codexHome: layout.homeDirectory)
+        try processManager.start(
+            executableURL: executable,
+            codexHome: layout.homeDirectory,
+            includeGogEnvironment: false,
+            includeOpenAIAPIKey: true
+        )
 
         if !hasInitializedProcess {
             _ = try await processManager.initialize(clientName: "openclicky-voice", title: "Klick Voice", version: "1.0.0")
@@ -346,23 +430,15 @@ final class CodexVoiceSession {
         Keep the Codex app-server process warm. Treat API keys as fallback; prefer this local Codex session when it is available.
         """
 
-        let threadStart = try await processManager.sendRequest(method: "thread/start", params: [
-            "model": effectiveModel,
-            "modelProvider": homeManager.modelProviderID,
-            "cwd": workingDirectory.path,
-            "approvalPolicy": "never",
-            "sandbox": "danger-full-access",
-            "config": [
-                "approval_policy": "never",
-                "sandbox_mode": "danger-full-access"
-            ],
-            "serviceName": "Klick Voice",
-            "baseInstructions": baseInstructions,
-            "developerInstructions": developerInstructions,
-            "personality": "friendly",
-            "ephemeral": true,
-            "sessionStartSource": "startup"
-        ])
+        let threadStart = try await processManager.sendRequest(
+            method: "thread/start",
+            params: makeThreadStartParams(
+                model: effectiveModel,
+                modelProvider: homeManager.modelProviderID,
+                baseInstructions: baseInstructions,
+                developerInstructions: developerInstructions
+            )
+        )
 
         if let thread = CodexJSON.dictionary(threadStart["thread"]),
            let threadID = CodexJSON.string(thread["id"]) {
@@ -466,11 +542,25 @@ final class CodexVoiceSession {
         )
     }
 
+    private func recordBufferedTurnEvent(
+        for turnID: String,
+        update: (inout BufferedTurnEvents) -> Void
+    ) {
+        if bufferedTurnEvents[turnID] == nil && bufferedTurnEvents.count >= 16 {
+            bufferedTurnEvents.removeAll()
+        }
+        update(&bufferedTurnEvents[turnID, default: BufferedTurnEvents()])
+    }
+
     private func handleAssistantDelta(_ params: [String: Any]) {
-        guard var pending = pendingTurn,
-              CodexJSON.string(params["turnId"]) == pending.turnID,
+        guard let turnID = CodexJSON.string(params["turnId"]),
               let delta = CodexJSON.string(params["delta"]),
               !delta.isEmpty else { return }
+
+        guard var pending = pendingTurn, pending.turnID == turnID else {
+            recordBufferedTurnEvent(for: turnID) { $0.accumulatedText += delta }
+            return
+        }
 
         pending.accumulatedText += delta
         if !pending.didReceiveFirstDelta {
@@ -492,16 +582,20 @@ final class CodexVoiceSession {
     }
 
     private func handleCompletedItem(_ itemValue: Any?, turnID: String?) {
-        guard var pending = pendingTurn,
-              turnID == pending.turnID,
+        guard let turnID,
               let item = CodexJSON.dictionary(itemValue),
               CodexJSON.string(item["type"]) == "agentMessage",
               let text = CodexJSON.string(item["text"]),
-              !text.isEmpty,
-              text != pending.accumulatedText else {
+              !text.isEmpty else {
             return
         }
 
+        guard var pending = pendingTurn, pending.turnID == turnID else {
+            recordBufferedTurnEvent(for: turnID) { $0.accumulatedText = text }
+            return
+        }
+
+        guard text != pending.accumulatedText else { return }
         pending.accumulatedText = text
         pendingTurn = pending
         pending.onTextChunk(text)
@@ -509,13 +603,20 @@ final class CodexVoiceSession {
 
     private func handleTurnCompleted(_ params: [String: Any]) {
         guard let turn = CodexJSON.dictionary(params["turn"]),
-              let turnID = CodexJSON.string(turn["id"]),
-              let pending = pendingTurn,
-              pending.turnID == turnID else {
+              let turnID = CodexJSON.string(turn["id"]) else {
             return
         }
 
         let status = CodexJSON.string(turn["status"]) ?? "completed"
+        guard let pending = pendingTurn, pending.turnID == turnID else {
+            let failureMessage = Self.turnErrorMessage(from: turn)
+            recordBufferedTurnEvent(for: turnID) {
+                $0.completedStatus = status
+                $0.failureMessage = failureMessage
+            }
+            return
+        }
+
         if status == "failed" {
             let message = Self.turnErrorMessage(from: turn) ?? "Codex voice turn failed."
             failPendingTurn(CodexRPCError(message: message), event: "codex_voice.query.failed")
@@ -587,11 +688,82 @@ final class CodexVoiceSession {
         }
     }
 
+    func makeThreadStartParams(
+        model: String,
+        modelProvider: String,
+        baseInstructions: String,
+        developerInstructions: String
+    ) -> [String: Any] {
+        [
+            "model": model,
+            "modelProvider": modelProvider,
+            "cwd": workingDirectory.path,
+            "approvalPolicy": Self.voiceApprovalPolicy,
+            "sandbox": Self.voiceSandboxMode,
+            "config": [
+                "approval_policy": Self.voiceApprovalPolicy,
+                "sandbox_mode": Self.voiceSandboxMode
+            ],
+            "serviceName": "Klick Voice",
+            "baseInstructions": baseInstructions,
+            "developerInstructions": developerInstructions,
+            "personality": "friendly",
+            "ephemeral": true,
+            "sessionStartSource": "startup"
+        ]
+    }
+
+    func makeTurnStartParams(
+        threadID: String,
+        input: [[String: Any]],
+        model: String
+    ) -> [String: Any] {
+        [
+            "threadId": threadID,
+            "input": input,
+            "cwd": workingDirectory.path,
+            "approvalPolicy": Self.voiceApprovalPolicy,
+            "sandbox": Self.voiceSandboxMode,
+            "model": model,
+            // Voice responses should prioritize first-token latency;
+            // Agent Mode keeps the user-selected reasoning effort.
+            "effort": "low",
+            "config": [
+                "approval_policy": Self.voiceApprovalPolicy,
+                "sandbox_mode": Self.voiceSandboxMode
+            ]
+        ]
+    }
+
+    private func handleServerRequest(id: Any, method: String, params: [String: Any]) {
+        KlickMessageLogStore.shared.append(
+            lane: "voice",
+            direction: "incoming",
+            event: "codex_voice.rpc.server_request",
+            fields: logFields(extra: [
+                "method": method,
+                "paramKeys": Array(params.keys).sorted()
+            ])
+        )
+        if method.localizedCaseInsensitiveContains("approval") {
+            processManager.sendResponse(id: id, result: ["decision": "decline"])
+        } else {
+            processManager.sendErrorResponse(
+                id: id,
+                code: -32601,
+                message: "Unsupported server request: \(method)"
+            )
+        }
+    }
+
     private func makeTemporaryDirectory() throws -> URL {
-        let directory = fileManager.temporaryDirectory
-            .appendingPathComponent("OpenClickyCodexVoice", isDirectory: true)
-            .appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+        let directory = workingDirectory
+            .appendingPathComponent("turn-\(UUID().uuidString)", isDirectory: true)
+        try fileManager.createDirectory(
+            at: directory,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: NSNumber(value: 0o700)]
+        )
         return directory
     }
 

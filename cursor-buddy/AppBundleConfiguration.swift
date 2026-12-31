@@ -5,7 +5,9 @@
 //  Shared helper for reading runtime configuration from the built app bundle.
 //
 
+import Darwin
 import Foundation
+import OSLog
 import Security
 
 nonisolated enum KlickAnswerMode: String, CaseIterable, Identifiable {
@@ -24,6 +26,67 @@ nonisolated enum KlickAnswerMode: String, CaseIterable, Identifiable {
 }
 
 nonisolated enum AppBundleConfiguration {
+    private static let logger = Logger(subsystem: "com.jkneen.openclicky", category: "Configuration")
+    #if DEBUG
+    static let defaultAllowDevelopmentOverrides = true
+    #else
+    static let defaultAllowDevelopmentOverrides = false
+    #endif
+
+    /// Bundled setup reference (`OpenClickySetupReference.md`) appended to the
+    /// API-mode main model prompt so Klick can explain and perform its own setup.
+    static var bundledSetupReferenceText: String {
+        guard let url = Bundle.main.url(forResource: "OpenClickySetupReference", withExtension: "md"),
+              let text = try? String(contentsOf: url, encoding: .utf8) else {
+            return ""
+        }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Validates that `candidateURL` resolves (after symlink expansion) to a
+    /// regular file inside `bundleRootURL`, optionally verifying executability.
+    /// Rejects paths or symlinks escaping the bundle root as well as
+    /// directories, FIFOs, sockets, or missing paths.
+    static func validatedBundledFileURL(
+        at candidateURL: URL,
+        withinBundleRoot bundleRootURL: URL,
+        requireExecutable: Bool = true,
+        fileManager: FileManager = .default
+    ) -> URL? {
+        let resolvedBundleRoot = bundleRootURL.standardizedFileURL.resolvingSymlinksInPath()
+        let resolvedCandidate = candidateURL.standardizedFileURL.resolvingSymlinksInPath()
+        let bundlePrefix = resolvedBundleRoot.path.hasSuffix("/")
+            ? resolvedBundleRoot.path
+            : resolvedBundleRoot.path + "/"
+        guard resolvedCandidate.path.hasPrefix(bundlePrefix) else {
+            return nil
+        }
+        var st = stat()
+        guard Darwin.lstat(resolvedCandidate.path, &st) == 0,
+              (st.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG) else {
+            return nil
+        }
+        if requireExecutable {
+            guard fileManager.isExecutableFile(atPath: resolvedCandidate.path) else {
+                return nil
+            }
+        }
+        return resolvedCandidate
+    }
+
+    static func validatedBundledFileURL(
+        at candidateURL: URL,
+        in bundle: Bundle = .main,
+        requireExecutable: Bool = true,
+        fileManager: FileManager = .default
+    ) -> URL? {
+        validatedBundledFileURL(
+            at: candidateURL,
+            withinBundleRoot: bundle.bundleURL,
+            requireExecutable: requireExecutable,
+            fileManager: fileManager
+        )
+    }
     static let userAnthropicAPIKeyDefaultsKey = "openClickyAnthropicAPIKey"
     static let userElevenLabsAPIKeyDefaultsKey = "openClickyElevenLabsAPIKey"
     static let userElevenLabsVoiceIDDefaultsKey = "openClickyElevenLabsVoiceID"
@@ -48,14 +111,23 @@ nonisolated enum AppBundleConfiguration {
     static let userCloudTTSModelIDDefaultsKey = "openClickyCloudTTSModelID"
     static let userCloudTTSVoiceDefaultsKey = "openClickyCloudTTSVoice"
     static let userCloudTTSLanguageDefaultsKey = "openClickyCloudTTSLanguage"
+    static let userCloudTTSVoiceByLanguageKeyPrefix = "openClickyCloudTTSVoice_"
+
+    static func userCloudTTSVoiceDefaultsKey(forLanguageCode code: String) -> String {
+        let normalized = code.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return "\(userCloudTTSVoiceByLanguageKeyPrefix)\(normalized)"
+    }
     static let userCloudTTSAPIKeyDefaultsKey = "openClickyCloudTTSAPIKey"
     static let userCloudSTTBaseURLDefaultsKey = "openClickyCloudSTTBaseURL"
     static let userCloudSTTModelIDDefaultsKey = "openClickyCloudSTTModelID"
     static let userCloudSTTAPIKeyDefaultsKey = "openClickyCloudSTTAPIKey"
     static let userLocalEndpointTTSBaseURLDefaultsKey = "openClickyLocalEndpointTTSBaseURL"
     static let userLocalEndpointTTSModelIDDefaultsKey = "openClickyLocalEndpointTTSModelID"
+    static let userLocalEndpointTTSVoiceDefaultsKey = "openClickyLocalEndpointTTSVoice"
+    static let userLocalEndpointTTSAPIKeyDefaultsKey = "openClickyLocalEndpointTTSAPIKey"
     static let userLocalEndpointSTTBaseURLDefaultsKey = "openClickyLocalEndpointSTTBaseURL"
     static let userLocalEndpointSTTModelIDDefaultsKey = "openClickyLocalEndpointSTTModelID"
+    static let userLocalEndpointSTTAPIKeyDefaultsKey = "openClickyLocalEndpointSTTAPIKey"
     static let defaultLocalAudioSTTLanguage = "de"
     static let defaultLocalAudioHost = "127.0.0.1"
     static let defaultLocalAudioPort = 8010
@@ -84,9 +156,14 @@ nonisolated enum AppBundleConfiguration {
     static let userCodexAgentAPIKeyDefaultsKey = "openClickyCodexAgentAPIKey"
     static let userAssemblyAIAPIKeyDefaultsKey = "openClickyAssemblyAIAPIKey"
     static let userDeepgramAPIKeyDefaultsKey = "openClickyDeepgramAPIKey"
+    static let userTripoAPIKeyDefaultsKey = "OpenClicky.Tripo3D.APIKey"
     static let userVoiceTranscriptionProviderDefaultsKey = "openClickyVoiceTranscriptionProvider"
     static let userVoiceActivationModeDefaultsKey = "openClickyVoiceActivationMode"
     static let userWakePhraseDefaultsKey = "openClickyWakeWordPhrase"
+    static let userWakeWordSpeakingWaitSecondsDefaultsKey = "openClickyWakeWordSpeakingWaitSeconds"
+    static let defaultWakeWordSpeakingWaitSeconds: TimeInterval = 3.0
+    static let minimumWakeWordSpeakingWaitSeconds: TimeInterval = 1.0
+    static let maximumWakeWordSpeakingWaitSeconds: TimeInterval = 10.0
     static let userCameraDeviceIDDefaultsKey = "openClickyCameraDeviceID"
     static let userCameraVoiceContextEnabledDefaultsKey = "openClickyCameraVoiceContextEnabled"
     static let userAdvancedModeDefaultsKey = "openClickyAdvancedModeEnabled"
@@ -103,6 +180,7 @@ nonisolated enum AppBundleConfiguration {
     static let userAgentPlaintextProviderSyncEnabledDefaultsKey = "openClickyAgentPlaintextProviderSyncEnabled"
     static let userDesktopNotificationsEnabledDefaultsKey = "openClickyDesktopNotificationsEnabled"
     static let userAgentCompletionVoiceEnabledDefaultsKey = "openClickyAgentCompletionVoiceEnabled"
+    static let connectedCLIHarnessIDDefaultsKey = "connectedCLIHarnessID"
     static let userWidgetsEnabledDefaultsKey = "openClickyWidgetsEnabled"
     static let userWidgetsIncludeAgentTaskNamesDefaultsKey = "openClickyWidgetsIncludeAgentTaskNames"
     static let userWidgetsIncludeMemorySnippetsDefaultsKey = "openClickyWidgetsIncludeMemorySnippets"
@@ -127,7 +205,8 @@ nonisolated enum AppBundleConfiguration {
             userWidgetsIncludeMemorySnippetsDefaultsKey: true,
             userWidgetsIncludeFocusedAppContextDefaultsKey: true,
             userCircleWhileTalkingEnabledDefaultsKey: true,
-            userCircleWhileTalkingRequireClickDefaultsKey: false
+            userCircleWhileTalkingRequireClickDefaultsKey: false,
+            KlickUpdateChecker.automaticCheckDefaultsKey: true
         ])
     }
 
@@ -140,6 +219,18 @@ nonisolated enum AppBundleConfiguration {
         // enough to draw the selection. Click-and-drag only when a user
         // explicitly switched it on.
         userDefaultsBool(forKey: userCircleWhileTalkingRequireClickDefaultsKey, defaultValue: false)
+    }
+
+    static func connectedCLIHarnessID(defaults: UserDefaults = .standard) -> String? {
+        normalizedConfigurationValue(defaults.string(forKey: connectedCLIHarnessIDDefaultsKey))
+    }
+
+    static func setConnectedCLIHarnessID(_ id: String?, defaults: UserDefaults = .standard) {
+        if let normalized = normalizedConfigurationValue(id) {
+            defaults.set(normalized, forKey: connectedCLIHarnessIDDefaultsKey)
+        } else {
+            defaults.removeObject(forKey: connectedCLIHarnessIDDefaultsKey)
+        }
     }
 
     static func anthropicAPIKey() -> String? {
@@ -162,17 +253,23 @@ nonisolated enum AppBundleConfiguration {
     /// Base URL for Anthropic-compatible /v1/messages requests. Lets OpenClicky
     /// point at a compatible provider (e.g. MiniMax) instead of api.anthropic.com.
     /// Falls back to the default on anything that isn't a well-formed absolute
-    /// http(s) URL with a host, since callers build request URLs from this with
-    /// a force-unwrapped `URL(string:)!` — a malformed value must never reach them.
+    /// https URL (or http on a loopback host), since callers build request URLs
+    /// from this with a force-unwrapped `URL(string:)!` and plaintext http to a
+    /// non-loopback host would expose API keys and payloads.
     static func anthropicBaseURL() -> String {
         let configured = stringValue(
             forKey: "AnthropicBaseURL",
             environmentKeys: ["ANTHROPIC_BASE_URL"]
         ) ?? localDevelopmentEnvironmentValue(forKey: "ANTHROPIC_BASE_URL")
+        return validatedAnthropicBaseURL(configured)
+    }
 
-        guard let configured, !configured.isEmpty else { return defaultAnthropicBaseURL }
+    static func validatedAnthropicBaseURL(_ configured: String?) -> String {
+        guard let configured else { return defaultAnthropicBaseURL }
 
-        var trimmed = configured
+        var trimmed = configured.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return defaultAnthropicBaseURL }
+
         while trimmed.hasSuffix("/") {
             trimmed.removeLast()
         }
@@ -183,11 +280,27 @@ nonisolated enum AppBundleConfiguration {
               let host = components.host,
               !host.isEmpty,
               components.query == nil,
-              components.fragment == nil else {
+              components.fragment == nil,
+              components.url != nil else {
+            logger.warning("Ignoring invalid AnthropicBaseURL configuration; falling back to default HTTPS endpoint.")
+            return defaultAnthropicBaseURL
+        }
+
+        if scheme == "http", !isLoopbackHost(host) {
+            logger.warning("Rejecting insecure HTTP AnthropicBaseURL for non-loopback host \(host, privacy: .public); falling back to default HTTPS endpoint.")
             return defaultAnthropicBaseURL
         }
 
         return trimmed
+    }
+
+    private static func isLoopbackHost(_ host: String) -> Bool {
+        var normalized = host.lowercased()
+        if normalized.hasPrefix("["), normalized.hasSuffix("]"), normalized.count >= 2 {
+            normalized.removeFirst()
+            normalized.removeLast()
+        }
+        return normalized == "localhost" || normalized == "127.0.0.1" || normalized == "::1"
     }
 
     static var usesCustomAnthropicBaseURL: Bool {
@@ -241,14 +354,27 @@ nonisolated enum AppBundleConfiguration {
         userDefaultsBool(forKey: userMCPComputerUseEnabledDefaultsKey, defaultValue: false)
     }
 
-    static func mcpCuaDriverCommand() -> String? {
-        userDefaultsValue(forKey: userMCPCuaDriverCommandDefaultsKey)
-            ?? stringValue(
-                forKey: "OpenClickyCuaDriverMCPCommand",
-                environmentKeys: [CuaDriverMCPConfiguration.environmentOverrideKey]
-            )
-            ?? localDevelopmentEnvironmentValue(forKey: CuaDriverMCPConfiguration.environmentOverrideKey)
-            ?? CuaDriverMCPConfiguration.resolvedCommandPath()
+    static func mcpCuaDriverCommand(
+        bundle: Bundle = .main,
+        fileManager: FileManager = .default,
+        allowDevelopmentOverrides: Bool = defaultAllowDevelopmentOverrides
+    ) -> String? {
+        #if DEBUG
+        if allowDevelopmentOverrides,
+           let override = userDefaultsValue(forKey: userMCPCuaDriverCommandDefaultsKey)
+               ?? stringValue(
+                   forKey: "OpenClickyCuaDriverMCPCommand",
+                   environmentKeys: [CuaDriverMCPConfiguration.environmentOverrideKey]
+               )
+               ?? localDevelopmentEnvironmentValue(forKey: CuaDriverMCPConfiguration.environmentOverrideKey) {
+            return override
+        }
+        #endif
+        return CuaDriverMCPConfiguration.resolvedCommandPath(
+            fileManager: fileManager,
+            bundle: bundle,
+            allowDevelopmentOverrides: allowDevelopmentOverrides
+        )
     }
 
     static func externalInferenceProxyEnabled() -> Bool {
@@ -276,6 +402,10 @@ nonisolated enum AppBundleConfiguration {
             forKey: "OpenClickyExternalControlBridgeToken",
             environmentKeys: ["OPENCLICKY_BRIDGE_TOKEN"]
         ) ?? localDevelopmentEnvironmentValue(forKey: "OPENCLICKY_BRIDGE_TOKEN")
+    }
+
+    static func setExternalControlBridgeToken(_ token: String?) {
+        persistSecret(token ?? "", defaultsKey: userExternalControlBridgeTokenDefaultsKey)
     }
 
     static func agentPlaintextProviderSyncEnabled() -> Bool {
@@ -323,6 +453,11 @@ nonisolated enum AppBundleConfiguration {
         ) ?? localDevelopmentEnvironmentValue(forKey: "CARTESIA_API_KEY")
     }
 
+    static func tripoAPIKey() -> String? {
+        userDefaultsValue(forKey: userTripoAPIKeyDefaultsKey)
+            ?? stringValue(forKey: "TripoAPIKey", environmentKeys: ["TRIPO_API_KEY"])
+    }
+
     /// Cartesia voice ID. Defaults to one of their public neutral voices.
     /// Users override via Settings → Voice → Cartesia voice ID.
     static func cartesiaVoiceID() -> String {
@@ -359,6 +494,24 @@ nonisolated enum AppBundleConfiguration {
         userDefaultsValue(forKey: userCloudTTSLanguageDefaultsKey)
     }
 
+    static func cloudTTSVoice(forLanguageCode code: String) -> String? {
+        let normalized = code.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard LocalMLXAudioTTSClient.supportedCloudTTSLanguageCodes.contains(normalized) else {
+            return nil
+        }
+        return userDefaultsValue(forKey: userCloudTTSVoiceDefaultsKey(forLanguageCode: normalized))
+    }
+
+    static func cloudTTSVoicesByLanguageCode() -> [String: String] {
+        var result: [String: String] = [:]
+        for code in LocalMLXAudioTTSClient.supportedCloudTTSLanguageCodes {
+            if let voice = cloudTTSVoice(forLanguageCode: code) {
+                result[code] = voice
+            }
+        }
+        return result
+    }
+
     static func cloudTTSAPIKey() -> String? {
         userDefaultsValue(forKey: userCloudTTSAPIKeyDefaultsKey)
     }
@@ -383,6 +536,14 @@ nonisolated enum AppBundleConfiguration {
         userDefaultsValue(forKey: userLocalEndpointTTSModelIDDefaultsKey)
     }
 
+    static func localEndpointTTSVoice() -> String? {
+        userDefaultsValue(forKey: userLocalEndpointTTSVoiceDefaultsKey)
+    }
+
+    static func localEndpointTTSAPIKey() -> String? {
+        userDefaultsValue(forKey: userLocalEndpointTTSAPIKeyDefaultsKey)
+    }
+
     static func localEndpointSTTBaseURL() -> String? {
         userDefaultsValue(forKey: userLocalEndpointSTTBaseURLDefaultsKey)
     }
@@ -391,45 +552,173 @@ nonisolated enum AppBundleConfiguration {
         userDefaultsValue(forKey: userLocalEndpointSTTModelIDDefaultsKey)
     }
 
+    static func localEndpointSTTAPIKey() -> String? {
+        userDefaultsValue(forKey: userLocalEndpointSTTAPIKeyDefaultsKey)
+    }
+
     /// Selected playback engine — defaults to "system_voice".
     static func ttsProviderRaw() -> String {
         userDefaultsValue(forKey: userTTSProviderDefaultsKey) ?? "system_voice"
     }
 
     /// Returns any explicitly configured Python path override (before tilde expansion),
-    /// or `nil` when default virtualenv discovery should be used.
-    static func configuredLocalAudioPythonPathOverride() -> String? {
-        userDefaultsValue(forKey: userLocalAudioPythonPathDefaultsKey) ?? stringValue(
+    /// or `nil` when default discovery should be used (always `nil` in Release builds).
+    static func configuredLocalAudioPythonPathOverride(
+        allowDevelopmentOverrides: Bool = defaultAllowDevelopmentOverrides
+    ) -> String? {
+        #if DEBUG
+        guard allowDevelopmentOverrides else { return nil }
+        return userDefaultsValue(forKey: userLocalAudioPythonPathDefaultsKey) ?? stringValue(
             forKey: "LocalAudioPythonPath",
             environmentKeys: ["OPENCLICKY_LOCAL_AUDIO_PYTHON_PATH", "MLX_AUDIO_PYTHON"]
         ) ?? localDevelopmentEnvironmentValue(forKey: "OPENCLICKY_LOCAL_AUDIO_PYTHON_PATH")
+        #else
+        return nil
+        #endif
     }
 
-    /// Candidate default virtualenv Python paths in priority order (never resolving symlinks,
-    /// because Python virtualenvs rely on `argv[0]` / symlink path for `sys.prefix`).
-    static func defaultLocalAudioPythonCandidates(fileManager: FileManager = .default) -> [String] {
-        let home = fileManager.homeDirectoryForCurrentUser
-        return [
-            home.appendingPathComponent("clicky-audio/.venv/bin/python").path,
-            home.appendingPathComponent("clicky-audio/venv/bin/python").path
+    static func bundledLocalAudioPythonCandidates(bundle: Bundle = .main) -> [URL] {
+        var candidates: [URL] = []
+        let relativeSubpaths = [
+            ".venv/bin/python",
+            "venv/bin/python",
+            "bin/python",
+            "bin/python3"
         ]
+        if let runtime = bundle.url(forResource: "LocalAudioRuntime", withExtension: nil) {
+            candidates.append(contentsOf: relativeSubpaths.map {
+                runtime.appendingPathComponent($0, isDirectory: false)
+            })
+        }
+        if let resourceURL = bundle.resourceURL {
+            let runtime = resourceURL.appendingPathComponent("LocalAudioRuntime", isDirectory: true)
+            candidates.append(contentsOf: relativeSubpaths.map {
+                runtime.appendingPathComponent($0, isDirectory: false)
+            })
+        }
+        return candidates
     }
 
-    /// Default Python executable path for `mlx_audio.server`, preferring `.venv` and falling back to `venv`.
-    static func defaultLocalAudioPythonPath(fileManager: FileManager = .default) -> String {
-        let candidates = defaultLocalAudioPythonCandidates(fileManager: fileManager)
-        for candidate in candidates where fileManager.isExecutableFile(atPath: candidate) {
-            return candidate
+    static func bundledLocalAudioPythonURL(
+        bundle: Bundle = .main,
+        fileManager: FileManager = .default
+    ) -> URL? {
+        for candidate in bundledLocalAudioPythonCandidates(bundle: bundle) {
+            if let validated = validatedBundledFileURL(
+                at: candidate,
+                in: bundle,
+                requireExecutable: true,
+                fileManager: fileManager
+            ) {
+                return validated
+            }
         }
-        return candidates[0]
+        return nil
     }
 
-    /// Resolved Python executable path for `mlx_audio.server` (tilde-expanded, symlinks preserved).
-    static func localAudioPythonPath(fileManager: FileManager = .default) -> String {
-        if let override = configuredLocalAudioPythonPathOverride() {
-            return expandTildePreservingSymlinks(override, fileManager: fileManager)
+    /// Validates a candidate Python binary path for `mlx_audio.server`.
+    /// In Release builds only regular executable files residing inside `bundle`
+    /// (after symlink resolution) are accepted.
+    static func validatedLocalAudioPythonPath(
+        _ rawPath: String,
+        bundle: Bundle = .main,
+        fileManager: FileManager = .default,
+        allowDevelopmentOverrides: Bool = defaultAllowDevelopmentOverrides
+    ) -> String? {
+        let trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        #if DEBUG
+        if allowDevelopmentOverrides {
+            let expanded = expandTildePreservingSymlinks(trimmed, fileManager: fileManager)
+            guard fileManager.isExecutableFile(atPath: expanded) else { return nil }
+            return expanded
         }
-        return defaultLocalAudioPythonPath(fileManager: fileManager)
+        #endif
+        let candidateURL = URL(fileURLWithPath: trimmed, isDirectory: false)
+        return validatedBundledFileURL(
+            at: candidateURL,
+            in: bundle,
+            requireExecutable: true,
+            fileManager: fileManager
+        )?.path
+    }
+
+    /// Candidate default Python paths in priority order. Release builds only
+    /// inspect bundle-relative candidates; Debug builds additionally fall back
+    /// to `~/clicky-audio/.venv|venv/bin/python` (never resolving symlinks,
+    /// because Python virtualenvs rely on `argv[0]` / symlink path for `sys.prefix`).
+    static func defaultLocalAudioPythonCandidates(
+        bundle: Bundle = .main,
+        fileManager: FileManager = .default,
+        allowDevelopmentOverrides: Bool = defaultAllowDevelopmentOverrides
+    ) -> [String] {
+        var seen = Set<String>()
+        var candidates: [String] = []
+        for url in bundledLocalAudioPythonCandidates(bundle: bundle) {
+            let path = url.standardizedFileURL.path
+            if seen.insert(path).inserted {
+                candidates.append(path)
+            }
+        }
+        #if DEBUG
+        if allowDevelopmentOverrides {
+            let home = fileManager.homeDirectoryForCurrentUser
+            for path in [
+                home.appendingPathComponent("clicky-audio/.venv/bin/python").path,
+                home.appendingPathComponent("clicky-audio/venv/bin/python").path
+            ] where seen.insert(path).inserted {
+                candidates.append(path)
+            }
+        }
+        #endif
+        return candidates
+    }
+
+    /// Default Python executable path for `mlx_audio.server`.
+    static func defaultLocalAudioPythonPath(
+        bundle: Bundle = .main,
+        fileManager: FileManager = .default,
+        allowDevelopmentOverrides: Bool = defaultAllowDevelopmentOverrides
+    ) -> String {
+        if let bundled = bundledLocalAudioPythonURL(bundle: bundle, fileManager: fileManager) {
+            return bundled.path
+        }
+        #if DEBUG
+        if allowDevelopmentOverrides {
+            let home = fileManager.homeDirectoryForCurrentUser
+            let devCandidates = [
+                home.appendingPathComponent("clicky-audio/.venv/bin/python").path,
+                home.appendingPathComponent("clicky-audio/venv/bin/python").path
+            ]
+            for candidate in devCandidates where fileManager.isExecutableFile(atPath: candidate) {
+                return candidate
+            }
+            return devCandidates[0]
+        }
+        #endif
+        return ""
+    }
+
+    /// Resolved Python executable path for `mlx_audio.server`.
+    /// In Release builds this only resolves a validated bundle-relative binary.
+    static func localAudioPythonPath(
+        bundle: Bundle = .main,
+        fileManager: FileManager = .default,
+        allowDevelopmentOverrides: Bool = defaultAllowDevelopmentOverrides
+    ) -> String {
+        #if DEBUG
+        if allowDevelopmentOverrides {
+            if let override = configuredLocalAudioPythonPathOverride(allowDevelopmentOverrides: true) {
+                return expandTildePreservingSymlinks(override, fileManager: fileManager)
+            }
+            return defaultLocalAudioPythonPath(
+                bundle: bundle,
+                fileManager: fileManager,
+                allowDevelopmentOverrides: true
+            )
+        }
+        #endif
+        return bundledLocalAudioPythonURL(bundle: bundle, fileManager: fileManager)?.path ?? ""
     }
 
     /// Bind host for the local mlx-audio server (default `127.0.0.1`).
@@ -696,8 +985,11 @@ nonisolated enum AppBundleConfiguration {
         userCodexAgentAPIKeyDefaultsKey,
         userCloudTTSAPIKeyDefaultsKey,
         userCloudSTTAPIKeyDefaultsKey,
+        userLocalEndpointTTSAPIKeyDefaultsKey,
+        userLocalEndpointSTTAPIKeyDefaultsKey,
         userAssemblyAIAPIKeyDefaultsKey,
         userDeepgramAPIKeyDefaultsKey,
+        userTripoAPIKeyDefaultsKey,
         userExternalControlBridgeTokenDefaultsKey
     ]
 

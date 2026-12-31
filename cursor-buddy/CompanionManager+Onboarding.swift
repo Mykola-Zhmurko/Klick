@@ -23,54 +23,7 @@ extension CompanionManager {
 
     /// Onboarding video playback is disabled.
     func setupOnboardingVideo() {
-        tearDownOnboardingVideo()
         startKlickTutorialIfNeeded()
-    }
-
-    func tearDownOnboardingVideo() {
-        showOnboardingVideo = false
-        showOnboardingPrompt = false
-        onboardingPromptText = ""
-        onboardingPromptOpacity = 0.0
-        if let timeObserver = onboardingDemoTimeObserver {
-            onboardingVideoPlayer?.removeTimeObserver(timeObserver)
-            onboardingDemoTimeObserver = nil
-        }
-        onboardingVideoPlayer?.pause()
-        onboardingVideoPlayer = nil
-        if let observer = onboardingVideoEndObserver {
-            NotificationCenter.default.removeObserver(observer)
-            onboardingVideoEndObserver = nil
-        }
-    }
-
-    private func startOnboardingPromptStream() {
-        let message = "press control + option and introduce yourself"
-        onboardingPromptText = ""
-        showOnboardingPrompt = true
-        onboardingPromptOpacity = 0.0
-
-        withAnimation(.easeIn(duration: 0.4)) {
-            onboardingPromptOpacity = 1.0
-        }
-
-        Task { @MainActor [weak self] in
-            for character in message {
-                guard let self else { return }
-                self.onboardingPromptText.append(character)
-                try? await Task.sleep(nanoseconds: 30_000_000)
-            }
-
-            try? await Task.sleep(nanoseconds: 10_000_000_000)
-            guard let self, self.showOnboardingPrompt else { return }
-            withAnimation(.easeOut(duration: 0.3)) {
-                self.onboardingPromptOpacity = 0.0
-            }
-            try? await Task.sleep(nanoseconds: 350_000_000)
-            self.showOnboardingPrompt = false
-            self.onboardingPromptText = ""
-            self.startKlickTutorialIfNeeded()
-        }
     }
 
     // MARK: - Klick Live Tutorial
@@ -684,7 +637,7 @@ final class KlickDirectActionMemoryStore: @unchecked Sendable {
         let base = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? fileManager.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
         return base
-            .appendingPathComponent("OpenClicky", isDirectory: true)
+            .appendingPathComponent("Klick", isDirectory: true)
             .appendingPathComponent("direct-computer-use-shortcuts.json", isDirectory: false)
     }
 }

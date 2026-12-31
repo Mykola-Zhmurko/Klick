@@ -131,7 +131,10 @@ extension CompanionManager {
                     prewarmedScreenshotStartedAt = nil
                     screenCaptures = []
                 }
-                let cameraFrame = await captureCameraFrameForVoiceResponseIfAvailable(transcript: transcript)
+                let cameraFrame = await screenContextCoordinator.captureCameraFrameForVoiceResponseIfAvailable(transcript: transcript)
+                let captureImageBytes = screenCaptures.reduce(0) { $0 + $1.imageData.count }
+                    + (circleHandoff?.imageData.count ?? 0)
+                    + (cameraFrame?.data.count ?? 0)
                 self.markRequestStageCompleted(
                     route: "voice.response",
                     stage: "screen_capture",
@@ -145,9 +148,7 @@ extension CompanionManager {
                         "screenCount": screenCaptures.count,
                         "circleSelectAttached": circleHandoff != nil,
                         "cameraContextAttached": cameraFrame != nil,
-                        "imageBytes": screenCaptures.reduce(0) { $0 + $1.imageData.count }
-                            + (circleHandoff?.imageData.count ?? 0)
-                            + (cameraFrame?.data.count ?? 0)
+                        "imageBytes": captureImageBytes
                     ]
                 )
 
@@ -273,7 +274,7 @@ extension CompanionManager {
                     ClickyAnalytics.trackAIResponseReceived(response: spokenText)
                     self.latestVoiceResponseCard = ClickyResponseCard(
                         source: .voice,
-                        rawText: spokenText,
+                        rawText: realtimeText,
                         contextTitle: transcript
                     )
                     self.updateVoiceResponseCaption(spokenText)
@@ -410,9 +411,10 @@ extension CompanionManager {
                     userPrompt: userPromptForClaude,
                     assistantPrefill: assistantPrefillText,
                     onTextChunk: { accumulatedText in
-                        let parsedSpoken = Self.parsePointingCoordinates(from: accumulatedText).spokenText
-                        let trimmed = parsedSpoken.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !trimmed.isEmpty {
+                        let parsed = Self.parsePointingCoordinates(from: accumulatedText)
+                        let trimmedDisplay = Self.stripTrailingVisualGuidanceTagFragment(parsed.displayText)
+                            .trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !trimmedDisplay.isEmpty {
                             let now = Date()
                             if now.timeIntervalSince(lastCardPublishedAt) >= cardPublishInterval {
                                 lastCardPublishedAt = now
@@ -424,10 +426,10 @@ extension CompanionManager {
                                 if let prefill = assistantPrefillText {
                                     displayed = Self.combinedVoiceResponseText(
                                         prefill: prefill,
-                                        continuation: trimmed
+                                        continuation: trimmedDisplay
                                     )
                                 } else {
-                                    displayed = trimmed
+                                    displayed = trimmedDisplay
                                 }
                                 self.latestVoiceResponseCard = ClickyResponseCard(
                                     source: .voice,
@@ -438,17 +440,20 @@ extension CompanionManager {
                             }
                         }
 
-                        // Strip a trailing partial visual-guidance tag so we
-                        // never push "[POI", "[RECT", or "[SCRIBBLE" into TTS.
-                        let safeSpoken = Self.stripTrailingVisualGuidanceTagFragment(parsedSpoken)
+                        // Strip a trailing partial visual-guidance tag or
+                        // streaming code fragment so we never push "[POI",
+                        // "[RECT", "[SCRIBBLE", or partial backticks into TTS.
+                        let safeSpoken = Self.stripTrailingStreamingCodeFragment(
+                            Self.stripTrailingVisualGuidanceTagFragment(parsed.spokenText)
+                        )
 
-                        guard safeSpoken.hasPrefix(emittedSpokenSoFar),
-                              safeSpoken.count > emittedSpokenSoFar.count else {
-                            return
+                        if let next = Self.streamingSpokenDelta(
+                            safeSpoken: safeSpoken,
+                            emittedSoFar: emittedSpokenSoFar
+                        ) {
+                            emittedSpokenSoFar = next.nextEmitted
+                            streamingTTSSession?.appendText(next.delta)
                         }
-                        let delta = String(safeSpoken.dropFirst(emittedSpokenSoFar.count))
-                        emittedSpokenSoFar = safeSpoken
-                        streamingTTSSession?.appendText(delta)
                     }
                 )
                 // Reassemble the full utterance: filler text (already
@@ -490,10 +495,11 @@ extension CompanionManager {
 
                 // Parse the visual guidance tag from Claude's response.
                 let parseResult = Self.parsePointingCoordinates(from: fullResponseText)
+                let displayText = parseResult.displayText
                 let spokenText = parseResult.spokenText
 
                 if self.autoEscalateVoiceResponseToAgentIfNeeded(
-                    responseText: spokenText,
+                    responseText: displayText,
                     transcript: transcript,
                     source: "voice_response"
                 ) {
@@ -509,19 +515,19 @@ extension CompanionManager {
                 }
 
                 // Save this exchange to conversation history (with the point tag
-                // stripped so it doesn't confuse future context)
+                // stripped so it doesn't confuse future context, keeping code/commands)
                 self.rememberVoiceExchange(
                     userTranscript: transcript,
-                    assistantResponse: spokenText,
+                    assistantResponse: displayText,
                     reason: "voice_response"
                 )
 
                 print("🧠 Conversation history: \(self.conversationHistory.count) active exchanges")
 
-                ClickyAnalytics.trackAIResponseReceived(response: spokenText)
+                ClickyAnalytics.trackAIResponseReceived(response: displayText)
                 self.latestVoiceResponseCard = ClickyResponseCard(
                     source: .voice,
-                    rawText: spokenText,
+                    rawText: displayText,
                     contextTitle: transcript
                 )
                 // Unconditional: a caption that depends on a streaming update having
@@ -536,7 +542,7 @@ extension CompanionManager {
                         parseResult: parseResult,
                         pointedPoint: pointedPoint,
                         transcript: transcript,
-                        assistantResponse: spokenText,
+                        assistantResponse: displayText,
                         source: "voice_response",
                         timing: timing
                     )
@@ -551,7 +557,7 @@ extension CompanionManager {
                 // can actually spawn an agent. Otherwise clear any
                 // stale offer so a much-later "yes" doesn't suddenly
                 // launch unrelated work.
-                if Self.responseOffersAgentSpawn(spokenText) {
+                if Self.responseOffersAgentSpawn(displayText) {
                     self.pendingAgentOfferInstruction = transcript
                     self.pendingAgentOfferAt = Date()
                 } else {
@@ -587,11 +593,12 @@ extension CompanionManager {
                     } else {
                         continuationSpoken = spokenText
                     }
-                    if continuationSpoken.hasPrefix(emittedSpokenSoFar),
-                       continuationSpoken.count > emittedSpokenSoFar.count {
-                        let tailDelta = String(continuationSpoken.dropFirst(emittedSpokenSoFar.count))
-                        emittedSpokenSoFar = continuationSpoken
-                        streamingTTSSession?.appendText(tailDelta)
+                    if let next = Self.streamingSpokenDelta(
+                        safeSpoken: continuationSpoken,
+                        emittedSoFar: emittedSpokenSoFar
+                    ) {
+                        emittedSpokenSoFar = next.nextEmitted
+                        streamingTTSSession?.appendText(next.delta)
                     }
 
                     let ttsExecutionMethod: String = {
@@ -707,7 +714,7 @@ extension CompanionManager {
                     )
                     self.latestVoiceResponseCard = ClickyResponseCard(
                         source: .voice,
-                        rawText: spokenText,
+                        rawText: displayText,
                         contextTitle: transcript
                     )
                 }
@@ -1125,25 +1132,10 @@ extension CompanionManager {
         in capture: CompanionScreenCapture,
         applyingCalibration: Bool = true
     ) -> CGPoint {
-        let screenshotWidth = CGFloat(capture.screenshotWidthInPixels)
-        let screenshotHeight = CGFloat(capture.screenshotHeightInPixels)
-        let displayWidth = CGFloat(capture.displayWidthInPoints)
-        let displayHeight = CGFloat(capture.displayHeightInPoints)
-        let clampedX = max(0, min(point.x, screenshotWidth))
-        let clampedY = max(0, min(point.y, screenshotHeight))
-        let displayLocalX = clampedX * (displayWidth / screenshotWidth)
-        let displayLocalY = clampedY * (displayHeight / screenshotHeight)
-        let calibrationOffset = applyingCalibration
-            ? Self.visualGuidanceCalibrationOffset(for: capture.displayFrame)
-            : .zero
-        return CGPoint(
-            x: displayLocalX + capture.displayFrame.origin.x,
-            y: (displayHeight - displayLocalY) + capture.displayFrame.origin.y
-        ).applying(
-            CGAffineTransform(
-                translationX: calibrationOffset.width,
-                y: calibrationOffset.height
-            )
+        ScreenContextCoordinator.globalPoint(
+            fromScreenshotPoint: point,
+            in: capture,
+            applyingCalibration: applyingCalibration
         )
     }
 
@@ -1152,13 +1144,10 @@ extension CompanionManager {
         in capture: CompanionScreenCapture,
         applyingCalibration: Bool = true
     ) -> CGRect {
-        let origin = globalPoint(fromScreenshotPoint: rect.origin, in: capture, applyingCalibration: applyingCalibration)
-        let opposite = globalPoint(fromScreenshotPoint: CGPoint(x: rect.maxX, y: rect.maxY), in: capture, applyingCalibration: applyingCalibration)
-        return CGRect(
-            x: min(origin.x, opposite.x),
-            y: min(origin.y, opposite.y),
-            width: abs(opposite.x - origin.x),
-            height: abs(opposite.y - origin.y)
+        ScreenContextCoordinator.globalRect(
+            fromScreenshotRect: rect,
+            in: capture,
+            applyingCalibration: applyingCalibration
         )
     }
 
@@ -1221,267 +1210,115 @@ extension CompanionManager {
         onTextChunk: @MainActor @Sendable @escaping (String) -> Void,
         recordContextUsage: Bool = true
     ) async throws -> String {
-        let requestedModelID = modelID ?? selectedModel
-        let selectedVoiceResponseModel = KlickModelCatalog.isSpeechModelID(requestedModelID)
-            ? KlickModelCatalog.voiceAnalysisModel(withID: requestedModelID)
-            : KlickModelCatalog.voiceResponseModel(withID: requestedModelID)
-        applyVoiceResponseModelSettings(selectedVoiceResponseModel)
-        let contextWindow = KlickModelCatalog.resolvedContextWindowTokens(forModelID: selectedVoiceResponseModel.id)
-        if recordContextUsage {
-            let historyCharacters = conversationHistory.reduce(0) {
-                $0 + $1.userPlaceholder.count + $1.assistantResponse.count
-            }
-            let imageLabelCharacters = images.reduce(0) { $0 + $1.label.count }
-            KlickContextUsageStore.shared.ask = KlickContextUsage.estimated(
-                textCharacters: systemPrompt.count + userPrompt.count + historyCharacters + imageLabelCharacters,
-                imageCount: images.count,
-                maxTokens: contextWindow
-            )
-        }
-        // Provider-reported token counts replace the estimate once a response
-        // arrives. reportedWindow is 0 when the backend did not state a
-        // context window; the catalog value is used then.
-        let storeReportedUsage: @Sendable (_ usedTokens: Int, _ reportedWindow: Int) -> Void = { usedTokens, reportedWindow in
-            guard recordContextUsage, usedTokens > 0 else { return }
-            let maxTokens = reportedWindow > 0 ? reportedWindow : contextWindow
-            Task { @MainActor in
-                KlickContextUsageStore.shared.ask = KlickContextUsage(
-                    usedTokens: usedTokens,
-                    maxTokens: maxTokens,
-                    isEstimated: reportedWindow <= 0
-                )
-            }
-        }
-
-        switch selectedVoiceResponseModel.provider {
-        case .apple:
-            return try await AppleFoundationModelsVoiceClient.analyzeVoiceResponse(
-                images: images,
-                systemPrompt: systemPrompt,
-                conversationHistory: conversationHistory,
-                userPrompt: userPrompt,
-                expectedLanguageHint: currentUtteranceLanguageHint,
-                onTextChunk: onTextChunk
-            )
-        case .anthropic:
-            return try await analyzeClaudeResponse(
-                images: images,
-                model: selectedVoiceResponseModel.id,
-                systemPrompt: systemPrompt,
-                conversationHistory: conversationHistory,
-                userPrompt: userPrompt,
-                assistantPrefill: assistantPrefill,
-                onTextChunk: onTextChunk,
-                onUsage: storeReportedUsage
-            )
-        case .openAI:
-            // OpenAI Responses API uses a different shape — assistant
-            // prefill is not supported the same way. The system-prompt
-            // directive carries the constraint here.
-            return try await analyzeOpenAIOrCodexVoiceResponse(
-                images: images,
-                model: selectedVoiceResponseModel.id,
-                systemPrompt: systemPrompt,
-                conversationHistory: conversationHistory,
-                userPrompt: userPrompt,
-                onTextChunk: onTextChunk,
-                onUsage: storeReportedUsage
-            )
-        case .deepgram:
-            throw NSError(
-                domain: "DeepgramVoiceAgentClient",
-                code: -20,
-                userInfo: [NSLocalizedDescriptionKey: "Deepgram Voice Agent handles live microphone turns directly; text/screenshot fallback should route through a normal response model."]
-            )
-        case .codex:
-            return try await analyzeCodexVoiceResponse(
-                images: images,
-                model: selectedVoiceResponseModel.id,
-                systemPrompt: systemPrompt,
-                conversationHistory: conversationHistory,
-                userPrompt: userPrompt,
-                onTextChunk: onTextChunk,
-                onUsage: storeReportedUsage
-            )
-        }
-    }
-
-    private func analyzeClaudeResponse(
-        images: [(data: Data, label: String)],
-        model: String,
-        systemPrompt: String,
-        conversationHistory: [(userPlaceholder: String, assistantResponse: String)] = [],
-        userPrompt: String,
-        assistantPrefill: String? = nil,
-        onTextChunk: @MainActor @Sendable @escaping (String) -> Void,
-        onUsage: (@Sendable (_ usedTokens: Int, _ reportedWindow: Int) -> Void)? = nil
-    ) async throws -> String {
-        // Inference routing rule: Claude Agent SDK FIRST (uses the local
-        // Claude Code sign-in the user already pays for), direct ClaudeAPI
-        // HTTP only as fallback when the SDK is unavailable or throws.
-        // Never short-circuit to HTTP for latency or capability reasons —
-        // direct REST bills per token on the user's card.
-        print("🧠 analyzeClaudeResponse: model=\(model) sdkAvailable=\(claudeAgentSDKAPI != nil) httpKey=\(AppBundleConfiguration.anthropicAPIKey() != nil) prefill=\(assistantPrefill?.isEmpty == false)")
-        let modelOption = KlickModelCatalog.voiceResponseModel(withID: model)
-
-        if let claudeAgentSDKAPI {
-            do {
-                claudeAgentSDKAPI.model = modelOption.id
-                claudeAgentSDKAPI.maxOutputTokens = modelOption.maxOutputTokens
-                print("🧠 analyzeClaudeResponse: using Agent SDK bridge")
-                let (text, _) = try await claudeAgentSDKAPI.analyzeImageStreaming(
-                    images: images,
-                    systemPrompt: systemPrompt,
-                    conversationHistory: conversationHistory,
-                    userPrompt: userPrompt,
-                    // M16: forward prefill to the SDK (primary) path so it behaves
-                    // like the HTTP fallback below.
-                    assistantPrefill: assistantPrefill,
-                    onTextChunk: onTextChunk
-                )
-                return text
-            } catch is CancellationError {
-                // Cancellation means the user interrupted the primary SDK path;
-                // it is not an availability failure and must never trigger a
-                // paid direct-HTTP fallback.
-                throw CancellationError()
-            } catch {
-                guard AppBundleConfiguration.anthropicAPIKey() != nil else { throw error }
-                KlickMessageLogStore.shared.append(
-                    lane: "voice",
-                    direction: "error",
-                    event: "voice.response_fallback",
-                    fields: [
-                        "from": "claude_agent_sdk",
-                        "to": "anthropic_api_key",
-                        "error": error.localizedDescription
-                    ]
-                )
-                print("🔁 analyzeClaudeResponse: Agent SDK failed, falling back to direct HTTP: \(error.localizedDescription)")
-            }
-        }
-
-        if AppBundleConfiguration.anthropicAPIKey() != nil {
-            claudeAPI.model = modelOption.id
-            claudeAPI.maxOutputTokens = modelOption.maxOutputTokens
-            print("🧠 analyzeClaudeResponse: using direct HTTP streaming (ClaudeAPI fallback)")
-            let (text, _) = try await claudeAPI.analyzeImageStreaming(
-                images: images,
-                systemPrompt: systemPrompt,
-                conversationHistory: conversationHistory,
-                userPrompt: userPrompt,
-                assistantPrefill: assistantPrefill,
-                onTextChunk: onTextChunk,
-                onUsage: onUsage
-            )
-            return text
-        }
-
-        print("❌ analyzeClaudeResponse: no SDK and no HTTP key — Claude not configured")
-        throw NSError(
-            domain: "ClaudeAgentSDKAPI",
-            code: -1,
-            userInfo: [NSLocalizedDescriptionKey: "Claude is not configured. Sign in to Claude Code locally or set an Anthropic API key."]
-        )
-    }
-
-    private func analyzeOpenAIOrCodexVoiceResponse(
-        images: [(data: Data, label: String)],
-        model: String,
-        systemPrompt: String,
-        conversationHistory: [(userPlaceholder: String, assistantResponse: String)] = [],
-        userPrompt: String,
-        onTextChunk: @MainActor @Sendable @escaping (String) -> Void,
-        onUsage: (@Sendable (_ usedTokens: Int, _ reportedWindow: Int) -> Void)? = nil
-    ) async throws -> String {
-        let modelOption = KlickModelCatalog.voiceAnalysisModel(withID: model)
-        let endpoint = OpenAIEndpointResolver.resolve(modelID: modelOption.id)
-        let resolvedModelID = endpoint.modelID
-        if !KlickModelCatalog.isSpeechModelID(modelOption.id),
-           !CodexRuntimeLocator.isRuntimeAvailable() {
-            KlickMessageLogStore.shared.append(
-                lane: "computer-use",
-                direction: "internal",
-                event: "codex_runtime_missing.skipped",
-                fields: ["caller": "CompanionManager.analyzeOpenAIOrCodexVoiceResponse"]
-            )
-        } else if !KlickModelCatalog.isSpeechModelID(modelOption.id) {
-            do {
-                return try await analyzeCodexVoiceResponse(
-                    images: images,
-                    model: modelOption.id,
-                    systemPrompt: systemPrompt,
-                    conversationHistory: conversationHistory,
-                    userPrompt: userPrompt,
-                    onTextChunk: onTextChunk,
-                    onUsage: onUsage
-                )
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch {
-                guard AppBundleConfiguration.openAIAPIKey() != nil || ClickyCodexBackend.isLoopbackBaseURL(endpoint.baseURL) else { throw error }
-                KlickMessageLogStore.shared.append(
-                    lane: "voice",
-                    direction: "error",
-                    event: "voice.response_fallback",
-                    fields: [
-                        "from": "codex_voice_session",
-                        "to": "openai_api_key",
-                        "url": endpoint.responsesURL.absoluteString,
-                        "model": resolvedModelID,
-                        "codexModel": ClickyCodexBackend.resolvedModelID(
-                            for: KlickModelCatalog.codexVoiceSessionModel(withID: modelOption.id).id
-                        ),
-                        "error": error.localizedDescription
-                    ]
-                )
-            }
-        }
-
-        guard AppBundleConfiguration.openAIAPIKey() != nil || ClickyCodexBackend.isLoopbackBaseURL(endpoint.baseURL) else {
-            throw NSError(
-                domain: "OpenAIAPI",
-                code: -1,
-                userInfo: [NSLocalizedDescriptionKey: "OpenAI is not configured for this voice analysis request (url=\(endpoint.responsesURL.absoluteString), model=\(resolvedModelID))."]
-            )
-        }
-
-        openAIAPI.model = resolvedModelID
-        openAIAPI.maxOutputTokens = modelOption.maxOutputTokens
-        openAIAPI.reasoningEffort = cachedHTTPReasoningEffort(for: endpoint)
-        let (text, _) = try await openAIAPI.analyzeImageStreaming(
+        try await voiceRouter.analyzeVoiceResponse(
             images: images,
+            modelID: modelID,
             systemPrompt: systemPrompt,
             conversationHistory: conversationHistory,
             userPrompt: userPrompt,
+            assistantPrefill: assistantPrefill,
             onTextChunk: onTextChunk,
-            onUsage: onUsage
+            recordContextUsage: recordContextUsage
         )
-        return text
     }
 
-    private func analyzeCodexVoiceResponse(
-        images: [(data: Data, label: String)],
-        model: String,
-        systemPrompt: String,
-        conversationHistory: [(userPlaceholder: String, assistantResponse: String)] = [],
-        userPrompt: String,
-        onTextChunk: @MainActor @Sendable @escaping (String) -> Void,
-        onUsage: (@Sendable (_ usedTokens: Int, _ reportedWindow: Int) -> Void)? = nil
-    ) async throws -> String {
-        let modelOption = KlickModelCatalog.codexVoiceSessionModel(withID: model)
-        codexVoiceSession.model = ClickyCodexBackend.resolvedModelID(for: modelOption.id)
-        let (text, _) = try await codexVoiceSession.analyzeImageStreaming(
-            images: images,
-            systemPrompt: systemPrompt,
-            conversationHistory: conversationHistory,
-            userPrompt: userPrompt,
-            onTextChunk: onTextChunk
-        )
-        if let reported = codexVoiceSession.latestTokenUsage {
-            onUsage?(reported.usedTokens, reported.windowTokens)
+    /// Fire-and-forget post-turn extraction of durable memory facts from a completed
+    /// voice/realtime exchange. Calls `analyzeVoiceResponse` directly so it never
+    /// triggers UI/TTS side effects or re-enters `rememberVoiceExchange`.
+    func schedulePersistentMemoryExtraction(userText: String, assistantText: String) {
+        let trimmedUser = userText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedAssistant = assistantText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmedUser.count >= 30, !trimmedAssistant.isEmpty else { return }
+
+        let limits = voicePromptContextLimits()
+        let existingMemory = codexHomeManager.persistentMemoryContext(maxCharacters: limits.memoryCharacters)
+        let existingMemoryBlock = existingMemory.isEmpty ? "(empty)" : existingMemory
+
+        let extractionSystemPrompt = """
+        You extract durable memory facts from one user/assistant exchange.
+        Reply with up to 3 lines, each formatted as:
+        - <one short standalone durable fact: stable user preference, project fact, convention or decided detail>
+        Reply with exactly NONE if nothing qualifies.
+        Never include task progress, commands, temporary values, dates, timestamps or conversation summaries.
+        If a fact is already in EXISTING MEMORY below, omit it.
+
+        EXISTING MEMORY:
+        \(existingMemoryBlock)
+        """
+        let exchangePrompt = """
+        User: \(trimmedUser)
+        Assistant: \(trimmedAssistant)
+        """
+
+        Task.detached(priority: .utility) { [weak self] in
+            guard let self else { return }
+            guard let rawResult = try? await self.runPersistentMemoryExtractionCall(
+                systemPrompt: extractionSystemPrompt,
+                userPrompt: exchangePrompt
+            ) else {
+                return
+            }
+            let facts = Self.parseExtractedMemoryFacts(from: rawResult)
+            guard !facts.isEmpty else { return }
+
+            await MainActor.run {
+                var appendedCount = 0
+                for fact in facts {
+                    if (try? self.codexHomeManager.appendPersistentMemoryFact(fact)) == true {
+                        appendedCount += 1
+                    }
+                }
+                if appendedCount > 0 {
+                    KlickMessageLogStore.shared.append(
+                        lane: "memory",
+                        direction: "internal",
+                        event: "persistent_memory.auto_fact",
+                        fields: ["count": appendedCount]
+                    )
+                }
+            }
         }
-        return text
+    }
+
+    private func runPersistentMemoryExtractionCall(
+        systemPrompt: String,
+        userPrompt: String
+    ) async throws -> String {
+        var latestChunk = ""
+        let returned = try await analyzeVoiceResponse(
+            images: [],
+            systemPrompt: systemPrompt,
+            conversationHistory: [],
+            userPrompt: userPrompt,
+            onTextChunk: { chunk in
+                latestChunk = chunk
+            },
+            recordContextUsage: false
+        )
+        let trimmedReturned = returned.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmedReturned.isEmpty ? latestChunk : trimmedReturned
+    }
+
+    nonisolated static func parseExtractedMemoryFacts(from response: String) -> [String] {
+        let trimmed = response.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.caseInsensitiveCompare("NONE") != .orderedSame else {
+            return []
+        }
+
+        var facts: [String] = []
+        for rawLine in trimmed.components(separatedBy: .newlines) {
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard line.hasPrefix("- ") else { continue }
+            let fact = String(line.dropFirst(2)).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !fact.isEmpty, fact.caseInsensitiveCompare("NONE") != .orderedSame else {
+                continue
+            }
+            facts.append(fact)
+            if facts.count >= 3 {
+                break
+            }
+        }
+        return facts
     }
 
     private static func shouldUsePreResponseFiller(
@@ -1544,258 +1381,26 @@ extension CompanionManager {
         }
     }
 
-    private static let visualFollowUpHistoryDepth = 3
-
     static func shouldAttachScreenContext(
         to transcript: String,
         recentConversationHistory: [(userPlaceholder: String, assistantResponse: String)] = []
     ) -> Bool {
-        let normalized = transcript
-            .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
-            .lowercased()
-        let commandText = SpokenText.normalizedSpokenCommandText(transcript)
-
-        if shouldForceAgentClipboardSelection(for: transcript) {
-            return true
-        }
-
-        if isVisualGuidanceDrawingRequest(normalized: normalized, commandText: commandText) {
-            return true
-        }
-
-        let explicitVisualPhrases = [
-            "my screen", "the screen", "on screen", "on the screen", "this screen",
-            "start screen calibration", "begin screen calibration", "run screen calibration",
-            "enter calibration mode", "calibration mode",
-            "calibrate the screen", "calibrate screen", "calibrate this display",
-            "calibrate our screens", "calibrate screens", "calibrate display",
-            "screen calibration", "calibration anchor",
-            "what am i looking", "what's on", "what is on", "what do you see",
-            "look at", "take a look", "can you see", "do you see",
-            "this window", "that window", "current window", "active window",
-            "this app", "that app", "this page", "that page", "this button", "that button",
-            "this field", "that field", "this menu", "that menu",
-            "where is", "where's", "point to", "show me where", "highlight",
-            "draw around", "draw round", "circle around", "circle round", "rectangle around",
-            "rectangle round", "box around", "box round", "outline", "scribble", "trace",
-            "selection around", "shape around", "shapes around", "logo",
-            "layout", "spacing", "padding", "margin", "margins", "green symbol",
-            "green mark",
-            "click", "press", "select", "open this", "open that",
-            "meinen bildschirm", "den bildschirm", "auf dem bildschirm", "dieser bildschirm",
-            "diese seite", "dieses fenster", "diesem fenster", "dieses feld",
-            "dieses menü", "diesen knopf", "was siehst du", "siehst du",
-            "schau dir", "schau mal", "zeig mir wo", "wo finde ich",
-            "wo ist der", "wo ist die", "wo ist das", "markiere",
-            "umkreise", "rahmen um", "rechteck um", "pfeil auf",
-            "на экране", "мой экран", "этот экран", "это окно",
-            "это поле", "это меню", "эта кнопка", "где находится",
-            "где найти", "покажи где", "что ты видишь", "ты видишь",
-            "обведи", "выдели", "стрелку на",
-            "на екрані", "мій екран", "це вікно", "це поле",
-            "це меню", "ця кнопка", "де знаходиться", "де знайти",
-            "покажи де", "що ти бачиш", "ти бачиш", "обведи", "виділи"
-        ]
-        if explicitVisualPhrases.contains(where: { normalized.contains($0) || commandText.contains($0) }) {
-            return true
-        }
-
-        let visualTokens: Set<String> = [
-            "screen", "window", "button", "field", "menu", "dialog", "popup",
-            "page", "tab", "cursor", "visible", "shown", "displayed", "image",
-            "screenshot", "icon", "link", "sidebar", "toolbar", "dock", "logo",
-            "layout", "spacing", "padding", "margin", "margins", "size", "sized",
-            "highlight", "rectangle", "rectangles", "circle", "circles",
-            "shape", "shapes", "box", "outline", "scribble", "scribbles", "trace",
-            "left", "right", "top", "bottom", "symbol", "green", "calibrate", "calibration",
-            "bildschirm", "fenster", "menü", "schaltfläche", "seite",
-            "экран", "окно", "меню", "кнопка", "страница",
-            "екран", "вікно", "сторінка"
-        ]
-        let tokens = commandText.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
-        if tokens.contains(where: { visualTokens.contains($0) }) { return true }
-
-        let visualFollowUps: Set<String> = [
-            "how about now",
-            "what about now",
-            "try again",
-            "check again",
-            "look again",
-            "can you try again",
-            "can you check again",
-            "can you look again"
-        ]
-        if visualFollowUps.contains(commandText),
-           recentConversationHistory
-           .suffix(visualFollowUpHistoryDepth)
-           .contains(where: { turn in
-               let recentText = "\(turn.userPlaceholder) \(turn.assistantResponse)"
-                   .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
-                   .lowercased()
-               return explicitVisualPhrases.contains(where: recentText.contains)
-                   || recentText
-                   .split(whereSeparator: { !$0.isLetter && !$0.isNumber })
-                   .contains(where: { visualTokens.contains(String($0)) })
-           }) {
-            return true
-        }
-
-        return false
+        ScreenContextCoordinator.shouldAttachScreenContext(
+            to: transcript,
+            recentConversationHistory: recentConversationHistory
+        )
     }
 
     static func isScreenCalibrationRequest(_ transcript: String) -> Bool {
-        let normalized = transcript
-            .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
-            .lowercased()
-        let commandText = SpokenText.normalizedSpokenCommandText(transcript)
-        let calibrationPhrases = [
-            "start screen calibration", "begin screen calibration", "run screen calibration",
-            "enter calibration mode", "calibration mode",
-            "calibrate the screen", "calibrate screen", "calibrate this display",
-            "calibrate our screens", "calibrate screens", "calibrate display",
-            "screen calibration", "calibration anchor"
-        ]
-        return calibrationPhrases.contains { normalized.contains($0) || commandText.contains($0) }
-    }
-
-    private static func isVisualGuidanceDrawingRequest(normalized: String, commandText: String) -> Bool {
-        let visualDrawPatterns = [
-            #"\b(?:draw|put|place|add|show|make)\s+(?:a\s+|an\s+|the\s+)?(?:rectangle|rect|box|circle|oval|ring|outline|shape)\s+(?:around|round|over|on|onto)\b"#,
-            #"\b(?:circle|box|outline|mark|highlight)\s+(?:the\s+|this\s+|that\s+|a\s+|an\s+)?[a-z0-9][a-z0-9\s-]{0,80}\b"#,
-            #"\b(?:draw|trace|scribble)\s+(?:around|round|over|on|onto)\b"#
-        ]
-
-        for text in [normalized, commandText] {
-            for pattern in visualDrawPatterns {
-                if text.range(of: pattern, options: .regularExpression) != nil {
-                    return true
-                }
-            }
-        }
-
-        return false
-    }
-
-    private static func shouldAttachCameraContext(to transcript: String) -> Bool {
-        let normalized = transcript
-            .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
-            .lowercased()
-        let commandText = SpokenText.normalizedSpokenCommandText(transcript)
-        let cameraTokens: Set<String> = ["camera", "webcam", "cam"]
-        let normalizedTokens = normalized.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
-        let commandTokens = commandText.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
-        if normalizedTokens.contains(where: { cameraTokens.contains($0) })
-            || commandTokens.contains(where: { cameraTokens.contains($0) }) {
-            return true
-        }
-        let cameraPhrases = [
-            "through the camera", "from the camera",
-            "what am i holding", "what is this object", "what's this object",
-            "what is in my hand", "what's in my hand", "on my desk", "behind me",
-            "in the room", "in front of me", "scan this", "read this label",
-            "look at this item", "identify this", "identify that", "what product is this"
-        ]
-        return cameraPhrases.contains { normalized.contains($0) || commandText.contains($0) }
-    }
-
-    private func captureCameraFrameForVoiceResponseIfAvailable(transcript: String) async -> KlickCameraFrame? {
-        let userEnabledCameraContext = UserDefaults.standard.bool(forKey: AppBundleConfiguration.userCameraVoiceContextEnabledDefaultsKey)
-        let explicitCameraRequest = Self.shouldAttachCameraContext(to: transcript)
-        guard userEnabledCameraContext || explicitCameraRequest else { return nil }
-
-        // Check authorization status directly without instantiating
-        // KlickCameraCaptureController.shared so normal voice turns never
-        // trigger camera discovery or a camera permission prompt.
-        let authorizationStatus = AVCaptureDevice.authorizationStatus(for: .video)
-        if !explicitCameraRequest && authorizationStatus != .authorized {
-            KlickMessageLogStore.shared.append(
-                lane: "voice",
-                direction: "error",
-                event: "voice.camera_context_unavailable",
-                fields: [
-                    "error": "Camera permission is not authorized for passive voice camera context.",
-                    "authorizationStatus": KlickCameraCaptureController.authorizationStatusDescription(authorizationStatus),
-                    "userEnabledCameraContext": userEnabledCameraContext,
-                    "explicitCameraRequest": explicitCameraRequest
-                ]
-            )
-            return nil
-        }
-
-        if explicitCameraRequest && (authorizationStatus == .denied || authorizationStatus == .restricted) {
-            KlickMessageLogStore.shared.append(
-                lane: "voice",
-                direction: "error",
-                event: "voice.camera_context_unavailable",
-                fields: [
-                    "error": KlickCameraCaptureController.permissionErrorMessage(for: authorizationStatus),
-                    "authorizationStatus": KlickCameraCaptureController.authorizationStatusDescription(authorizationStatus),
-                    "userEnabledCameraContext": userEnabledCameraContext,
-                    "explicitCameraRequest": explicitCameraRequest
-                ]
-            )
-            return nil
-        }
-
-        do {
-            return try await KlickCameraCaptureController.shared.captureJPEGFrame(labelPrefix: "camera context")
-        } catch {
-            KlickMessageLogStore.shared.append(
-                lane: "voice",
-                direction: "error",
-                event: "voice.camera_context_unavailable",
-                fields: [
-                    "error": error.localizedDescription,
-                    "authorizationStatus": KlickCameraCaptureController.authorizationStatusDescription(),
-                    "userEnabledCameraContext": userEnabledCameraContext,
-                    "explicitCameraRequest": explicitCameraRequest
-                ]
-            )
-            return nil
-        }
+        ScreenContextCoordinator.isScreenCalibrationRequest(transcript)
     }
 
     func captureAllScreensForVoiceResponseIfAvailable() async throws -> [CompanionScreenCapture] {
-        // Prefer the prewarmed capture started at keyDown if it's fresh.
-        // Otherwise fall back to a synchronous capture so the AI still
-        // gets a screenshot when the prewarm path was skipped (e.g. text
-        // input, programmatic transcript).
-        if let prewarmed = prewarmedScreenshotTask,
-           let startedAt = prewarmedScreenshotStartedAt,
-           Date().timeIntervalSince(startedAt) <= Self.prewarmedScreenshotMaxAge {
-            prewarmedScreenshotTask = nil
-            prewarmedScreenshotStartedAt = nil
-            do {
-                return try await prewarmed.value
-            } catch {
-                print("⚠️ Prewarmed screenshot failed, falling back to fresh capture: \(error)")
-                return try await CompanionScreenCaptureUtility.captureAllScreensAsJPEG()
-            }
-        }
-
-        // Stale or missing prewarm — discard and capture fresh.
-        prewarmedScreenshotTask?.cancel()
-        prewarmedScreenshotTask = nil
-        prewarmedScreenshotStartedAt = nil
-        return try await CompanionScreenCaptureUtility.captureAllScreensAsJPEG()
+        try await screenContextCoordinator.captureAllScreensForVoiceResponseIfAvailable()
     }
 
-    /// Starts capturing a screenshot in parallel with audio recording.
-    /// Called from `.pressed` so the JPEG-encoded captures are usually
-    /// ready by the time the user releases the key. No-op when screen
-    /// recording permission is missing — the response path falls back
-    /// to text-only in that case.
     func startPrewarmedScreenshotCaptureIfPossible() {
-        guard hasScreenContentPermission else { return }
-
-        // Cancel any stale capture from a prior press that never landed
-        // (e.g. user pressed and released without speaking).
-        prewarmedScreenshotTask?.cancel()
-
-        prewarmedScreenshotStartedAt = Date()
-        prewarmedScreenshotTask = Task.detached(priority: .userInitiated) {
-            try await CompanionScreenCaptureUtility.captureAllScreensAsJPEG()
-        }
+        screenContextCoordinator.startPrewarmedScreenshotCaptureIfPossible()
     }
 
     func analyzeComputerUsePointingResponse(
@@ -1805,151 +1410,23 @@ extension CompanionManager {
         userPrompt: String,
         onTextChunk: @MainActor @Sendable @escaping (String) -> Void
     ) async throws -> String {
-        let selectedPointingModel = KlickModelCatalog.computerUseModel(withID: selectedComputerUseModel)
-        let resolver = Self.computerUsePointingResolver(
-            selectedVoiceModelID: selectedModel,
-            selectedComputerUseModelID: selectedComputerUseModel
+        try await voiceRouter.analyzeComputerUsePointingResponse(
+            image: image,
+            capture: capture,
+            systemPrompt: systemPrompt,
+            userPrompt: userPrompt,
+            onTextChunk: onTextChunk
         )
-
-        switch resolver {
-        case .openAIRealtime:
-            let text = try await openAIRealtimeSpeechClient.analyzeImageResponse(
-                images: [image],
-                modelID: selectedPointingModel.id,
-                systemPrompt: systemPrompt,
-                userPrompt: userPrompt,
-                onTextChunk: onTextChunk
-            )
-            return text
-        case .anthropicAPI:
-            return try await analyzeClaudeResponse(
-                images: [image],
-                model: selectedPointingModel.id,
-                systemPrompt: systemPrompt,
-                userPrompt: userPrompt,
-                onTextChunk: onTextChunk
-            )
-        case .codexCLI:
-            guard CodexRuntimeLocator.isRuntimeAvailable() else {
-                KlickMessageLogStore.shared.append(
-                    lane: "computer-use",
-                    direction: "internal",
-                    event: "codex_runtime_missing.skipped",
-                    fields: ["caller": "CompanionManager.analyzeComputerUsePointingResponse"]
-                )
-                return ""
-            }
-            let fallbackToOpenAI: @MainActor (String, Error?) async throws -> String? = { reason, error in
-                guard OpenAIEndpointResolver.usesCustomBaseURL() || AppBundleConfiguration.openAIAPIKey() != nil else {
-                    return nil
-                }
-                let endpoint = OpenAIEndpointResolver.resolve(modelID: selectedPointingModel.id)
-                var fields: [String: Any] = [
-                    "reason": reason,
-                    "model": selectedPointingModel.id,
-                    "resolvedModel": endpoint.modelID
-                ]
-                if let error {
-                    fields["error"] = error.localizedDescription
-                }
-                KlickMessageLogStore.shared.append(
-                    lane: "computer-use",
-                    direction: "internal",
-                    event: "native_cua.pointing.codex_fallback",
-                    fields: fields
-                )
-                self.openAIAPI.model = endpoint.modelID
-                self.openAIAPI.reasoningEffort = self.cachedHTTPReasoningEffort(for: endpoint)
-                let (text, _) = try await self.openAIAPI.analyzeImage(
-                    images: [image],
-                    systemPrompt: systemPrompt,
-                    userPrompt: userPrompt
-                )
-                onTextChunk(text)
-                return text
-            }
-            let detector = CodexPointDetector(model: ClickyCodexBackend.resolvedModelID(for: selectedPointingModel.id))
-            let text: String
-            do {
-                text = try await detector.detectPointTag(
-                    screenshotData: image.data,
-                    screenshotLabel: image.label,
-                    userQuestion: userPrompt,
-                    systemPrompt: systemPrompt,
-                    displayWidthInPixels: capture.screenshotWidthInPixels,
-                    displayHeightInPixels: capture.screenshotHeightInPixels
-                )
-            } catch {
-                if let fallbackText = try? await fallbackToOpenAI("error", error) {
-                    return fallbackText
-                }
-                throw error
-            }
-            if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                if let fallbackText = try? await fallbackToOpenAI("empty_response", nil) {
-                    return fallbackText
-                }
-            } else if !text.contains("[POINT:") && !text.contains("[REF:") {
-                if let fallbackText = try? await fallbackToOpenAI("no_tag", nil) {
-                    return fallbackText
-                }
-            }
-            onTextChunk(text)
-            return text
-        case .openAIResponses:
-            let pointingEndpoint = OpenAIEndpointResolver.resolve(modelID: selectedPointingModel.id)
-            KlickMessageLogStore.shared.append(
-                lane: "computer-use",
-                direction: "outgoing",
-                event: "native_cua.pointing.openai_request",
-                fields: [
-                    "model": selectedPointingModel.id,
-                    "resolvedModel": pointingEndpoint.modelID,
-                    "codexRuntimeAvailable": CodexRuntimeLocator.isRuntimeAvailable()
-                ]
-            )
-            openAIAPI.model = pointingEndpoint.modelID
-            openAIAPI.reasoningEffort = cachedHTTPReasoningEffort(for: pointingEndpoint)
-            let (text, _) = try await openAIAPI.analyzeImage(
-                images: [image],
-                systemPrompt: systemPrompt,
-                userPrompt: userPrompt
-            )
-            onTextChunk(text)
-            return text
-        case .unsupported:
-            throw NSError(
-                domain: "OpenClickyComputerUsePointing",
-                code: -21,
-                userInfo: [NSLocalizedDescriptionKey: "\(selectedPointingModel.id) is not a supported pointing model."]
-            )
-        }
     }
 
     static func computerUsePointingResolver(
-        selectedVoiceModelID _: String,
+        selectedVoiceModelID: String,
         selectedComputerUseModelID: String
     ) -> KlickComputerUsePointingResolver {
-        let pointingModel = KlickModelCatalog.computerUseModel(withID: selectedComputerUseModelID)
-        if pointingModel.provider == .openAI,
-           KlickModelCatalog.isSpeechModelID(pointingModel.id) {
-            return OpenAIEndpointResolver.usesCustomBaseURL() ? .openAIResponses : .openAIRealtime
-        }
-
-        switch pointingModel.provider {
-        case .anthropic:
-            return .anthropicAPI
-        case .codex:
-            if !CodexRuntimeLocator.isRuntimeAvailable(),
-               OpenAIEndpointResolver.usesCustomBaseURL() || AppBundleConfiguration.openAIAPIKey() != nil {
-                return .openAIResponses
-            }
-            return .codexCLI
-        case .openAI:
-            return .openAIResponses
-        case .apple, .deepgram:
-            return .unsupported
-        }
+        VoiceRouter.computerUsePointingResolver(
+            selectedVoiceModelID: selectedVoiceModelID,
+            selectedComputerUseModelID: selectedComputerUseModelID
+        )
     }
 
     static let nativeClickPointingSystemPrompt = """

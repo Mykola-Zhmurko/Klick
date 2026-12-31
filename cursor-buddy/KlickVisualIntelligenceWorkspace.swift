@@ -1045,9 +1045,13 @@ final class KlickMeetingNotesController: ObservableObject {
         return folder
     }
 
-    private static func timestampForFilename() -> String {
+    private static let filenameDateFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd-HH-mm-ss"
-        return formatter.string(from: Date())
+        return formatter
+    }()
+
+    private static func timestampForFilename() -> String {
+        filenameDateFormatter.string(from: Date())
     }
 }

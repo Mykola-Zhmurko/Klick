@@ -15,8 +15,8 @@ function moduleSearchPaths() {
     .filter(Boolean);
   return [
     new URL(".", import.meta.url).pathname,
-    process.cwd(),
-    ...explicit
+    ...explicit,
+    process.cwd()
   ];
 }
 
@@ -110,6 +110,13 @@ function userMessageFromCommand(command) {
   }
 
   content.push({ type: "text", text: command.prompt || "" });
+
+  if (typeof command.assistantPrefill === "string" && command.assistantPrefill.trim()) {
+    content.push({
+      type: "text",
+      text: `Your spoken reply has already started with: "${command.assistantPrefill.trim()}". Output only the direct continuation immediately following those words without repeating them.`
+    });
+  }
 
   return {
     type: "user",
@@ -224,7 +231,13 @@ try {
   }
 
   emit({ type: "ready", sdkPath });
-  const allowDangerousPermissions = booleanFromEnv("OPENCLICKY_CLAUDE_ALLOW_DANGEROUS_PERMISSIONS");
+
+  const childEnv = {
+    ...process.env,
+    CLAUDE_AGENT_SDK_CLIENT_APP: "openclicky/1.0"
+  };
+  delete childEnv.OPENCLICKY_CLAUDE_ALLOW_DANGEROUS_PERMISSIONS;
+  delete childEnv.NODE_OPTIONS;
 
   const options = {
     model: process.env.OPENCLICKY_CLAUDE_MODEL || "sonnet-5",
@@ -232,27 +245,38 @@ try {
     cwd: process.env.OPENCLICKY_CLAUDE_CWD || process.cwd(),
     systemPrompt: process.env.OPENCLICKY_CLAUDE_SYSTEM_PROMPT || "You are Klick.",
     pathToClaudeCodeExecutable: process.env.OPENCLICKY_CLAUDE_EXECUTABLE,
-    // Auto-approve the read-only web tools so the voice lane can answer
-    // live/current questions inline (weather, prices, news) instead of
-    // handing every factual turn to a background agent. allowedTools only
-    // auto-approves these; all other tools (Bash/Read/Write/Edit/...) still
-    // fall through to permissionMode and stay blocked on a voice turn.
+    // Auto-approve only read-only web tools so the voice lane can answer
+    // live/current questions inline (weather, prices, news). Combine with
+    // permissionMode: "dontAsk" and an explicit disallowedTools list so shell,
+    // filesystem, and subagent tools are hard-blocked and any unapproved tool
+    // call is denied immediately instead of prompting or bypassing.
     allowedTools: ["WebSearch", "WebFetch"],
-    permissionMode: allowDangerousPermissions ? "bypassPermissions" : "default",
-    allowDangerouslySkipPermissions: allowDangerousPermissions,
-    dangerouslyDisableSandbox: allowDangerousPermissions,
+    disallowedTools: [
+      "Bash",
+      "Read",
+      "Write",
+      "Edit",
+      "MultiEdit",
+      "NotebookEdit",
+      "Glob",
+      "Grep",
+      "LS",
+      "Agent",
+      "Task",
+      "TodoWrite"
+    ],
+    permissionMode: "dontAsk",
+    allowDangerouslySkipPermissions: false,
+    dangerouslyDisableSandbox: false,
     sandbox: {
-      enabled: !allowDangerousPermissions,
-      allowUnsandboxedCommands: allowDangerousPermissions
+      enabled: true,
+      allowUnsandboxedCommands: false
     },
     includePartialMessages: true,
     includeHookEvents: false,
     persistSession: false,
     settingSources: [],
-    env: {
-      ...process.env,
-      CLAUDE_AGENT_SDK_CLIENT_APP: "openclicky/1.0"
-    }
+    env: childEnv
   };
 
   const stream = query({

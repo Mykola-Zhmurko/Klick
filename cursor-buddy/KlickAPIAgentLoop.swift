@@ -35,6 +35,11 @@ nonisolated struct KlickAPIAgentToolCall {
     let arguments: String
 }
 
+nonisolated struct KlickAPIAgentConfirmationRequirement: Equatable {
+    let actionKey: String
+    let question: String
+}
+
 nonisolated struct KlickAPIAgentToolResult {
     let text: String
     let isError: Bool
@@ -53,7 +58,22 @@ struct KlickAPIAgentTool {
     let name: String
     let description: String
     let parameters: [String: Any]
+    let confirmationRequirement: (@MainActor ([String: Any]) -> KlickAPIAgentConfirmationRequirement?)?
     let handler: @MainActor ([String: Any]) async -> KlickAPIAgentToolResult
+
+    init(
+        name: String,
+        description: String,
+        parameters: [String: Any],
+        confirmationRequirement: (@MainActor ([String: Any]) -> KlickAPIAgentConfirmationRequirement?)? = nil,
+        handler: @escaping @MainActor ([String: Any]) async -> KlickAPIAgentToolResult
+    ) {
+        self.name = name
+        self.description = description
+        self.parameters = parameters
+        self.confirmationRequirement = confirmationRequirement
+        self.handler = handler
+    }
 }
 
 @MainActor
@@ -67,10 +87,16 @@ final class KlickAPIAgentLoop {
         case stepLimit
     }
 
-    private nonisolated struct ToolResultItem {
+    nonisolated struct ToolResultItem {
         let callID: String
         let text: String
         let isError: Bool
+    }
+
+    enum BatchOutcome {
+        case continueLoop([ToolResultItem])
+        case finished(summary: String, results: [ToolResultItem])
+        case cancelled
     }
 
     private nonisolated enum ConversationTurn {
@@ -96,7 +122,9 @@ final class KlickAPIAgentLoop {
         systemPrompt: String,
         api: KlickAPIAgentLoopAPI,
         tools: [KlickAPIAgentTool],
-        reasoningEffort: String?
+        reasoningEffort: String?,
+        confirmedActionKey: String? = nil,
+        onConfirmationRequired: (@MainActor (KlickAPIAgentConfirmationRequirement) -> Void)? = nil
     ) async -> Outcome {
         if cancelRequested { return .cancelled }
         if isRunning { return .failed("a Klick agent run is already active") }
@@ -117,6 +145,7 @@ final class KlickAPIAgentLoop {
         for tool in tools {
             handlers[tool.name] = tool
         }
+        var remainingConfirmationKey = confirmedActionKey
 
         KlickMessageLogStore.shared.append(
             lane: "agent",
@@ -218,65 +247,29 @@ final class KlickAPIAgentLoop {
 
             turns.append(.assistant(text: assistantText, toolCalls: toolCalls, reasoningContent: reasoningContent))
 
-            var stepToolResults: [ToolResultItem] = []
-            for toolCall in toolCalls {
-                if cancelRequested { return .cancelled }
-
-                let arguments = Self.parseArguments(toolCall.arguments)
-
-                if toolCall.name == "done" {
-                    let summary = (arguments["summary"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                    let finalSummary = summary.isEmpty ? (assistantText.isEmpty ? "done." : assistantText) : summary
-                    stepToolResults.append(ToolResultItem(callID: toolCall.id, text: "Done.", isError: false))
-                    turns.append(.toolResults(stepToolResults))
-                    KlickMessageLogStore.shared.append(
-                        lane: "agent",
-                        direction: "outgoing",
-                        event: "api_agent_loop.finished",
-                        fields: ["step": step, "summary": finalSummary, "toolCalls": toolCalls.count, "batchSize": toolCalls.count]
-                    )
-                    return .finished(summary: finalSummary)
-                }
-
-                guard let tool = handlers[toolCall.name] else {
-                    KlickMessageLogStore.shared.append(
-                        lane: "agent",
-                        direction: "error",
-                        event: "api_agent_loop.tool",
-                        fields: ["step": step, "tool": toolCall.name, "isError": true, "error": "unknown tool"]
-                    )
-                    stepToolResults.append(
-                        ToolResultItem(callID: toolCall.id, text: "error: unknown tool \(toolCall.name)", isError: true)
-                    )
-                    continue
-                }
-
-                let result = await tool.handler(arguments)
+            let batchOutcome = await executeToolBatch(
+                toolCalls,
+                assistantText: assistantText,
+                handlers: handlers,
+                remainingConfirmationKey: &remainingConfirmationKey,
+                onConfirmationRequired: onConfirmationRequired,
+                step: step
+            )
+            switch batchOutcome {
+            case .cancelled:
+                return .cancelled
+            case .finished(let finalSummary, let stepToolResults):
+                turns.append(.toolResults(stepToolResults))
                 KlickMessageLogStore.shared.append(
                     lane: "agent",
-                    direction: result.isError ? "error" : "outgoing",
-                    event: "api_agent_loop.tool",
-                    fields: [
-                        "step": step,
-                        "tool": toolCall.name,
-                        "isError": result.isError,
-                        "resultPreview": String(result.text.prefix(300))
-                    ]
+                    direction: "outgoing",
+                    event: "api_agent_loop.finished",
+                    fields: ["step": step, "summary": finalSummary, "toolCalls": toolCalls.count, "batchSize": toolCalls.count]
                 )
-                if cancelRequested {
-                    KlickMessageLogStore.shared.append(
-                        lane: "agent",
-                        direction: "internal",
-                        event: "api_agent_loop.cancelled",
-                        fields: ["step": step]
-                    )
-                    return .cancelled
-                }
-                stepToolResults.append(
-                    ToolResultItem(callID: toolCall.id, text: result.text, isError: result.isError)
-                )
+                return .finished(summary: finalSummary)
+            case .continueLoop(let stepToolResults):
+                turns.append(.toolResults(stepToolResults))
             }
-            turns.append(.toolResults(stepToolResults))
         }
 
         KlickMessageLogStore.shared.append(
@@ -286,6 +279,135 @@ final class KlickAPIAgentLoop {
             fields: ["stepLimit": Self.maxSteps]
         )
         return .stepLimit
+    }
+
+    func executeToolBatch(
+        _ toolCalls: [KlickAPIAgentToolCall],
+        assistantText: String,
+        handlers: [String: KlickAPIAgentTool],
+        remainingConfirmationKey: inout String?,
+        onConfirmationRequired: (@MainActor (KlickAPIAgentConfirmationRequirement) -> Void)?,
+        step: Int
+    ) async -> BatchOutcome {
+        var stepToolResults: [ToolResultItem] = []
+
+        // If `confirm` appears anywhere in a batch, execute only `confirm` and
+        // pause immediately so sibling tool calls cannot run before user approval.
+        if let confirmCall = toolCalls.first(where: { $0.name == "confirm" }) {
+            if cancelRequested { return .cancelled }
+            let arguments = Self.parseArguments(confirmCall.arguments)
+            let question = (arguments["question"] as? String)?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard let confirmTool = handlers["confirm"] else {
+                stepToolResults.append(
+                    ToolResultItem(callID: confirmCall.id, text: "error: unknown tool confirm", isError: true)
+                )
+                return .finished(
+                    summary: question.isEmpty ? "confirmation required before continuing." : "waiting for your OK: \(question)",
+                    results: stepToolResults
+                )
+            }
+            let result = await confirmTool.handler(arguments)
+            KlickMessageLogStore.shared.append(
+                lane: "agent",
+                direction: result.isError ? "error" : "outgoing",
+                event: "api_agent_loop.tool",
+                fields: [
+                    "step": step,
+                    "tool": confirmCall.name,
+                    "isError": result.isError,
+                    "resultPreview": String(result.text.prefix(300))
+                ]
+            )
+            if cancelRequested { return .cancelled }
+            stepToolResults.append(
+                ToolResultItem(callID: confirmCall.id, text: result.text, isError: result.isError)
+            )
+            if !result.isError {
+                let summary = question.isEmpty ? result.text : "waiting for your OK: \(question)"
+                return .finished(summary: summary, results: stepToolResults)
+            }
+            return .continueLoop(stepToolResults)
+        }
+
+        for toolCall in toolCalls {
+            if cancelRequested { return .cancelled }
+
+            let arguments = Self.parseArguments(toolCall.arguments)
+
+            if toolCall.name == "done" {
+                let summary = (arguments["summary"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let finalSummary = summary.isEmpty ? (assistantText.isEmpty ? "done." : assistantText) : summary
+                stepToolResults.append(ToolResultItem(callID: toolCall.id, text: "Done.", isError: false))
+                return .finished(summary: finalSummary, results: stepToolResults)
+            }
+
+            guard let tool = handlers[toolCall.name] else {
+                KlickMessageLogStore.shared.append(
+                    lane: "agent",
+                    direction: "error",
+                    event: "api_agent_loop.tool",
+                    fields: ["step": step, "tool": toolCall.name, "isError": true, "error": "unknown tool"]
+                )
+                stepToolResults.append(
+                    ToolResultItem(callID: toolCall.id, text: "error: unknown tool \(toolCall.name)", isError: true)
+                )
+                continue
+            }
+
+            if let requirement = tool.confirmationRequirement?(arguments) {
+                if remainingConfirmationKey == requirement.actionKey {
+                    // Single-use approval bound strictly to this actionKey.
+                    remainingConfirmationKey = nil
+                } else {
+                    onConfirmationRequired?(requirement)
+                    KlickMessageLogStore.shared.append(
+                        lane: "agent",
+                        direction: "internal",
+                        event: "api_agent_loop.confirmation_blocked",
+                        fields: [
+                            "step": step,
+                            "tool": toolCall.name,
+                            "actionKey": requirement.actionKey
+                        ]
+                    )
+                    let message = "confirmation required: \(requirement.question)"
+                    stepToolResults.append(
+                        ToolResultItem(callID: toolCall.id, text: message, isError: true)
+                    )
+                    return .finished(
+                        summary: "waiting for your OK: \(requirement.question)",
+                        results: stepToolResults
+                    )
+                }
+            }
+
+            let result = await tool.handler(arguments)
+            KlickMessageLogStore.shared.append(
+                lane: "agent",
+                direction: result.isError ? "error" : "outgoing",
+                event: "api_agent_loop.tool",
+                fields: [
+                    "step": step,
+                    "tool": toolCall.name,
+                    "isError": result.isError,
+                    "resultPreview": String(result.text.prefix(300))
+                ]
+            )
+            if cancelRequested {
+                KlickMessageLogStore.shared.append(
+                    lane: "agent",
+                    direction: "internal",
+                    event: "api_agent_loop.cancelled",
+                    fields: ["step": step]
+                )
+                return .cancelled
+            }
+            stepToolResults.append(
+                ToolResultItem(callID: toolCall.id, text: result.text, isError: result.isError)
+            )
+        }
+        return .continueLoop(stepToolResults)
     }
 
     private static func parseArguments(_ raw: String) -> [String: Any] {

@@ -339,13 +339,13 @@ final class LocalMLXAudioTTSClient: KlickTTSClient {
 
     private var cloudAPIKey: String? {
         if selectedTTSProvider == .localEndpoint {
-            return nil
+            return AppBundleConfiguration.localEndpointTTSAPIKey()
         }
         if selectedTTSProvider == .mainModel {
             if isMainModelCloudEndpoint {
                 return AppBundleConfiguration.openAIAPIKey()
             }
-            return nil
+            return AppBundleConfiguration.localEndpointTTSAPIKey()
         }
         return (selectedTTSProvider == .cloud ? AppBundleConfiguration.cloudTTSAPIKey() : nil)
             ?? AppBundleConfiguration.openAIAPIKey()
@@ -366,6 +366,14 @@ final class LocalMLXAudioTTSClient: KlickTTSClient {
     var optionalVoice: String? {
         if selectedTTSProvider == .cloud {
             guard let trimmed = AppBundleConfiguration.cloudTTSVoice()?
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+                  !trimmed.isEmpty else {
+                return nil
+            }
+            return trimmed
+        }
+        if selectedTTSProvider == .localEndpoint {
+            guard let trimmed = AppBundleConfiguration.localEndpointTTSVoice()?
                 .trimmingCharacters(in: .whitespacesAndNewlines),
                   !trimmed.isEmpty else {
                 return nil
@@ -444,7 +452,6 @@ final class LocalMLXAudioTTSClient: KlickTTSClient {
         playerNode = nil
         audioEngine?.stop()
         audioEngine = nil
-        KlickWakeWordManager.shared?.stopWakePlayback()
     }
 
     func speakText(
@@ -596,7 +603,13 @@ final class LocalMLXAudioTTSClient: KlickTTSClient {
         stopPlayback()
         let generation = playbackGeneration
 
-        if let wakeManager = KlickWakeWordManager.shared, wakeManager.isVoiceProcessingActive {
+        if let wakeManager = KlickWakeWordManager.shared, wakeManager.isWakePlaybackAvailable {
+            isPlaybackActive = true
+            defer {
+                if self.playbackGeneration == generation {
+                    self.isPlaybackActive = false
+                }
+            }
             do {
                 let seconds = try await wakeManager.playWAVData(
                     wavData,
@@ -608,6 +621,7 @@ final class LocalMLXAudioTTSClient: KlickTTSClient {
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
+                isPlaybackActive = false
                 // fall through to the AVAudioPlayer path
             }
         }
@@ -790,33 +804,169 @@ final class LocalMLXAudioTTSClient: KlickTTSClient {
 
     // MARK: - HTTP & WAV helpers
 
+    nonisolated static func resolvedPiperExecutableURL(
+        bundle: Bundle = .main,
+        fileManager: FileManager = .default,
+        allowDevelopmentOverrides: Bool = AppBundleConfiguration.defaultAllowDevelopmentOverrides
+    ) -> URL? {
+        var bundleCandidates: [URL] = []
+        if let runtime = bundle.url(forResource: "PiperRuntime", withExtension: nil) {
+            bundleCandidates.append(runtime.appendingPathComponent("bin/piper", isDirectory: false))
+            bundleCandidates.append(runtime.appendingPathComponent("piper", isDirectory: false))
+        }
+        if let resourceURL = bundle.resourceURL {
+            bundleCandidates.append(resourceURL.appendingPathComponent("PiperRuntime/bin/piper", isDirectory: false))
+            bundleCandidates.append(resourceURL.appendingPathComponent("PiperRuntime/piper", isDirectory: false))
+            bundleCandidates.append(resourceURL.appendingPathComponent("LocalAudioRuntime/bin/piper", isDirectory: false))
+        }
+        if let direct = bundle.url(forResource: "piper", withExtension: nil) {
+            bundleCandidates.append(direct)
+        }
+
+        for candidate in bundleCandidates {
+            if let validated = AppBundleConfiguration.validatedBundledFileURL(
+                at: candidate,
+                in: bundle,
+                requireExecutable: true,
+                fileManager: fileManager
+            ) {
+                return validated
+            }
+        }
+
+        #if DEBUG
+        if allowDevelopmentOverrides {
+            let home = fileManager.homeDirectoryForCurrentUser
+            let devCandidates = [
+                home.appendingPathComponent("piper/.venv/bin/piper").path,
+                "/opt/homebrew/bin/piper",
+                "/usr/local/bin/piper"
+            ]
+            if let found = devCandidates.first(where: { fileManager.isExecutableFile(atPath: $0) }) {
+                return URL(fileURLWithPath: found, isDirectory: false)
+            }
+        }
+        #endif
+
+        return nil
+    }
+
     /// Synthesises `text` with the locally installed Piper and returns WAV data, or nil when Piper or a
     /// voice is not installed (the caller then keeps the mlx-audio path).
-    nonisolated private static func requestSpeechWAVWithPiper(text: String) async throws -> Data? {
+    nonisolated private static func resolvePiperVoiceName(
+        for text: String,
+        preferredLanguageCode: String?,
+        configuredVoice: String?,
+        voicesDir: URL,
+        fileManager: FileManager
+    ) -> String {
+        let precomposed = text.precomposedStringWithCanonicalMapping
+        let scriptLanguage: String?
+        if precomposed.range(of: "\\p{Cyrillic}", options: .regularExpression) != nil {
+            if precomposed.range(
+                of: "[\u{0456}\u{0457}\u{0454}\u{0491}\u{0406}\u{0407}\u{0404}\u{0490}]",
+                options: .regularExpression
+            ) != nil {
+                scriptLanguage = "uk"
+            } else {
+                scriptLanguage = "ru"
+            }
+        } else if precomposed.range(of: "[äöüÄÖÜß\u{1E9E}]", options: .regularExpression) != nil {
+            scriptLanguage = "de"
+        } else {
+            scriptLanguage = nil
+        }
+
+        let language = preferredLanguageCode.flatMap(normalizeSupportedLanguageCode)
+            ?? detectSupportedLanguageCode(for: text)
+            ?? scriptLanguage
+
+        func existingPiperStem(for candidate: String?) -> String? {
+            guard let candidate else { return nil }
+            var stem = candidate.trimmingCharacters(in: .whitespacesAndNewlines)
+            if stem.lowercased().hasSuffix(".onnx") {
+                stem = String(stem.dropLast(5))
+            }
+            guard !stem.isEmpty,
+                  stem != ".",
+                  stem != "..",
+                  !stem.contains("/"),
+                  !stem.contains("\\") else {
+                return nil
+            }
+            let path = voicesDir.appendingPathComponent("\(stem).onnx", isDirectory: false).path
+            return fileManager.fileExists(atPath: path) ? stem : nil
+        }
+
+        // 1. Explicit/pinned voice when it names an existing Piper .onnx file.
+        if let explicitStem = existingPiperStem(for: configuredVoice) {
+            return explicitStem
+        }
+        if let language,
+           let pinnedStem = existingPiperStem(for: AppBundleConfiguration.cloudTTSVoice(forLanguageCode: language)) {
+            return pinnedStem
+        }
+
+        // 2. Language-matched Piper voice from ~/piper/voices.
+        if let language {
+            let prefixOrder = language == "uk" ? ["uk", "ru"] : [language]
+            let preferredNames: [String: String] = [
+                "de": "de_DE-thorsten-high",
+                "ru": "ru_RU-irina-medium"
+            ]
+            let fileURLs = (try? fileManager.contentsOfDirectory(
+                at: voicesDir,
+                includingPropertiesForKeys: [.isRegularFileKey],
+                options: [.skipsHiddenFiles]
+            )) ?? []
+            let rawStems: [String] = fileURLs.compactMap { url in
+                guard url.pathExtension.lowercased() == "onnx" else { return nil }
+                let values = try? url.resourceValues(forKeys: [.isRegularFileKey])
+                guard values?.isRegularFile != false else { return nil }
+                return url.deletingPathExtension().lastPathComponent
+            }
+            let sortedStems = normalizedSortedVoices(rawStems)
+            for langCode in prefixOrder {
+                if let knownName = preferredNames[langCode],
+                   existingPiperStem(for: knownName) != nil {
+                    return knownName
+                }
+                let prefix = "\(langCode)_"
+                if let matched = sortedStems.first(where: { $0.lowercased().hasPrefix(prefix) }) {
+                    return matched
+                }
+            }
+        }
+
+        // 3. Legacy script-based defaults.
+        if precomposed.range(of: "\\p{Cyrillic}", options: .regularExpression) != nil {
+            return "ru_RU-irina-medium"
+        }
+        return "de_DE-thorsten-high"
+    }
+
+    nonisolated private static func requestSpeechWAVWithPiper(
+        text: String,
+        preferredLanguageCode: String? = nil,
+        configuredVoice: String? = nil
+    ) async throws -> Data? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
 
         let fileManager = FileManager.default
         let home = fileManager.homeDirectoryForCurrentUser
-        let piperCandidates = [
-            home.appendingPathComponent("piper/.venv/bin/piper").path,
-            "/opt/homebrew/bin/piper",
-            "/usr/local/bin/piper"
-        ]
-        guard let piperPath = piperCandidates.first(where: { fileManager.isExecutableFile(atPath: $0) }) else {
+        guard let piperURL = resolvedPiperExecutableURL(fileManager: fileManager) else {
             return nil
         }
 
-        let piperURL = URL(fileURLWithPath: piperPath)
         let voicesDir = home.appendingPathComponent("piper/voices", isDirectory: true)
-        let voiceName: String
-        if trimmed.range(of: "\\p{Cyrillic}", options: .regularExpression) != nil {
-            voiceName = "ru_RU-irina-medium"
-        } else if trimmed.range(of: "[äöüÄÖÜß]", options: .regularExpression) != nil {
-            voiceName = "de_DE-thorsten-high"
-        } else {
-            voiceName = "de_DE-thorsten-high"
-        }
+        let voiceName = resolvePiperVoiceName(
+            for: trimmed,
+            preferredLanguageCode: preferredLanguageCode,
+            configuredVoice: configuredVoice,
+            voicesDir: voicesDir,
+            fileManager: fileManager
+        )
         let voicePath = voicesDir.appendingPathComponent("\(voiceName).onnx", isDirectory: false).path
         guard fileManager.fileExists(atPath: voicePath) else {
             logTTSEvent(event: "voice.piper.voice_missing", endpointURL: piperURL, modelID: voiceName, statusCode: 0, errorMessage: voicePath)
@@ -831,7 +981,8 @@ final class LocalMLXAudioTTSClient: KlickTTSClient {
             defer { try? detachedFileManager.removeItem(at: outURL) }
 
             let process = Process()
-            process.executableURL = URL(fileURLWithPath: piperPath)
+            process.executableURL = piperURL
+            process.environment = CodexProcessManager.filteredBaseEnvironment()
             process.arguments = ["--model", voicePath, "--output_file", outURL.path]
             let stdinPipe = Pipe()
             let stderrPipe = Pipe()
@@ -1173,25 +1324,29 @@ final class LocalMLXAudioTTSClient: KlickTTSClient {
             automaticVoice = deterministicLanguageVoice
         }
 
-        let trimmedPreferred = preferredLanguageCode?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let resolvedAnswerLanguage: String?
-        if let trimmedPreferred, !trimmedPreferred.isEmpty {
-            resolvedAnswerLanguage = normalizeSupportedLanguageCode(trimmedPreferred)
-        } else {
-            resolvedAnswerLanguage = detectSupportedLanguageCode(for: text)
-        }
-        let explicitLanguage = configuredVoiceLanguageCode?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased()
-        let explicitVoiceApplies = explicitLanguage == nil
-            || explicitLanguage?.isEmpty == true
-            || explicitLanguage == resolvedAnswerLanguage
+        let normalizedConfiguredLanguage = configuredVoiceLanguageCode.flatMap(normalizeSupportedLanguageCode)
+        let answerLanguage = preferredLanguageCode.flatMap(normalizeSupportedLanguageCode)
+            ?? detectSupportedLanguageCode(for: text)
+            ?? normalizedConfiguredLanguage
 
         let trimmedConfiguredVoice = configuredVoice?.trimmingCharacters(in: .whitespacesAndNewlines)
-        if explicitVoiceApplies, let trimmedConfiguredVoice, !trimmedConfiguredVoice.isEmpty {
+        if let trimmedConfiguredVoice,
+           !trimmedConfiguredVoice.isEmpty,
+           normalizedConfiguredLanguage == nil || normalizedConfiguredLanguage == answerLanguage {
             return ResolvedCloudSpeechParameters(
                 responseFormats: responseFormats,
                 voice: trimmedConfiguredVoice,
+                fallbackVoice: automaticVoice,
+                isExplicitVoice: true
+            )
+        }
+
+        if let answerLanguage,
+           let pinnedVoice = AppBundleConfiguration.cloudTTSVoice(forLanguageCode: answerLanguage),
+           catalog.voices.isEmpty || catalog.voices.contains(pinnedVoice) {
+            return ResolvedCloudSpeechParameters(
+                responseFormats: responseFormats,
+                voice: pinnedVoice,
                 fallbackVoice: automaticVoice,
                 isExplicitVoice: true
             )
@@ -1295,6 +1450,20 @@ final class LocalMLXAudioTTSClient: KlickTTSClient {
         let trimmedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedText.isEmpty else {
             return nil
+        }
+        let recognizer = NLLanguageRecognizer()
+        recognizer.processString(trimmedText)
+        let hypotheses = recognizer.languageHypotheses(withMaximum: 3)
+            .sorted { lhs, rhs in
+                if lhs.value != rhs.value {
+                    return lhs.value > rhs.value
+                }
+                return lhs.key.rawValue < rhs.key.rawValue
+            }
+        for (language, probability) in hypotheses where probability > 0 && language != .undetermined {
+            if let normalizedCode = normalizeSupportedLanguageCode(language.rawValue) {
+                return normalizedCode
+            }
         }
         if let dominantLanguage = NLLanguageRecognizer.dominantLanguage(for: trimmedText),
            dominantLanguage != .undetermined,
@@ -1439,7 +1608,8 @@ final class LocalMLXAudioTTSClient: KlickTTSClient {
                 session: session,
                 apiKey: apiKey,
                 usesPiper: true,
-                responseFormats: ["wav"]
+                responseFormats: ["wav"],
+                preferredLanguageCode: preferredLanguageCode
             )
         }
 
@@ -1509,12 +1679,17 @@ final class LocalMLXAudioTTSClient: KlickTTSClient {
         session: URLSession,
         apiKey: String? = nil,
         usesPiper: Bool = true,
-        responseFormats: [String] = ["wav"]
+        responseFormats: [String] = ["wav"],
+        preferredLanguageCode: String? = nil
     ) async throws -> (Data, Int, URL) {
         // Piper renders speech locally from a ~60 MB voice model. When it is installed the
         // mlx-audio server is no longer asked for speech at all, which keeps the 0.6B Qwen3-TTS
         // model (≈1.2 GB) out of memory. Falls back to the HTTP path below when Piper is missing.
-        if usesPiper, let piperWAV = try await requestSpeechWAVWithPiper(text: text) {
+        if usesPiper, let piperWAV = try await requestSpeechWAVWithPiper(
+            text: text,
+            preferredLanguageCode: preferredLanguageCode,
+            configuredVoice: voice
+        ) {
             return (piperWAV, 200, URL(fileURLWithPath: "/piper"))
         }
 

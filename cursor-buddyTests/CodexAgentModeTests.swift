@@ -246,7 +246,7 @@ struct CodexAgentModeTests {
         #expect(manager.modelInstructionsFileName == "OpenClickyModelInstructions.md")
         #expect(manager.bundledSkillsDirectoryName == "OpenClickyBundledSkills")
         #expect(manager.bundledWikiSeedDirectoryName == "OpenClickyBundledWikiSeed")
-        #expect(manager.codexHomeDirectory.lastPathComponent == "CodexHome")
+        #expect(manager.codexHomeDirectory.lastPathComponent == "AgentHome")
     }
 
     @Test func codexRuntimeVersionParsingComparesInstalledAlphaAboveOlderBundle() throws {

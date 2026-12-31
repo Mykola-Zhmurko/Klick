@@ -726,7 +726,7 @@ private final class KlickDynamicNotchKitModel: ObservableObject {
     nonisolated private static func persistClipboardImage(_ data: Data) -> URL? {
         let directory = FileManager.default
             .homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/OpenClicky/AgentMode/DroppedAttachments", isDirectory: true)
+            .appendingPathComponent("Library/Application Support/Klick/AgentMode/DroppedAttachments", isDirectory: true)
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             let url = directory.appendingPathComponent("notch-paste-\(UUID().uuidString).png", isDirectory: false)

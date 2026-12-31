@@ -1169,7 +1169,7 @@ final class FillerPhraseLibrary {
             return nil
         }
         let dir = support
-            .appendingPathComponent("OpenClicky", isDirectory: true)
+            .appendingPathComponent("Klick", isDirectory: true)
             .appendingPathComponent("FillerCache", isDirectory: true)
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

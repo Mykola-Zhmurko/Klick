@@ -48,7 +48,7 @@ final class KlickNotchCaptureWindowManager {
     private var collapsedStatusClickLocalMonitor: Any?
     private var lastCollapsedStatusOpenAt: Date?
     private var mainPanelContentSizeObserver: NSObjectProtocol?
-    private var accentThemeObserver: NSObjectProtocol?
+    private var accentThemeObserver: KlickUserDefaultsKeyObserver?
     private var mainPanelContentResizeWorkItem: DispatchWorkItem?
     private var mainPanelOpenSettlingWorkItem: DispatchWorkItem?
     private var isMainPanelSettlingOpen = false
@@ -68,6 +68,7 @@ final class KlickNotchCaptureWindowManager {
     private var persistentSubmitText: ((String) -> Void)?
     private var persistentShowMainPanel: (() -> Void)?
     private var persistentDismissSettingsInMainPanel: (() -> Void)?
+    var onEscapeInterruptPlayback: (() -> Bool)?
     private var persistentHasRunningAgentWork = false
     private var persistentAgentLiveActivity = KlickAgentLiveActivity()
     private var currentVoicePhase: KlickNotchVoicePhase = .idle
@@ -172,14 +173,11 @@ final class KlickNotchCaptureWindowManager {
                 )
             }
         }
-        accentThemeObserver = NotificationCenter.default.addObserver(
-            forName: UserDefaults.didChangeNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.refreshAccentColorFromDefaults()
-            }
+        accentThemeObserver = KlickUserDefaultsKeyObserver(
+            defaults: .standard,
+            keys: [ClickyAccentTheme.userDefaultsKey, KlickDefaults.userThemeDefaultsKey]
+        ) { [weak self] in
+            self?.refreshAccentColorFromDefaults()
         }
     }
 
@@ -187,9 +185,7 @@ final class KlickNotchCaptureWindowManager {
         if let observer = mainPanelContentSizeObserver {
             NotificationCenter.default.removeObserver(observer)
         }
-        if let observer = accentThemeObserver {
-            NotificationCenter.default.removeObserver(observer)
-        }
+        accentThemeObserver?.invalidate()
         if let observer = mainPanelFullScreenWillEnterObserver {
             NotificationCenter.default.removeObserver(observer)
         }
@@ -728,7 +724,6 @@ final class KlickNotchCaptureWindowManager {
         pendingHideMainPanelRestoresStatusSurface = nil
         KlickSelfActivation.activateFromInside("bring_main_panel_to_front")
         mainPanel.makeKeyAndOrderFront(nil)
-        mainPanel.orderFrontRegardless()
         print("[OpenClicky][MainPanel] bring to front (fullScreen=\(isMainPanelFullScreen))")
     }
 
@@ -878,7 +873,6 @@ final class KlickNotchCaptureWindowManager {
         } else {
             panel?.orderFrontRegardless()
         }
-        panel?.orderFrontRegardless()
     }
 
     private func showFallbackStatusPanel(width: CGFloat, height: CGFloat) {
@@ -1106,6 +1100,9 @@ final class KlickNotchCaptureWindowManager {
             if KlickTourOverlayWindowManager.shared.isShowing { return event }
             if isEscape && (self.isMainPanelFullScreen || panel.styleMask.contains(.fullScreen)) {
                 return event
+            }
+            if isEscape && self.onEscapeInterruptPlayback?() == true {
+                return nil
             }
             if isCommandW {
                 print("[OpenClicky][MainPanel] close requested (cmd+w)")
@@ -2219,6 +2216,7 @@ private final class KlickNotchCaptureRootView: NSView {
     private var accentColor = NSColor(calibratedRed: 0.20, green: 0.50, blue: 1.00, alpha: 1.0)
     private var pendingDeferredShellLayout = false
     private var didReceiveCollapsedMouseDown = false
+    private var themeObserver: KlickUserDefaultsKeyObserver?
 
     private static let collapsedLabelMaxWidth: CGFloat = 300
 
@@ -2233,6 +2231,7 @@ private final class KlickNotchCaptureRootView: NSView {
     }
 
     deinit {
+        themeObserver?.invalidate()
         NotificationCenter.default.removeObserver(self)
     }
 
@@ -2506,11 +2505,10 @@ private final class KlickNotchCaptureRootView: NSView {
         wantsLayer = true
         layer?.backgroundColor = NSColor.clear.cgColor
 
-        NotificationCenter.default.addObserver(
-            forName: UserDefaults.didChangeNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
+        themeObserver = KlickUserDefaultsKeyObserver(
+            defaults: .standard,
+            keys: [KlickDefaults.userThemeDefaultsKey]
+        ) { [weak self] in
             self?.updateShellViewFillColor()
         }
 

@@ -20,6 +20,8 @@ struct ThreeDChatBubbleView: View {
     var onCancel: (() -> Void)? = nil
 
     @ObservedObject private var service = ThreeDGenerationService.shared
+    @State private var isPathCopied = false
+    @State private var copiedPathResetTask: Task<Void, Never>?
 
     init(
         mode: Mode,
@@ -49,6 +51,11 @@ struct ThreeDChatBubbleView: View {
                 .strokeBorder(Color.primary.opacity(0.07))
         )
         .frame(maxWidth: 360)
+        .onDisappear {
+            copiedPathResetTask?.cancel()
+            copiedPathResetTask = nil
+            isPathCopied = false
+        }
     }
 
     // MARK: - Header
@@ -181,12 +188,26 @@ struct ThreeDChatBubbleView: View {
         .buttonStyle(.borderless)
         .controlSize(.small)
 
-        Button("Copy Path", systemImage: "doc.on.doc") {
-            let pb = NSPasteboard.general
-            pb.clearContents()
-            pb.setString(url.path, forType: .string)
+        Button(
+            isPathCopied ? "Copied to clipboard" : "Copy Path",
+            systemImage: isPathCopied ? "checkmark" : "doc.on.doc"
+        ) {
+            copyPathToClipboard(url.path)
         }
         .buttonStyle(.borderless)
         .controlSize(.small)
+    }
+
+    private func copyPathToClipboard(_ path: String) {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(path, forType: .string)
+        copiedPathResetTask?.cancel()
+        isPathCopied = true
+        copiedPathResetTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            isPathCopied = false
+        }
     }
 }

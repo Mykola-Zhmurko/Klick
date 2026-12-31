@@ -141,17 +141,27 @@ public enum WikiManager {
             .sorted { $0.identifier.localizedStandardCompare($1.identifier) == .orderedAscending }
         }
 
-        private static func markdownFiles(under root: URL, fileManager: FileManager) -> [URL] {
+        private static func markdownFiles(under root: URL, fileManager: FileManager, maxDepth: Int = 8) -> [URL] {
             guard let enumerator = fileManager.enumerator(
                 at: root,
-                includingPropertiesForKeys: [.isRegularFileKey],
+                includingPropertiesForKeys: [.isRegularFileKey, .isDirectoryKey],
                 options: [.skipsHiddenFiles]
             ) else { return [] }
 
-            return enumerator.compactMap { item -> URL? in
-                guard let url = item as? URL, url.pathExtension.lowercased() == "md" else { return nil }
-                return url
+            let rootDepth = root.standardizedFileURL.pathComponents.count
+            var results: [URL] = []
+            while let item = enumerator.nextObject() {
+                guard let url = item as? URL else { continue }
+                let depth = url.standardizedFileURL.pathComponents.count - rootDepth
+                if depth > maxDepth {
+                    enumerator.skipDescendants()
+                    continue
+                }
+                if url.pathExtension.lowercased() == "md" {
+                    results.append(url)
+                }
             }
+            return results
         }
 
         private static func relativePath(from root: URL, to file: URL) -> String {
@@ -282,7 +292,6 @@ public struct WikiViewerEntry: Identifiable, Equatable {
 }
 
 extension WikiManager.Index {
-    @MainActor
     public var viewerEntries: [WikiViewerEntry] {
         let articleEntries = articles.map(WikiViewerEntry.init(article:))
         let skillEntries = skills.map(WikiViewerEntry.init(skill:))

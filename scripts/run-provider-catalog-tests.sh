@@ -112,7 +112,7 @@ for (i, g) in gens.dropLast().enumerated() {
 }
 expect(stream.shouldHide(now: 2.0 + 6, generation: last), "only last chunk schedule fires")
 expect(ResponseOverlayAutoHidePolicy.defaultHoldSeconds > 1.2, "bubble hold outlives 1.2s cursor clear")
-expect(ResponseOverlayAutoHidePolicy.defaultHoldSeconds >= 6, "default hold is 6s")
+expect(ResponseOverlayAutoHidePolicy.defaultHoldSeconds >= 4, "default hold is 4s")
 
 if failures == 0 {
     print("\nALL PASSED")

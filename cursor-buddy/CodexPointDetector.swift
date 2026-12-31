@@ -215,7 +215,10 @@ final class CodexPointDetector {
         }
         let lastMessage = (try? String(contentsOf: outputURL, encoding: .utf8))?
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        return lastMessage?.isEmpty == false ? lastMessage! : stdout
+        if let lastMessage, !lastMessage.isEmpty {
+            return lastMessage
+        }
+        return stdout
     }
 
     private static func codexExecArguments(
@@ -236,12 +239,11 @@ final class CodexPointDetector {
             // `--sandbox danger-full-access` + `--dangerously-bypass-approvals-
             // and-sandbox`, granting arbitrary shell/filesystem reach to a
             // process driven by untrusted screen pixels (classic screenshot
-            // prompt-injection → arbitrary command execution). `workspace-write`
-            // scoped to the temp working dir is sufficient: it can read the
-            // image args and write its `--output-last-message` file, nothing
-            // else. approval_policy stays "never" (non-interactive subprocess).
-            "--sandbox", "workspace-write",
-            "-c", "approval_policy=\"never\"",
+            // prompt-injection -> arbitrary command execution). Use `read-only`
+            // sandbox and `approval_policy="on-request"`; `--output-last-message`
+            // is written by the host `codex` CLI outside the model tool sandbox.
+            "--sandbox", "read-only",
+            "-c", "approval_policy=\"on-request\"",
             "--skip-git-repo-check",
             "--cd", workingDirectory.path,
             "--output-last-message", outputURL.path,
@@ -289,21 +291,32 @@ final class CodexPointDetector {
         return directory
     }
 
+    static func processEnvironment(
+        codexHome: URL,
+        runtimeExecutableURL: URL,
+        parentEnvironment: [String: String] = ProcessInfo.processInfo.environment,
+        configuredOpenAIAPIKey: String? = AppBundleConfiguration.openAIAPIKey()
+    ) -> [String: String] {
+        CodexProcessManager.buildEnvironment(
+            codexHome: codexHome,
+            runtimeExecutableURL: runtimeExecutableURL,
+            includeGogEnvironment: false,
+            includeOpenAIAPIKey: true,
+            parentEnvironment: parentEnvironment,
+            configuredOpenAIAPIKey: configuredOpenAIAPIKey
+        )
+    }
+
     private static func runCodexProcess(
         executableURL: URL,
         arguments: [String],
         codexHome: URL,
         runtimeExecutableURL: URL
     ) async throws -> String {
-        var environment = CodexProcessManager.baseEnvironment(
+        let environment = processEnvironment(
             codexHome: codexHome,
             runtimeExecutableURL: runtimeExecutableURL
         )
-        if environment["OPENAI_API_KEY"]?.isEmpty != false,
-           let configuredAPIKey = AppBundleConfiguration.openAIAPIKey(),
-           !configuredAPIKey.isEmpty {
-            environment["OPENAI_API_KEY"] = configuredAPIKey
-        }
         return try await CodexProcessManager.runOneShotProcess(
             executableURL: executableURL,
             arguments: arguments,

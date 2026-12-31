@@ -81,8 +81,16 @@ final class KlickLocalVoiceAvailability: ObservableObject {
         let sttConfig = Self.currentSTTProbeConfig()
 
         probeTask = Task { [weak self] in
-            async let tts = Self.probe(baseURLString: ttsConfig.baseURL, modelID: ttsConfig.modelID)
-            async let stt = Self.probe(baseURLString: sttConfig.baseURL, modelID: sttConfig.modelID)
+            async let tts = Self.probe(
+                baseURLString: ttsConfig.baseURL,
+                modelID: ttsConfig.modelID,
+                apiKey: ttsConfig.apiKey
+            )
+            async let stt = Self.probe(
+                baseURLString: sttConfig.baseURL,
+                modelID: sttConfig.modelID,
+                apiKey: sttConfig.apiKey
+            )
             let (ttsResult, sttResult) = await (tts, stt)
             guard !Task.isCancelled else { return }
             KlickLocalVoiceAvailabilityStore.update(ttsReady: ttsResult, sttReady: sttResult)
@@ -96,33 +104,37 @@ final class KlickLocalVoiceAvailability: ObservableObject {
         }
     }
 
-    private static func currentTTSProbeConfig() -> (baseURL: String, modelID: String) {
+    private static func currentTTSProbeConfig() -> (baseURL: String, modelID: String, apiKey: String?) {
         if KlickTTSProvider.resolve(AppBundleConfiguration.ttsProviderRaw()) == .localMLXAudio {
             return (
                 AppBundleConfiguration.localAudioBaseURL(),
-                AppBundleConfiguration.localAudioTTSModelID()
+                AppBundleConfiguration.localAudioTTSModelID(),
+                nil
             )
         }
         return (
             AppBundleConfiguration.localEndpointTTSBaseURL() ?? defaultLocalBaseURL,
-            AppBundleConfiguration.localEndpointTTSModelID() ?? defaultLocalTTSModel
+            AppBundleConfiguration.localEndpointTTSModelID() ?? defaultLocalTTSModel,
+            AppBundleConfiguration.localEndpointTTSAPIKey()
         )
     }
 
-    private static func currentSTTProbeConfig() -> (baseURL: String, modelID: String) {
+    private static func currentSTTProbeConfig() -> (baseURL: String, modelID: String, apiKey: String?) {
         if BuddyTranscriptionProviderFactory.selectedProviderID() == .localMLXAudio {
             return (
                 AppBundleConfiguration.localAudioBaseURL(),
-                AppBundleConfiguration.localAudioSTTModelID()
+                AppBundleConfiguration.localAudioSTTModelID(),
+                nil
             )
         }
         return (
             AppBundleConfiguration.localEndpointSTTBaseURL() ?? defaultLocalBaseURL,
-            AppBundleConfiguration.localEndpointSTTModelID() ?? ""
+            AppBundleConfiguration.localEndpointSTTModelID() ?? "",
+            AppBundleConfiguration.localEndpointSTTAPIKey()
         )
     }
 
-    private nonisolated static func probe(baseURLString: String, modelID: String) async -> Bool {
+    private nonisolated static func probe(baseURLString: String, modelID: String, apiKey: String?) async -> Bool {
         let trimmedBase = baseURLString.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedModel = modelID.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedBase.isEmpty, !trimmedModel.isEmpty else {
@@ -150,6 +162,10 @@ final class KlickLocalVoiceAvailability: ObservableObject {
         var request = URLRequest(url: LocalMLXAudioEndpoint.modelsURL(baseURL: normalizedBase))
         request.httpMethod = "GET"
         request.timeoutInterval = 2
+        if let trimmedAPIKey = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !trimmedAPIKey.isEmpty {
+            request.setValue("Bearer \(trimmedAPIKey)", forHTTPHeaderField: "Authorization")
+        }
 
         do {
             let (data, response) = try await session.data(for: request)

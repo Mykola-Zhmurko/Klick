@@ -312,7 +312,6 @@ struct WikiViewerEntry: Identifiable, Equatable {
 }
 
 extension OCCore.WikiManager.Index {
-    @MainActor
     var viewerEntries: [WikiViewerEntry] {
         let articleEntries = articles.map(WikiViewerEntry.init(article:))
         let skillEntries = skills.map(WikiViewerEntry.init(skill:))
@@ -494,7 +493,7 @@ struct KlickConversationRecord: Identifiable, Codable, Equatable, Sendable {
 final class KlickConversationArchive: ObservableObject {
     static let shared = KlickConversationArchive()
     static let maximumRecordCount = 400
-    static let historyRetentionDays = 30
+    nonisolated static let historyRetentionDays = 30
 
     @discardableResult
     func pruneExpiredRecords(olderThanDays days: Int = KlickConversationArchive.historyRetentionDays, now: Date = Date()) -> Int {
@@ -523,7 +522,7 @@ final class KlickConversationArchive: ObservableObject {
                     .appendingPathComponent("Library", isDirectory: true)
                     .appendingPathComponent("Application Support", isDirectory: true)
             self.fileURL = base
-                .appendingPathComponent("OpenClicky", isDirectory: true)
+                .appendingPathComponent("Klick", isDirectory: true)
                 .appendingPathComponent("Conversations", isDirectory: true)
                 .appendingPathComponent("history.json", isDirectory: false)
         }

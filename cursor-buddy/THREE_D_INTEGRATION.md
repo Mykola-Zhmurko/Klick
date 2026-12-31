@@ -173,7 +173,7 @@ if userText.hasPrefix("/3d ") {
    appears bound to that job, showing a progress bar.
 4. ~30–60s later the bubble swaps to an inline rotatable model. "Show in
    Finder" and "Copy Path" point at
-   `~/Library/Application Support/OpenClicky/Generated3D/<task_id>.glb`.
+   `~/Library/Application Support/Klick/Generated3D/<task_id>.glb`.
 
 ## Provider extension (later)
 

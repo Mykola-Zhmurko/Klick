@@ -11,16 +11,17 @@ import Foundation
 
 /// Runtime manager for the OpenClicky personal knowledge wiki.
 ///
-/// The wiki lives at `~/Library/Application Support/OpenClicky/wiki/` and follows
+/// The wiki lives at `~/Library/Application Support/Klick/wiki/` and follows
 /// the LLM Wiki pattern: raw sources are immutable receipts, while wiki articles
 /// are alive — constantly revised, interlinked, and compounded with every ingest.
-@MainActor
 final class WikiRuntimeManager {
 
     // MARK: - Paths
 
     private let fileManager: FileManager
     let wikiRoot: URL
+    private let isoDateFormatter: DateFormatter
+    private var cachedSourceCount: Int?
 
     var rawDirectory: URL { wikiRoot.appendingPathComponent("raw", isDirectory: true) }
     var wikiDirectory: URL { wikiRoot.appendingPathComponent("wiki", isDirectory: true) }
@@ -37,11 +38,16 @@ final class WikiRuntimeManager {
     ) {
         self.fileManager = fileManager
         self.wikiRoot = wikiRoot ?? WikiRuntimeManager.defaultWikiRoot(fileManager: fileManager)
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "yyyy-MM-dd"
+        self.isoDateFormatter = formatter
     }
 
     static func defaultWikiRoot(fileManager: FileManager = .default) -> URL {
         let appSupport = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        return appSupport.appendingPathComponent("OpenClicky", isDirectory: true)
+        return appSupport.appendingPathComponent("Klick", isDirectory: true)
             .appendingPathComponent("wiki", isDirectory: true)
     }
 
@@ -101,6 +107,7 @@ final class WikiRuntimeManager {
         } else {
             try lineData.write(to: sourcesLogFile)
         }
+        cachedSourceCount = (cachedSourceCount ?? 0) + 1
 
         // Save raw snapshot if data provided
         if let data {
@@ -321,19 +328,22 @@ final class WikiRuntimeManager {
 
     private func nextSourceID() -> String {
         let date = isoDate()
-        let count = (try? String(contentsOf: sourcesLogFile, encoding: .utf8))?
-            .split(separator: "\n", omittingEmptySubsequences: false)
-            .filter { !$0.isEmpty }
-            .count ?? 0
+        let count: Int
+        if let cachedSourceCount {
+            count = cachedSourceCount
+        } else {
+            let computed = (try? String(contentsOf: sourcesLogFile, encoding: .utf8))?
+                .split(separator: "\n", omittingEmptySubsequences: false)
+                .filter { !$0.isEmpty }
+                .count ?? 0
+            cachedSourceCount = computed
+            count = computed
+        }
         return "\(date)-\(String(format: "%03d", count + 1))"
     }
 
     private func isoDate() -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        formatter.dateFormat = "yyyy-MM-dd"
-        return formatter.string(from: Date())
+        isoDateFormatter.string(from: Date())
     }
 
     private func safeArticleURL(for relativePath: String) throws -> URL {

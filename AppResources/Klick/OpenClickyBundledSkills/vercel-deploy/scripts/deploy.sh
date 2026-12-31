@@ -8,6 +8,31 @@ set -euo pipefail
 
 DEPLOY_ENDPOINT="https://codex-deploy-skills.vercel.sh/api/deploy"
 
+validate_preview_url() {
+    local url="$1"
+    if [[ -z "$url" || "$url" == -* || "$url" =~ [[:space:][:cntrl:]] ]]; then
+        echo "Error: Invalid preview URL rejected." >&2
+        return 1
+    fi
+
+    local pattern='^https://([A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(/.*|\?.*|#.*)?$'
+    if [[ ! "$url" =~ $pattern ]]; then
+        echo "Error: Preview URL must be a valid https:// URL without userinfo or custom port." >&2
+        return 1
+    fi
+
+    local remainder="${url#https://}"
+    local host="${remainder%%[/?#]*}"
+    local host_lower
+    host_lower=$(printf '%s' "$host" | tr '[:upper:]' '[:lower:]')
+
+    if [[ "$host_lower" != *.vercel.app && "$host_lower" != "vercel.app" ]]; then
+        echo "Error: Preview URL host is not an allowed vercel.app domain: $host" >&2
+        return 1
+    fi
+    return 0
+}
+
 # Detect framework from package.json
 detect_framework() {
     local pkg_json="$1"
@@ -255,6 +280,10 @@ if [ -z "$PREVIEW_URL" ]; then
     exit 1
 fi
 
+if ! validate_preview_url "$PREVIEW_URL"; then
+    exit 1
+fi
+
 echo "Deployment started. Waiting for build to complete..." >&2
 echo "Preview URL: $PREVIEW_URL" >&2
 
@@ -263,7 +292,7 @@ MAX_ATTEMPTS=60  # 5 minutes max (60 * 5 seconds)
 ATTEMPT=0
 
 while [ $ATTEMPT -lt $MAX_ATTEMPTS ]; do
-    HTTP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" "$PREVIEW_URL")
+    HTTP_STATUS=$(curl -s --proto '=https' --max-time 30 -o /dev/null -w "%{http_code}" -- "$PREVIEW_URL")
     
     if [ "$HTTP_STATUS" -eq 200 ]; then
         echo "" >&2

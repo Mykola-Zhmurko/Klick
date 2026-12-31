@@ -31,6 +31,13 @@ enum KlickExternalControlCommand {
     case showCaption(text: String, point: CGPoint?, duration: TimeInterval, accentHex: String?)
     case captureScreenshot(focused: Bool)
     case click(point: CGPoint, caption: String?)
+    case observe
+    case clickRef(ref: String)
+    case typeText(text: String, hint: String?, replace: Bool)
+    case pressKey(key: String, modifiers: [String])
+    case scroll(x: Double?, y: Double?, deltaY: Double?, deltaX: Double?, direction: String?, amount: Double?)
+    case runTask(text: String)
+    case stopTask
     case clear
     case speak(text: String, interrupt: Bool)
     case notify(title: String, body: String, threadID: String?, sound: Bool)
@@ -80,7 +87,52 @@ struct KlickExternalControlResponse {
 
 typealias KlickExternalControlHandler = @MainActor (KlickExternalControlCommand) async -> KlickExternalControlResponse
 
+private nonisolated final class InferenceProxyRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    static func isSameOrigin(_ lhs: URL, _ rhs: URL) -> Bool {
+        guard let lhsScheme = lhs.scheme?.lowercased(),
+              let rhsScheme = rhs.scheme?.lowercased(),
+              lhsScheme == rhsScheme,
+              let lhsHost = lhs.host?.lowercased(),
+              let rhsHost = rhs.host?.lowercased(),
+              !lhsHost.isEmpty,
+              lhsHost == rhsHost else {
+            return false
+        }
+        return effectivePort(for: lhs, scheme: lhsScheme) == effectivePort(for: rhs, scheme: rhsScheme)
+    }
+
+    static func validatedRedirectRequest(from originalURL: URL?, redirectRequest: URLRequest) -> URLRequest? {
+        guard let originalURL,
+              let targetURL = redirectRequest.url,
+              isSameOrigin(originalURL, targetURL) else {
+            return nil
+        }
+        return redirectRequest
+    }
+
+    private static func effectivePort(for url: URL, scheme: String) -> Int? {
+        if let port = url.port { return port }
+        switch scheme {
+        case "https": return 443
+        case "http": return 80
+        default: return nil
+        }
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        let originURL = task.originalRequest?.url ?? response.url
+        completionHandler(Self.validatedRedirectRequest(from: originURL, redirectRequest: request))
+    }
+}
+
 final class KlickExternalControlBridgeServer: @unchecked Sendable {
+    static let defaultPort: UInt16 = 32123
     private let port: UInt16
     private let handler: KlickExternalControlHandler
     private let queue = DispatchQueue(label: "com.jkneen.openclicky.external-control-bridge")
@@ -88,7 +140,7 @@ final class KlickExternalControlBridgeServer: @unchecked Sendable {
     private var sseConnections: [UUID: NWConnection] = [:]
     private let proxySession: URLSession
 
-    init(port: UInt16 = 32123, handler: @escaping KlickExternalControlHandler) {
+    init(port: UInt16 = defaultPort, handler: @escaping KlickExternalControlHandler) {
         self.port = port
         self.handler = handler
 
@@ -98,7 +150,15 @@ final class KlickExternalControlBridgeServer: @unchecked Sendable {
         config.waitsForConnectivity = true
         config.urlCache = nil
         config.httpCookieStorage = nil
-        self.proxySession = URLSession(configuration: config)
+        self.proxySession = URLSession(
+            configuration: config,
+            delegate: InferenceProxyRedirectDelegate(),
+            delegateQueue: nil
+        )
+    }
+
+    deinit {
+        proxySession.invalidateAndCancel()
     }
 
     func start() {
@@ -199,16 +259,18 @@ final class KlickExternalControlBridgeServer: @unchecked Sendable {
                 "name": "OpenClicky External Control Bridge",
                 "port": port,
                 "transport": "local-http+sse",
-                "bridgeTokenRequired": true,
-                "bridgeTokenConfigured": AppBundleConfiguration.externalControlBridgeToken() != nil,
-                "tools": Self.mcpToolDescriptors.compactMap { $0["name"] as? String },
-                "capabilities": Self.capabilityCompatibilityMetadata,
-                "multiToolEndpoints": ["/mcp/calls", "/tools/calls"],
-                "inferenceProxyEnabled": AppBundleConfiguration.externalInferenceProxyEnabled()
+                "bridgeTokenRequired": true
             ]
-            if AppBundleConfiguration.externalInferenceProxyEnabled() {
-                body["proxyEndpoints"] = ["/v1/messages", "/v1/responses", "/v1/chat/completions"]
-                body["openAIBaseURL"] = OpenAIEndpointResolver.effectiveBaseURL().absoluteString
+            if hasValidBridgeToken(request) {
+                body["bridgeTokenConfigured"] = AppBundleConfiguration.externalControlBridgeToken() != nil
+                body["tools"] = Self.mcpToolDescriptors.compactMap { $0["name"] as? String }
+                body["capabilities"] = Self.capabilityCompatibilityMetadata
+                body["multiToolEndpoints"] = ["/mcp/calls", "/tools/calls"]
+                body["inferenceProxyEnabled"] = AppBundleConfiguration.externalInferenceProxyEnabled()
+                if AppBundleConfiguration.externalInferenceProxyEnabled() {
+                    body["proxyEndpoints"] = ["/v1/messages", "/v1/responses", "/v1/chat/completions"]
+                    body["openAIBaseURL"] = OpenAIEndpointResolver.effectiveBaseURL().absoluteString
+                }
             }
             sendJSON(body, statusCode: 200, on: connection)
             return
@@ -280,14 +342,38 @@ final class KlickExternalControlBridgeServer: @unchecked Sendable {
         case "/mcp":
             if let response = Self.mcpJSONRPCResponse(from: request.jsonBody) {
                 if let command = response.command {
+                    let toolName = response.toolName ?? "unknown"
                     Task { @MainActor in
                         let result = await self.handler(command)
+                        let isOK = result.statusCode < 400 && (result.body["ok"] as? Bool) != false
+                        KlickMessageLogStore.shared.append(
+                            lane: "mcp",
+                            direction: isOK ? "outgoing" : "error",
+                            event: "mcp.tool_call",
+                            fields: [
+                                "tool": toolName,
+                                "ok": isOK,
+                                "statusCode": result.statusCode
+                            ]
+                        )
                         self.queue.async {
-                            self.broadcast(event: "command", object: ["ok": result.statusCode < 400, "path": request.path])
-                            self.sendJSON(response.responseBody(result: result), statusCode: result.statusCode, on: connection)
+                            self.broadcast(event: "command", object: ["ok": isOK, "path": request.path])
+                            self.sendJSON(response.responseBody(result: result), statusCode: 200, on: connection)
                         }
                     }
                     return
+                }
+                if response.method == "tools/call", let errorMessage = response.errorMessage {
+                    KlickMessageLogStore.shared.append(
+                        lane: "mcp",
+                        direction: "error",
+                        event: "mcp.tool_call",
+                        fields: [
+                            "tool": response.toolName ?? "unknown",
+                            "ok": false,
+                            "error": errorMessage
+                        ]
+                    )
                 }
                 sendJSON(response.responseBody(result: nil), statusCode: 200, on: connection)
                 return
@@ -408,6 +494,14 @@ final class KlickExternalControlBridgeServer: @unchecked Sendable {
                     }
                     return
                 }
+                if let finalURL = httpResponse.url,
+                   let requestURL = proxyRequest.url,
+                   !InferenceProxyRedirectDelegate.isSameOrigin(requestURL, finalURL) {
+                    self.queue.async {
+                        self.sendJSON(["ok": false, "error": "Upstream cross-origin redirect rejected"], statusCode: 502, on: connection)
+                    }
+                    return
+                }
                 self.queue.async {
                     self.sendRawResponse(
                         data,
@@ -485,7 +579,7 @@ final class KlickExternalControlBridgeServer: @unchecked Sendable {
     private func attachSSE(_ connection: NWConnection) {
         let id = UUID()
         sseConnections[id] = connection
-        let headers = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\nAccess-Control-Allow-Origin: http://127.0.0.1\r\n\r\n"
+        let headers = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\nAccess-Control-Allow-Origin: http://127.0.0.1:\(port)\r\n\r\n"
         connection.send(content: Data(headers.utf8), completion: .contentProcessed { [weak self] _ in
             self?.sendSSE(event: "ready", object: ["ok": true, "port": self?.port ?? 0], on: connection)
         })
@@ -518,7 +612,7 @@ final class KlickExternalControlBridgeServer: @unchecked Sendable {
 
     private func sendRawResponse(_ responseData: Data, statusCode: Int, contentType: String, extraHeaders: [String: String] = [:], on connection: NWConnection) {
         let reason = Self.reasonPhrase(for: statusCode)
-        var headers = "HTTP/1.1 \(statusCode) \(reason)\r\nContent-Type: \(contentType)\r\nContent-Length: \(responseData.count)\r\nConnection: close\r\nAccess-Control-Allow-Origin: http://127.0.0.1\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, Authorization, x-api-key, x-openclicky-token, anthropic-version, anthropic-beta, OpenAI-Organization, OpenAI-Project, OpenAI-Beta\r\n"
+        var headers = "HTTP/1.1 \(statusCode) \(reason)\r\nContent-Type: \(contentType)\r\nContent-Length: \(responseData.count)\r\nConnection: close\r\nAccess-Control-Allow-Origin: http://127.0.0.1:\(port)\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, Authorization, x-api-key, x-openclicky-token, anthropic-version, anthropic-beta, OpenAI-Organization, OpenAI-Project, OpenAI-Beta\r\n"
         for (key, value) in extraHeaders.sorted(by: { $0.key < $1.key }) {
             headers += "\(key): \(value)\r\n"
         }
@@ -742,6 +836,81 @@ final class KlickExternalControlBridgeServer: @unchecked Sendable {
                 ]
             ],
             [
+                "name": "openclicky_observe",
+                "description": "Read the frontmost target window's accessibility tree (with Vision OCR fallback when needed) and return element refs for openclicky_click_ref.",
+                "inputSchema": ["type": "object", "properties": [:]]
+            ],
+            [
+                "name": "openclicky_click_ref",
+                "description": "Click an element ref from the last openclicky_observe result (rN for accessibility elements, vN for Vision OCR elements).",
+                "inputSchema": [
+                    "type": "object",
+                    "properties": [
+                        "ref": ["type": "string", "description": "Element ref from the last openclicky_observe result, e.g. r7 or v3."]
+                    ],
+                    "required": ["ref"]
+                ]
+            ],
+            [
+                "name": "openclicky_type",
+                "description": "Type text into the frontmost target app using Klick's API agent loop typing executor.",
+                "inputSchema": [
+                    "type": "object",
+                    "properties": [
+                        "text": ["type": "string"],
+                        "hint": ["type": "string"],
+                        "replace": ["type": "boolean"]
+                    ],
+                    "required": ["text"]
+                ]
+            ],
+            [
+                "name": "openclicky_press_key",
+                "description": "Press a key in the frontmost target app. key is a name like enter, tab, escape, space, a single letter or digit; modifiers is an optional array of command, shift, option, control.",
+                "inputSchema": [
+                    "type": "object",
+                    "properties": [
+                        "key": ["type": "string"],
+                        "modifiers": [
+                            "type": "array",
+                            "items": ["type": "string"]
+                        ]
+                    ],
+                    "required": ["key"]
+                ]
+            ],
+            [
+                "name": "openclicky_scroll",
+                "description": "Scroll the frontmost target app at a screen point or the centre of the frontmost target window. Pass deltaY (negative scrolls down) or direction (up/down) and amount.",
+                "inputSchema": [
+                    "type": "object",
+                    "properties": [
+                        "x": ["type": "number"],
+                        "y": ["type": "number"],
+                        "deltaY": ["type": "number"],
+                        "deltaX": ["type": "number"],
+                        "direction": ["type": "string"],
+                        "amount": ["type": "number"]
+                    ]
+                ]
+            ],
+            [
+                "name": "openclicky_run_task",
+                "description": "Start one Klick API-agent-loop task with the given instruction and return its summary when finished. Returns an error if a task is already running.",
+                "inputSchema": [
+                    "type": "object",
+                    "properties": [
+                        "text": ["type": "string"]
+                    ],
+                    "required": ["text"]
+                ]
+            ],
+            [
+                "name": "openclicky_stop",
+                "description": "Cancel the active Klick API agent loop or current task.",
+                "inputSchema": ["type": "object", "properties": [:]]
+            ],
+            [
                 "name": "clear",
                 "description": "Clear the OpenClicky proxy cursor/caption overlay.",
                 "inputSchema": ["type": "object", "properties": [:]]
@@ -922,6 +1091,20 @@ final class KlickExternalControlBridgeServer: @unchecked Sendable {
             return .captureScreenshot(focused: bool(arguments["focused"]) ?? false)
         case "openclicky_click", "click", "left_click", "mouse_click":
             return clickCommand(from: arguments)
+        case "openclicky_observe":
+            return .observe
+        case "openclicky_click_ref":
+            return clickRefCommand(from: arguments)
+        case "openclicky_type":
+            return typeTextCommand(from: arguments)
+        case "openclicky_press_key":
+            return pressKeyCommand(from: arguments)
+        case "openclicky_scroll":
+            return scrollCommand(from: arguments)
+        case "openclicky_run_task":
+            return runTaskCommand(from: arguments)
+        case "openclicky_stop":
+            return .stopTask
         case "clear", "openclicky_clear":
             return .clear
         case "speak", "openclicky_speak":
@@ -964,32 +1147,75 @@ final class KlickExternalControlBridgeServer: @unchecked Sendable {
         return .unavailable(statusCode: 501, body: body)
     }
 
+    private static func clickRefCommand(from json: [String: Any]) -> KlickExternalControlCommand? {
+        guard let ref = string(json["ref"])?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !ref.isEmpty else { return nil }
+        return .clickRef(ref: ref)
+    }
+
+    private static func typeTextCommand(from json: [String: Any]) -> KlickExternalControlCommand? {
+        let replace = bool(json["replace"]) ?? false
+        guard let text = string(json["text"]), (!text.isEmpty || replace) else { return nil }
+        return .typeText(text: text, hint: string(json["hint"]), replace: replace)
+    }
+
+    private static func pressKeyCommand(from json: [String: Any]) -> KlickExternalControlCommand? {
+        guard let key = string(json["key"])?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !key.isEmpty else { return nil }
+        let modifiers: [String]
+        if let rawModifiers = array(json["modifiers"]) {
+            modifiers = rawModifiers.compactMap { string($0)?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        } else {
+            modifiers = []
+        }
+        return .pressKey(key: key, modifiers: modifiers)
+    }
+
+    private static func scrollCommand(from json: [String: Any]) -> KlickExternalControlCommand? {
+        return .scroll(
+            x: double(json["x"]),
+            y: double(json["y"]),
+            deltaY: double(json["deltaY"]),
+            deltaX: double(json["deltaX"]),
+            direction: string(json["direction"]),
+            amount: double(json["amount"])
+        )
+    }
+
+    private static func runTaskCommand(from json: [String: Any]) -> KlickExternalControlCommand? {
+        guard let text = string(json["text"])?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !text.isEmpty else { return nil }
+        return .runTask(text: text)
+    }
+
     private static func mcpJSONRPCResponse(from json: [String: Any]) -> MCPJSONRPCBridgeResponse? {
         guard string(json["jsonrpc"]) != nil || string(json["method"]) != nil else { return nil }
         let id = json["id"]
         let method = string(json["method"])
         switch method {
         case "initialize":
-            return MCPJSONRPCBridgeResponse(id: id, command: nil, staticResult: [
+            return MCPJSONRPCBridgeResponse(id: id, method: method, toolName: nil, command: nil, staticResult: [
                 "protocolVersion": "2024-11-05",
                 "capabilities": ["tools": ["listChanged": false]],
                 "serverInfo": ["name": "OpenClicky External Control Bridge", "version": "1.0.0"]
             ])
+        case "ping":
+            return MCPJSONRPCBridgeResponse(id: id, method: method, toolName: nil, command: nil, staticResult: [:])
         case "notifications/initialized":
-            return MCPJSONRPCBridgeResponse(id: id, command: nil, staticResult: [:])
+            return MCPJSONRPCBridgeResponse(id: id, method: method, toolName: nil, command: nil, staticResult: [:])
         case "tools/list":
-            return MCPJSONRPCBridgeResponse(id: id, command: nil, staticResult: ["tools": mcpToolDescriptors])
+            return MCPJSONRPCBridgeResponse(id: id, method: method, toolName: nil, command: nil, staticResult: ["tools": mcpToolDescriptors])
         case "tools/call":
             let params = dictionary(json["params"]) ?? [:]
             let name = string(params["name"]) ?? string(params["tool"])
             let arguments = dictionary(params["arguments"]) ?? [:]
             guard let name else {
-                return MCPJSONRPCBridgeResponse(id: id, command: nil, staticResult: nil, errorMessage: "Missing tool name")
+                return MCPJSONRPCBridgeResponse(id: id, method: method, toolName: nil, command: nil, staticResult: nil, errorMessage: "Missing tool name")
             }
             let command = mcpToolCommand(from: ["tool": name, "arguments": arguments])
-            return MCPJSONRPCBridgeResponse(id: id, command: command, staticResult: nil, errorMessage: command == nil ? "Unknown or invalid tool" : nil)
+            return MCPJSONRPCBridgeResponse(id: id, method: method, toolName: name, command: command, staticResult: nil, errorMessage: command == nil ? "Unknown or invalid tool" : nil)
         default:
-            return MCPJSONRPCBridgeResponse(id: id, command: nil, staticResult: nil, errorMessage: "Unsupported MCP method")
+            return MCPJSONRPCBridgeResponse(id: id, method: method, toolName: nil, command: nil, staticResult: nil, errorMessage: "Unsupported MCP method")
         }
     }
 
@@ -1136,11 +1362,45 @@ extension KlickExternalControlBridgeServer {
     static func testCommand(from json: [String: Any]) -> KlickExternalControlCommand? {
         mcpToolCommand(from: json)
     }
+
+    nonisolated static func testValidatedProxyRedirectRequest(from originalURL: URL?, redirectRequest: URLRequest) -> URLRequest? {
+        InferenceProxyRedirectDelegate.validatedRedirectRequest(from: originalURL, redirectRequest: redirectRequest)
+    }
+
+    nonisolated static func testProxyRedirectDelegateResult(
+        originalURL: URL,
+        redirectURL: URL,
+        statusCode: Int = 302
+    ) -> URLRequest? {
+        let delegate = InferenceProxyRedirectDelegate()
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        let task = session.dataTask(with: originalURL)
+        defer { task.cancel() }
+        let response = HTTPURLResponse(
+            url: originalURL,
+            statusCode: statusCode,
+            httpVersion: "HTTP/1.1",
+            headerFields: ["Location": redirectURL.absoluteString]
+        )!
+        var result: URLRequest?
+        delegate.urlSession(
+            session,
+            task: task,
+            willPerformHTTPRedirection: response,
+            newRequest: URLRequest(url: redirectURL)
+        ) { forwarded in
+            result = forwarded
+        }
+        return result
+    }
 }
 #endif
 
 private struct MCPJSONRPCBridgeResponse {
     let id: Any?
+    let method: String?
+    let toolName: String?
     let command: KlickExternalControlCommand?
     let staticResult: [String: Any]?
     var errorMessage: String? = nil
@@ -1157,12 +1417,19 @@ private struct MCPJSONRPCBridgeResponse {
             return body
         }
         if let result {
+            let isError = result.statusCode >= 400 || (result.body["ok"] as? Bool) == false
+            let text: String
+            if isError {
+                text = (result.body["error"] as? String) ?? (result.body["text"] as? String) ?? "error"
+            } else {
+                text = (result.body["text"] as? String) ?? (result.body["summary"] as? String) ?? "ok"
+            }
             body["result"] = [
                 "content": [[
                     "type": "text",
-                    "text": (result.body["ok"] as? Bool) == true ? "ok" : (result.body["error"] as? String ?? "error")
+                    "text": text
                 ]],
-                "isError": result.statusCode >= 400
+                "isError": isError
             ]
             return body
         }

@@ -24,6 +24,11 @@ let package = Package(
                 .product(name: "OCUI", package: "OCUI")
             ],
             path: "Sources/OCBrowser"
+        ),
+        .testTarget(
+            name: "OCBrowserTests",
+            dependencies: ["OCBrowser"],
+            path: "Tests/OCBrowserTests"
         )
     ]
 )

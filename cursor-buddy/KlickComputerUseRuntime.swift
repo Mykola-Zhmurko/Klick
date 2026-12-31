@@ -169,10 +169,10 @@ final class KlickBackgroundComputerUseController: ObservableObject {
     /// server-side authentication (or a peer-authenticated Unix socket).
     nonisolated private static let unsafeRuntimeMessage = "Background Computer Use is disabled because the bundled helper does not authenticate its privileged local control server. Install a rebuilt authenticated helper before enabling this backend."
 
-    nonisolated private static let developmentSourceRootURL = URL(
-        fileURLWithPath: "/Users/jkneen/Documents/GitHub/background-computer-use",
-        isDirectory: true
-    )
+    nonisolated private static var developmentSourceRootURL: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Documents/GitHub/background-computer-use", isDirectory: true)
+    }
 
     nonisolated private static func bundledRuntimeRootURL() -> URL? {
         Bundle.main.resourceURL?
@@ -318,7 +318,7 @@ final class KlickBackgroundComputerUseController: ObservableObject {
                 color: "#38BDF8"
             ),
             imageMode: "omit",
-            debug: true,
+            debug: false,
             stateToken: stateToken
         )
         let response: KlickBackgroundComputerUseActionResponse = try await postJSON(
@@ -361,7 +361,7 @@ final class KlickBackgroundComputerUseController: ObservableObject {
                 color: "#38BDF8"
             ),
             imageMode: "omit",
-            debug: true,
+            debug: false,
             stateToken: stateToken
         )
         let response: KlickBackgroundComputerUseActionResponse = try await postJSON(
@@ -399,7 +399,7 @@ final class KlickBackgroundComputerUseController: ObservableObject {
                 color: "#38BDF8"
             ),
             imageMode: "omit",
-            debug: true,
+            debug: false,
             stateToken: stateToken
         )
         let response: KlickBackgroundComputerUseActionResponse = try await postJSON(
@@ -1375,9 +1375,13 @@ enum KlickComputerUseMouseInput {
             Self.distance(from: point, to: lhs.frame) < Self.distance(from: point, to: rhs.frame)
         })
         guard let frame = nearest?.frame else { return point }
+        // CGRect.contains is half-open [minX, maxX) x [minY, maxY), so clamp
+        // strictly inside maxX/maxY so quartzPoint(fromAppKitPoint:) matches it.
+        let maxX = frame.width > 1 ? frame.maxX - 1 : frame.minX
+        let maxY = frame.height > 1 ? frame.maxY - 1 : frame.minY
         return CGPoint(
-            x: min(max(point.x, frame.minX), frame.maxX),
-            y: min(max(point.y, frame.minY), frame.maxY)
+            x: min(max(point.x, frame.minX), maxX),
+            y: min(max(point.y, frame.minY), maxY)
         )
     }
 
@@ -1493,6 +1497,8 @@ enum KlickAccessibilitySnapshot {
         let ref: String
         let role: String
         let title: String
+        let value: String
+        let isEnabled: Bool
         let frame: CGRect
         let element: AXUIElement
         let isInWebContent: Bool
@@ -1512,7 +1518,7 @@ enum KlickAccessibilitySnapshot {
         let polls: Int
     }
 
-    static let defaultMaxPromptLines = 200
+    nonisolated static let defaultMaxPromptLines = 200
 
     private static let chromiumBrowserBundleIdentifiers: Set<String> = [
         "com.google.chrome",
@@ -1539,7 +1545,7 @@ enum KlickAccessibilitySnapshot {
         var hash: UInt64 = 14695981039346656037
         let prime: UInt64 = 1099511628211
         for element in elements {
-            let line = "\(element.role)|\(element.title)|\(Int(element.frame.origin.x.rounded())),\(Int(element.frame.origin.y.rounded())),\(Int(element.frame.width.rounded())),\(Int(element.frame.height.rounded()))\n"
+            let line = "\(element.role)|\(element.title)|\(element.value)|\(Int(element.frame.origin.x.rounded())),\(Int(element.frame.origin.y.rounded())),\(Int(element.frame.width.rounded())),\(Int(element.frame.height.rounded()))\n"
             for byte in line.utf8 {
                 hash ^= UInt64(byte)
                 hash &*= prime
@@ -1617,35 +1623,27 @@ enum KlickAccessibilitySnapshot {
         return false
     }
 
-    static func waitForWebContentToChangeAndSettle(
-        forPid pid: pid_t,
-        targetWindowFrame: CGRect?,
-        previousWebSignature: String,
-        previousContentSignature: String,
-        maxWaitMilliseconds: Int = 2500,
-        quietMilliseconds: Int = 250,
-        pollMilliseconds: Int = 80
-    ) async -> ContentSettleResult {
-        let startTime = CFAbsoluteTimeGetCurrent()
-        let maxWaitSeconds = Double(max(0, maxWaitMilliseconds)) / 1000.0
-        let quietSeconds = Double(max(0, quietMilliseconds)) / 1000.0
-        let pollMs = max(20, pollMilliseconds)
-        let deadline = startTime + maxWaitSeconds
-        let compareWeb = !previousWebSignature.isEmpty
-        let baseline = compareWeb ? previousWebSignature : previousContentSignature
-
+    private struct ContentSettleTracker {
+        let compareWeb: Bool
+        let baseline: String
+        let quietSeconds: Double
         var changed = false
-        var latestSignature = baseline
+        var latestSignature: String
         var lastChangeTime: CFAbsoluteTime?
         var polls = 0
 
-        while CFAbsoluteTimeGetCurrent() < deadline {
-            try? await Task.sleep(nanoseconds: UInt64(pollMs) * 1_000_000)
+        init(previousWebSignature: String, previousContentSignature: String, quietMilliseconds: Int) {
+            self.compareWeb = !previousWebSignature.isEmpty
+            self.baseline = self.compareWeb ? previousWebSignature : previousContentSignature
+            self.latestSignature = self.baseline
+            self.quietSeconds = Double(max(0, quietMilliseconds)) / 1000.0
+        }
+
+        mutating func recordPoll(snapshot: Snapshot?, at now: CFAbsoluteTime) -> Bool {
             polls += 1
-            let now = CFAbsoluteTimeGetCurrent()
             var pollHadSignature = false
 
-            if let snapshot = build(forPid: pid, maxElements: 80, targetWindowFrame: targetWindowFrame) {
+            if let snapshot {
                 let currentSignature = compareWeb ? snapshot.webContentSignature : snapshot.contentSignature
                 if !currentSignature.isEmpty {
                     pollHadSignature = true
@@ -1663,12 +1661,72 @@ enum KlickAccessibilitySnapshot {
             }
 
             if changed, pollHadSignature, let lastChangeTime, (now - lastChangeTime) >= quietSeconds {
+                return true
+            }
+            return false
+        }
+    }
+
+    static func waitForWebContentToChangeAndSettle(
+        forPid pid: pid_t,
+        targetWindowFrame: CGRect?,
+        previousWebSignature: String,
+        previousContentSignature: String,
+        maxWaitMilliseconds: Int = 2500,
+        quietMilliseconds: Int = 250,
+        pollMilliseconds: Int = 80
+    ) async -> ContentSettleResult {
+        let startTime = CFAbsoluteTimeGetCurrent()
+        let maxWaitSeconds = Double(max(0, maxWaitMilliseconds)) / 1000.0
+        let pollMs = max(20, pollMilliseconds)
+        let deadline = startTime + maxWaitSeconds
+        var tracker = ContentSettleTracker(
+            previousWebSignature: previousWebSignature,
+            previousContentSignature: previousContentSignature,
+            quietMilliseconds: quietMilliseconds
+        )
+
+        while CFAbsoluteTimeGetCurrent() < deadline {
+            try? await Task.sleep(nanoseconds: UInt64(pollMs) * 1_000_000)
+            let snapshot = build(forPid: pid, maxElements: 80, targetWindowFrame: targetWindowFrame)
+            if tracker.recordPoll(snapshot: snapshot, at: CFAbsoluteTimeGetCurrent()) {
                 break
             }
         }
 
         let waitedMs = Int(((CFAbsoluteTimeGetCurrent() - startTime) * 1000.0).rounded())
-        return ContentSettleResult(changed: changed, waitedMs: waitedMs, polls: polls)
+        return ContentSettleResult(changed: tracker.changed, waitedMs: waitedMs, polls: tracker.polls)
+    }
+
+    private static func waitForContentToChangeAndSettleSync(
+        forPid pid: pid_t,
+        targetWindowFrame: CGRect?,
+        previousWebSignature: String,
+        previousContentSignature: String,
+        maxWaitMilliseconds: Int = 600,
+        quietMilliseconds: Int = 150,
+        pollMilliseconds: Int = 80
+    ) -> ContentSettleResult {
+        let startTime = CFAbsoluteTimeGetCurrent()
+        let maxWaitSeconds = Double(max(0, maxWaitMilliseconds)) / 1000.0
+        let pollMs = max(20, min(1000, pollMilliseconds))
+        let deadline = startTime + maxWaitSeconds
+        var tracker = ContentSettleTracker(
+            previousWebSignature: previousWebSignature,
+            previousContentSignature: previousContentSignature,
+            quietMilliseconds: quietMilliseconds
+        )
+
+        while CFAbsoluteTimeGetCurrent() < deadline {
+            usleep(useconds_t(pollMs) * 1_000)
+            let snapshot = build(forPid: pid, maxElements: 80, targetWindowFrame: targetWindowFrame)
+            if tracker.recordPoll(snapshot: snapshot, at: CFAbsoluteTimeGetCurrent()) {
+                break
+            }
+        }
+
+        let waitedMs = Int(((CFAbsoluteTimeGetCurrent() - startTime) * 1000.0).rounded())
+        return ContentSettleResult(changed: tracker.changed, waitedMs: waitedMs, polls: tracker.polls)
     }
 
     static func appKitFrame(from bounds: KlickComputerUseWindowBounds) -> CGRect {
@@ -1678,6 +1736,16 @@ enum KlickAccessibilitySnapshot {
             width: CGFloat(bounds.width),
             height: CGFloat(bounds.height)
         )
+    }
+
+    private static let toolbarTextEntryRoles: Set<String> = [
+        "AXTextField", "AXComboBox", "AXSearchField"
+    ]
+
+    private static func isInToolbarArea(_ frame: CGRect, windowFrame: CGRect?) -> Bool {
+        guard let windowFrame, windowFrame.height > 0 else { return false }
+        let toolbarBandHeight = min(CGFloat(160), windowFrame.height)
+        return frame.midY >= windowFrame.maxY - toolbarBandHeight && frame.maxY <= windowFrame.maxY + 4
     }
 
     static func build(
@@ -1711,14 +1779,16 @@ enum KlickAccessibilitySnapshot {
         let elementLimit = min(maxElements, maxPromptLines)
         let maxVisitedNodes = max(elementLimit * 15, 2000)
 
-        var queue: [(element: AXUIElement, depth: Int, inWebContent: Bool, inTabGroup: Bool)] = windows.map { ($0, 0, false, false) }
+        var queue: [(element: AXUIElement, depth: Int, inWebContent: Bool, inTabGroup: Bool, inToolbar: Bool, windowFrame: CGRect?)] = windows.map {
+            ($0, 0, false, false, false, axFrameInAppKitCoordinates($0) ?? targetWindowFrame)
+        }
         var head = 0
         var visited = 0
         var elements: [Element] = []
         elements.reserveCapacity(min(elementLimit, 64))
 
         while head < queue.count, elements.count < elementLimit, visited < maxVisitedNodes {
-            let (current, depth, inheritedInWebContent, inheritedInTabGroup) = queue[head]
+            let (current, depth, inheritedInWebContent, inheritedInTabGroup, inheritedInToolbar, windowFrame) = queue[head]
             head += 1
             visited += 1
 
@@ -1727,27 +1797,62 @@ enum KlickAccessibilitySnapshot {
             let isInWebContent = inheritedInWebContent || role == "AXWebArea"
             let isInTabGroup = inheritedInTabGroup || role == "AXTabGroup"
             let isTabElement = inheritedInTabGroup || role == "AXTab" || role == "AXTabGroup"
+            let isInToolbar = inheritedInToolbar || role == "AXToolbar"
 
             if !role.isEmpty,
-               let frame = axFrameInAppKitCoordinates(current),
-               let title = axLabel(current) {
-                let ref = "r\(elements.count + 1)"
-                elements.append(
-                    Element(
-                        ref: ref,
-                        role: role,
-                        title: title,
-                        frame: frame,
-                        element: current,
-                        isInWebContent: isInWebContent,
-                        isTabElement: isTabElement
+               let frame = axFrameInAppKitCoordinates(current) {
+                let rawValue = axString(current, attribute: kAXValueAttribute as String) ?? ""
+                let title: String?
+                if let label = axLabel(current, cachedValue: rawValue) {
+                    title = label
+                } else if toolbarTextEntryRoles.contains(role),
+                          isInToolbar || isInToolbarArea(frame, windowFrame: windowFrame) {
+                    let roleDescription = axString(current, attribute: kAXRoleDescriptionAttribute as String)?
+                        .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    title = roleDescription.isEmpty ? "address bar" : roleDescription
+                } else {
+                    title = nil
+                }
+                if let title {
+                    var isEnabled = true
+                    var enabledValue: CFTypeRef?
+                    if AXUIElementCopyAttributeValue(current, kAXEnabledAttribute as CFString, &enabledValue) == .success,
+                       let enabledValue,
+                       CFGetTypeID(enabledValue) == CFBooleanGetTypeID() {
+                        isEnabled = CFBooleanGetValue(enabledValue as! CFBoolean)
+                    }
+                    let ref = "r\(elements.count + 1)"
+                    elements.append(
+                        Element(
+                            ref: ref,
+                            role: role,
+                            title: title,
+                            value: rawValue,
+                            isEnabled: isEnabled,
+                            frame: frame,
+                            element: current,
+                            isInWebContent: isInWebContent,
+                            isTabElement: isTabElement
+                        )
                     )
-                )
+                }
             }
 
             if depth < maxDepth, elements.count < elementLimit {
-                for child in axChildren(current) {
-                    queue.append((child, depth + 1, isInWebContent, isInTabGroup))
+                var children = axChildren(current)
+                if depth == 0 {
+                    var toolbarRef: CFTypeRef?
+                    if AXUIElementCopyAttributeValue(current, "AXToolbar" as CFString, &toolbarRef) == .success,
+                       let toolbarRef,
+                       CFGetTypeID(toolbarRef) == AXUIElementGetTypeID() {
+                        let toolbarElement = toolbarRef as! AXUIElement
+                        if !children.contains(where: { CFEqual($0, toolbarElement) }) {
+                            children.append(toolbarElement)
+                        }
+                    }
+                }
+                for child in children {
+                    queue.append((child, depth + 1, isInWebContent, isInTabGroup, isInToolbar, windowFrame))
                 }
             }
         }
@@ -1778,14 +1883,21 @@ enum KlickAccessibilitySnapshot {
             return nil
         }
 
+        let center = CGPoint(x: target.frame.midX, y: target.frame.midY)
+        if target.isInWebContent {
+            do {
+                try KlickComputerUseMouseInput.leftClick(at: center)
+                return "mouseClick"
+            } catch {
+                return nil
+            }
+        }
         if AXUIElementPerformAction(target.element, kAXPressAction as CFString) == .success {
             return "axPress"
         }
-
-        let center = CGPoint(x: target.frame.midX, y: target.frame.midY)
         do {
             try KlickComputerUseMouseInput.leftClick(at: center)
-            return "frameClick"
+            return "mouseClick"
         } catch {
             return nil
         }
@@ -1859,6 +1971,7 @@ enum KlickAccessibilitySnapshot {
         let role: String
         let label: String
         let method: String
+        let targetPoint: CGPoint?
     }
 
     struct TextInsertResult {
@@ -1866,6 +1979,7 @@ enum KlickAccessibilitySnapshot {
         let verified: Bool
         let role: String
         let focusMethod: String
+        let targetPoint: CGPoint?
     }
 
     private static func focusedElement(forPid pid: pid_t) -> AXUIElement? {
@@ -1886,9 +2000,15 @@ enum KlickAccessibilitySnapshot {
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    static func insertText(_ text: String, forPid pid: pid_t, targetWindowFrame: CGRect?, hintedText: String?) -> TextInsertResult {
+    static func insertText(
+        _ text: String,
+        forPid pid: pid_t,
+        targetWindowFrame: CGRect?,
+        hintedText: String?,
+        replace: Bool = false
+    ) -> TextInsertResult {
         guard pid > 0 else {
-            return TextInsertResult(method: "none", verified: false, role: "", focusMethod: "none")
+            return TextInsertResult(method: "none", verified: false, role: "", focusMethod: "none", targetPoint: nil)
         }
 
         var element = focusedElement(forPid: pid)
@@ -1896,6 +2016,7 @@ enum KlickAccessibilitySnapshot {
             axString($0, attribute: kAXRoleAttribute as String)?.trimmingCharacters(in: .whitespacesAndNewlines)
         } ?? ""
         var focusMethod = "already_focused"
+        var targetPoint: CGPoint?
 
         if element == nil || !textInputRoles.contains(role) {
             let focusResult = focusTextInputIfNeeded(
@@ -1904,10 +2025,24 @@ enum KlickAccessibilitySnapshot {
                 hintedText: hintedText
             )
             focusMethod = focusResult?.method ?? "none"
+            targetPoint = focusResult?.targetPoint
             element = focusedElement(forPid: pid)
             role = element.flatMap {
                 axString($0, attribute: kAXRoleAttribute as String)?.trimmingCharacters(in: .whitespacesAndNewlines)
             } ?? ""
+        } else {
+            targetPoint = elementCenterInAppKitCoordinates(element)
+        }
+
+        if replace {
+            return replaceTextInFocusedInput(
+                text,
+                forPid: pid,
+                element: element,
+                role: role,
+                focusMethod: focusMethod,
+                targetPoint: targetPoint
+            )
         }
 
         if verifyInsertedText(text, in: element) {
@@ -1915,7 +2050,8 @@ enum KlickAccessibilitySnapshot {
                 method: "already_present",
                 verified: true,
                 role: role,
-                focusMethod: focusMethod
+                focusMethod: focusMethod,
+                targetPoint: targetPoint
             )
         }
 
@@ -1929,15 +2065,18 @@ enum KlickAccessibilitySnapshot {
                     method: "already_present",
                     verified: true,
                     role: freshRole,
-                    focusMethod: focusMethod
+                    focusMethod: focusMethod,
+                    targetPoint: targetPoint
                 )
             }
             selectExistingTextIfNeeded(in: freshElement, targetText: text)
             return typeTextWithCGEvent(
                 text,
                 forPid: pid,
+                targetWindowFrame: targetWindowFrame,
                 fallbackRole: freshRole,
-                focusMethod: focusMethod
+                focusMethod: focusMethod,
+                targetPoint: targetPoint
             )
         }
 
@@ -1953,10 +2092,18 @@ enum KlickAccessibilitySnapshot {
                     method: "ax_selected_text",
                     verified: true,
                     role: role,
-                    focusMethod: focusMethod
+                    focusMethod: focusMethod,
+                    targetPoint: targetPoint
                 )
             }
-            let selectedVerification = waitAndVerifyInsertedText(text, forPid: pid)
+            let selectedVerification = waitAndVerifyInsertedText(
+                text,
+                forPid: pid,
+                targetWindowFrame: targetWindowFrame,
+                maxWaitMilliseconds: 750,
+                intervalMilliseconds: 150,
+                allowSnapshotFallback: false
+            )
             if selectedVerification.verified {
                 let verifiedRole = selectedVerification.element.flatMap {
                     axString($0, attribute: kAXRoleAttribute as String)?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1965,7 +2112,8 @@ enum KlickAccessibilitySnapshot {
                     method: "ax_selected_text",
                     verified: true,
                     role: verifiedRole,
-                    focusMethod: focusMethod
+                    focusMethod: focusMethod,
+                    targetPoint: targetPoint
                 )
             }
 
@@ -1978,7 +2126,8 @@ enum KlickAccessibilitySnapshot {
                     method: "ax_selected_text",
                     verified: true,
                     role: valueRole,
-                    focusMethod: focusMethod
+                    focusMethod: focusMethod,
+                    targetPoint: targetPoint
                 )
             }
 
@@ -2019,10 +2168,18 @@ enum KlickAccessibilitySnapshot {
                         method: "ax_value",
                         verified: true,
                         role: valueRole,
-                        focusMethod: focusMethod
+                        focusMethod: focusMethod,
+                        targetPoint: targetPoint
                     )
                 }
-                let valueVerification = waitAndVerifyInsertedText(text, forPid: pid)
+                let valueVerification = waitAndVerifyInsertedText(
+                    text,
+                    forPid: pid,
+                    targetWindowFrame: targetWindowFrame,
+                    maxWaitMilliseconds: 750,
+                    intervalMilliseconds: 150,
+                    allowSnapshotFallback: false
+                )
                 if valueVerification.verified {
                     let verifiedRole = valueVerification.element.flatMap {
                         axString($0, attribute: kAXRoleAttribute as String)?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2031,7 +2188,8 @@ enum KlickAccessibilitySnapshot {
                         method: "ax_value",
                         verified: true,
                         role: verifiedRole,
-                        focusMethod: focusMethod
+                        focusMethod: focusMethod,
+                        targetPoint: targetPoint
                     )
                 }
             }
@@ -2046,19 +2204,125 @@ enum KlickAccessibilitySnapshot {
                 method: attemptedAXValue ? "ax_value" : "already_present",
                 verified: true,
                 role: cgFallbackRole,
-                focusMethod: focusMethod
+                focusMethod: focusMethod,
+                targetPoint: targetPoint
             )
         }
         selectExistingTextIfNeeded(in: freshBeforeCGEvent, targetText: text)
         return typeTextWithCGEvent(
             text,
             forPid: pid,
+            targetWindowFrame: targetWindowFrame,
             fallbackRole: cgFallbackRole,
-            focusMethod: focusMethod
+            focusMethod: focusMethod,
+            targetPoint: targetPoint
         )
     }
 
-    private static func waitAndVerifyInsertedText(
+    private static func replaceTextInFocusedInput(
+        _ text: String,
+        forPid pid: pid_t,
+        element: AXUIElement?,
+        role: String,
+        focusMethod: String,
+        targetPoint: CGPoint?
+    ) -> TextInsertResult {
+        if verifyReplacedText(text, in: element) {
+            return TextInsertResult(
+                method: "already_present",
+                verified: true,
+                role: role,
+                focusMethod: focusMethod,
+                targetPoint: targetPoint
+            )
+        }
+
+        if !isChromiumBasedBrowser(pid: pid),
+           let focused = element,
+           textInputRoles.contains(role) {
+            let valueSetResult = AXUIElementSetAttributeValue(
+                focused,
+                kAXValueAttribute as CFString,
+                text as CFString
+            )
+            if role == "AXSecureTextField" && valueSetResult == .success {
+                return TextInsertResult(
+                    method: "ax_value_replace",
+                    verified: true,
+                    role: role,
+                    focusMethod: focusMethod,
+                    targetPoint: targetPoint
+                )
+            }
+            let verification = waitAndVerifyReplacedText(text, forPid: pid)
+            if verification.verified {
+                let verifiedRole = verification.element.flatMap {
+                    axString($0, attribute: kAXRoleAttribute as String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                } ?? role
+                return TextInsertResult(
+                    method: "ax_value_replace",
+                    verified: true,
+                    role: verifiedRole,
+                    focusMethod: focusMethod,
+                    targetPoint: targetPoint
+                )
+            }
+        }
+
+        guard activateApp(pid: pid) else {
+            return TextInsertResult(method: "none", verified: false, role: role, focusMethod: focusMethod, targetPoint: targetPoint)
+        }
+
+        let freshElement = focusedElement(forPid: pid)
+        let freshRole = freshElement.flatMap {
+            axString($0, attribute: kAXRoleAttribute as String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        } ?? role
+
+        if let freshElement,
+           let existingValue = axString(freshElement, attribute: kAXValueAttribute as String),
+           !existingValue.isEmpty {
+            var fullRange = CFRange(location: 0, length: (existingValue as NSString).length)
+            if let axRange = AXValueCreate(.cfRange, &fullRange) {
+                _ = AXUIElementSetAttributeValue(
+                    freshElement,
+                    kAXSelectedTextRangeAttribute as CFString,
+                    axRange
+                )
+            }
+        }
+
+        _ = try? KlickComputerUseKeyboardInput.press("a", modifiers: ["command"], toPid: nil)
+        usleep(80_000)
+        _ = try? KlickComputerUseKeyboardInput.press("delete", modifiers: [], toPid: nil)
+        usleep(40_000)
+
+        var cgEventPosted = true
+        if !text.isEmpty {
+            do {
+                try KlickComputerUseKeyboardInput.typeCharacters(text, delayMilliseconds: 8, toPid: nil)
+            } catch {
+                cgEventPosted = false
+            }
+        }
+
+        if cgEventPosted {
+            let verification = waitAndVerifyReplacedText(text, forPid: pid)
+            let refreshedRole = verification.element.flatMap {
+                axString($0, attribute: kAXRoleAttribute as String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            } ?? freshRole
+            return TextInsertResult(
+                method: "cg_event_replace",
+                verified: verification.verified,
+                role: refreshedRole,
+                focusMethod: focusMethod,
+                targetPoint: targetPoint
+            )
+        }
+
+        return TextInsertResult(method: "none", verified: false, role: freshRole, focusMethod: focusMethod, targetPoint: targetPoint)
+    }
+
+    private static func waitAndVerifyReplacedText(
         _ text: String,
         forPid pid: pid_t,
         attempts: Int = 5,
@@ -2069,11 +2333,85 @@ enum KlickAccessibilitySnapshot {
             usleep(intervalMicroseconds)
             let freshElement = focusedElement(forPid: pid)
             lastElement = freshElement
-            if verifyInsertedText(text, in: freshElement) {
+            if verifyReplacedText(text, in: freshElement) {
                 return (freshElement, true)
             }
         }
         return (lastElement, false)
+    }
+
+    private static func verifyReplacedText(_ text: String, in element: AXUIElement?) -> Bool {
+        guard let element,
+              let currentValue = axString(element, attribute: kAXValueAttribute as String) else {
+            return false
+        }
+        let expected = normalizedForTextVerification(text)
+        let actual = normalizedForTextVerification(currentValue)
+        if expected.isEmpty {
+            return actual.isEmpty
+        }
+        return actual == expected
+    }
+
+    private static func waitAndVerifyInsertedText(
+        _ text: String,
+        forPid pid: pid_t,
+        targetWindowFrame: CGRect? = nil,
+        previousContentSignature: String = "",
+        maxWaitMilliseconds: Int = 1500,
+        intervalMilliseconds: Int = 100,
+        allowSnapshotFallback: Bool = true
+    ) -> (element: AXUIElement?, verified: Bool) {
+        let intervalUs = useconds_t(max(20, min(1000, intervalMilliseconds))) * 1_000
+        let deadline = CFAbsoluteTimeGetCurrent() + Double(max(0, maxWaitMilliseconds)) / 1000.0
+        var lastElement: AXUIElement?
+        var polled = false
+
+        while !polled || CFAbsoluteTimeGetCurrent() < deadline {
+            usleep(intervalUs)
+            polled = true
+            let freshElement = focusedElement(forPid: pid)
+            lastElement = freshElement
+            if verifyInsertedText(text, in: freshElement) {
+                return (freshElement, true)
+            }
+        }
+
+        if isChromiumBasedBrowser(pid: pid) {
+            _ = waitForContentToChangeAndSettleSync(
+                forPid: pid,
+                targetWindowFrame: targetWindowFrame,
+                previousWebSignature: "",
+                previousContentSignature: previousContentSignature,
+                maxWaitMilliseconds: 600,
+                quietMilliseconds: 150,
+                pollMilliseconds: 80
+            )
+            let postSettleElement = focusedElement(forPid: pid)
+            lastElement = postSettleElement
+            if verifyInsertedText(text, in: postSettleElement) {
+                return (postSettleElement, true)
+            }
+        }
+
+        if allowSnapshotFallback,
+           let snapshot = build(forPid: pid, targetWindowFrame: targetWindowFrame),
+           let matchedElement = verifyInsertedTextInSnapshot(text, in: snapshot) {
+            return (matchedElement, true)
+        }
+
+        return (lastElement, false)
+    }
+
+    private static func verifyInsertedTextInSnapshot(_ text: String, in snapshot: Snapshot) -> AXUIElement? {
+        guard !text.isEmpty else { return nil }
+        let expected = normalizedForTextVerification(text)
+        guard !expected.isEmpty else { return nil }
+        return snapshot.elements.first { element in
+            textInputRoles.contains(element.role)
+                && !element.value.isEmpty
+                && normalizedForTextVerification(element.value).contains(expected)
+        }?.element
     }
 
     private static func selectExistingTextIfNeeded(in element: AXUIElement?, targetText: String) {
@@ -2096,11 +2434,19 @@ enum KlickAccessibilitySnapshot {
     private static func typeTextWithCGEvent(
         _ text: String,
         forPid pid: pid_t,
+        targetWindowFrame: CGRect? = nil,
         fallbackRole: String,
-        focusMethod: String
+        focusMethod: String,
+        targetPoint: CGPoint?
     ) -> TextInsertResult {
         guard activateApp(pid: pid) else {
-            return TextInsertResult(method: "none", verified: false, role: fallbackRole, focusMethod: focusMethod)
+            return TextInsertResult(method: "none", verified: false, role: fallbackRole, focusMethod: focusMethod, targetPoint: targetPoint)
+        }
+        let previousContentSignature: String
+        if isChromiumBasedBrowser(pid: pid) {
+            previousContentSignature = build(forPid: pid, maxElements: 80, targetWindowFrame: targetWindowFrame)?.contentSignature ?? ""
+        } else {
+            previousContentSignature = ""
         }
         var cgEventPosted = false
         do {
@@ -2111,7 +2457,12 @@ enum KlickAccessibilitySnapshot {
         }
 
         if cgEventPosted {
-            let verification = waitAndVerifyInsertedText(text, forPid: pid)
+            let verification = waitAndVerifyInsertedText(
+                text,
+                forPid: pid,
+                targetWindowFrame: targetWindowFrame,
+                previousContentSignature: previousContentSignature
+            )
             let refreshedRole = verification.element.flatMap {
                 axString($0, attribute: kAXRoleAttribute as String)?.trimmingCharacters(in: .whitespacesAndNewlines)
             } ?? fallbackRole
@@ -2119,11 +2470,12 @@ enum KlickAccessibilitySnapshot {
                 method: "cg_event",
                 verified: verification.verified,
                 role: refreshedRole,
-                focusMethod: focusMethod
+                focusMethod: focusMethod,
+                targetPoint: targetPoint
             )
         }
 
-        return TextInsertResult(method: "none", verified: false, role: fallbackRole, focusMethod: focusMethod)
+        return TextInsertResult(method: "none", verified: false, role: fallbackRole, focusMethod: focusMethod, targetPoint: targetPoint)
     }
 
     private static func normalizedForTextVerification(_ value: String) -> String {
@@ -2131,7 +2483,8 @@ enum KlickAccessibilitySnapshot {
     }
 
     private static func verifyInsertedText(_ text: String, in element: AXUIElement?) -> Bool {
-        guard let element,
+        guard !text.isEmpty,
+              let element,
               let currentValue = axString(element, attribute: kAXValueAttribute as String) else {
             return false
         }
@@ -2182,8 +2535,16 @@ enum KlickAccessibilitySnapshot {
 
     static func focusTextInputIfNeeded(forPid pid: pid_t, targetWindowFrame: CGRect?, hintedText: String?) -> TextInputFocusResult? {
         guard AXIsProcessTrusted(), pid > 0 else { return nil }
-        if let role = focusedElementRole(forPid: pid), textInputRoles.contains(role) {
-            return TextInputFocusResult(clicked: false, role: role, label: "", method: "already_focused")
+        if let focused = focusedElement(forPid: pid),
+           let role = axString(focused, attribute: kAXRoleAttribute as String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           textInputRoles.contains(role) {
+            return TextInputFocusResult(
+                clicked: false,
+                role: role,
+                label: "",
+                method: "already_focused",
+                targetPoint: elementCenterInAppKitCoordinates(focused)
+            )
         }
         let candidates = textInputCandidates(forPid: pid, targetWindowFrame: targetWindowFrame)
         guard let target = bestTextInputCandidate(from: candidates, hintedText: hintedText) else { return nil }
@@ -2191,13 +2552,13 @@ enum KlickAccessibilitySnapshot {
         do {
             try KlickComputerUseMouseInput.leftClick(at: center)
             usleep(200_000)
-            return TextInputFocusResult(clicked: true, role: target.role, label: target.label, method: "centerClick")
+            return TextInputFocusResult(clicked: true, role: target.role, label: target.label, method: "centerClick", targetPoint: center)
         } catch {
             if AXUIElementSetAttributeValue(target.element, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success {
                 usleep(150_000)
-                return TextInputFocusResult(clicked: false, role: target.role, label: target.label, method: "axFocus")
+                return TextInputFocusResult(clicked: false, role: target.role, label: target.label, method: "axFocus", targetPoint: center)
             }
-            return TextInputFocusResult(clicked: false, role: target.role, label: target.label, method: "none")
+            return TextInputFocusResult(clicked: false, role: target.role, label: target.label, method: "none", targetPoint: nil)
         }
     }
 
@@ -2378,14 +2739,25 @@ enum KlickAccessibilitySnapshot {
         return string
     }
 
-    private static func axLabel(_ element: AXUIElement) -> String? {
-        [
-            axString(element, attribute: kAXTitleAttribute as String),
-            axString(element, attribute: kAXDescriptionAttribute as String),
-            axString(element, attribute: kAXValueAttribute as String)
-        ]
-        .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
-        .first { !$0.isEmpty }
+    private static func axLabel(_ element: AXUIElement, cachedValue: String? = nil) -> String? {
+        if let title = axString(element, attribute: kAXTitleAttribute as String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !title.isEmpty {
+            return title
+        }
+        if let description = axString(element, attribute: kAXDescriptionAttribute as String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !description.isEmpty {
+            return description
+        }
+        let value = (cachedValue ?? axString(element, attribute: kAXValueAttribute as String))?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !value.isEmpty {
+            return value
+        }
+        if let placeholder = axString(element, attribute: kAXPlaceholderValueAttribute as String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !placeholder.isEmpty {
+            return placeholder
+        }
+        return nil
     }
 
     private static func axFrameInAppKitCoordinates(_ element: AXUIElement) -> CGRect? {
@@ -2419,6 +2791,11 @@ enum KlickAccessibilitySnapshot {
         return CGRect(x: position.x, y: appKitY, width: size.width, height: size.height)
     }
 
+    private static func elementCenterInAppKitCoordinates(_ element: AXUIElement?) -> CGPoint? {
+        guard let element, let frame = axFrameInAppKitCoordinates(element) else { return nil }
+        return CGPoint(x: frame.midX, y: frame.midY)
+    }
+
     private static func globalAppKitY(fromAXY axY: CGFloat, height: CGFloat) -> CGFloat {
         let menuBarScreenMaxY = NSScreen.screens.first?.frame.maxY
             ?? NSScreen.main?.frame.maxY
@@ -2437,7 +2814,8 @@ enum KlickAccessibilitySnapshot {
         let y = Int(element.frame.origin.y.rounded())
         let width = Int(element.frame.width.rounded())
         let height = Int(element.frame.height.rounded())
-        return "\(element.ref) \(role) \"\(title)\" @ \(x),\(y) \(width)x\(height)"
+        let disabledSuffix = element.isEnabled ? "" : " (disabled)"
+        return "\(element.ref) \(role) \"\(title)\" @ \(x),\(y) \(width)x\(height)\(disabledSuffix)"
     }
 
     private static func compactRole(_ role: String) -> String {
@@ -2786,7 +3164,7 @@ enum KlickAccessibilityMenu {
         return nil
     }
 
-    private static func normalizeTitle(_ value: String) -> String {
+    nonisolated private static func normalizeTitle(_ value: String) -> String {
         value
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .precomposedStringWithCanonicalMapping

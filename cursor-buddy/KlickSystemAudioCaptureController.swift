@@ -33,15 +33,16 @@ final class KlickSystemAudioCaptureController: NSObject, SCStreamOutput, SCStrea
         onStateChanged: @escaping (CaptureState) -> Void,
         onAudioBuffer: ((AVAudioPCMBuffer) -> Void)? = nil
     ) async throws {
-        self.stateChanged = onStateChanged
-        self.audioBufferHandler = onAudioBuffer
-        // H6: all writer/input/state mutations are serialized on `queue` (the
-        // same serial queue the audio callback runs on) so the callback cannot
-        // observe a half-constructed writer/input pair.
-        queue.sync {
+        // H6: all writer/input/state/callback mutations are serialized on `queue`
+        // (the same serial queue the audio callback runs on) so the callback
+        // cannot observe a half-constructed writer/input pair or stale handler.
+        let initialNotification = queue.sync { () -> (CaptureState, ((CaptureState) -> Void)?) in
+            stateChanged = onStateChanged
+            audioBufferHandler = onAudioBuffer
             state = CaptureState(isRunning: false, outputURL: outputURL, errorMessage: nil, receivedAudioBuffers: 0)
+            return (state, stateChanged)
         }
-        notifyStateChanged()
+        dispatchStateChange(snapshot: initialNotification.0, handler: initialNotification.1)
 
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         guard let display = content.displays.first else {
@@ -84,8 +85,11 @@ final class KlickSystemAudioCaptureController: NSObject, SCStreamOutput, SCStrea
             self.stream = stream
         }
         try await stream.startCapture()
-        queue.sync { state.isRunning = true }
-        notifyStateChanged()
+        let startedNotification = queue.sync { () -> (CaptureState, ((CaptureState) -> Void)?) in
+            state.isRunning = true
+            return (state, stateChanged)
+        }
+        dispatchStateChange(snapshot: startedNotification.0, handler: startedNotification.1)
     }
 
     func stop() async {
@@ -119,18 +123,22 @@ final class KlickSystemAudioCaptureController: NSObject, SCStreamOutput, SCStrea
             }
         }
 
-        queue.sync { state.isRunning = false }
-        notifyStateChanged()
+        let stoppedNotification = queue.sync { () -> (CaptureState, ((CaptureState) -> Void)?) in
+            state.isRunning = false
+            return (state, stateChanged)
+        }
+        dispatchStateChange(snapshot: stoppedNotification.0, handler: stoppedNotification.1)
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
         // H6: mutate state on `queue` to serialize with the audio callback and
         // start()/stop().
-        queue.sync {
+        let errorNotification = queue.sync { () -> (CaptureState, ((CaptureState) -> Void)?) in
             state.isRunning = false
             state.errorMessage = error.localizedDescription
+            return (state, stateChanged)
         }
-        notifyStateChanged()
+        dispatchStateChange(snapshot: errorNotification.0, handler: errorNotification.1)
     }
 
     func stream(
@@ -160,14 +168,16 @@ final class KlickSystemAudioCaptureController: NSObject, SCStreamOutput, SCStrea
 
         state.receivedAudioBuffers += 1
         if state.receivedAudioBuffers == 1 || state.receivedAudioBuffers % 30 == 0 {
-            notifyStateChanged()
+            dispatchStateChange(snapshot: state, handler: stateChanged)
         }
     }
 
-    private func notifyStateChanged() {
-        let snapshot = state
-        DispatchQueue.main.async { [stateChanged] in
-            stateChanged?(snapshot)
+    private func dispatchStateChange(
+        snapshot: CaptureState,
+        handler: ((CaptureState) -> Void)?
+    ) {
+        DispatchQueue.main.async {
+            handler?(snapshot)
         }
     }
 

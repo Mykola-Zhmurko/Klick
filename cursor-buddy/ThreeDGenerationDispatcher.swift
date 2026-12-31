@@ -18,6 +18,12 @@ import OC3DCore
 @MainActor
 enum ThreeDGenerationDispatcher {
 
+    struct ParsedTrigger: Equatable {
+        let originalText: String
+        let prompt: String
+        let style: ThreeDStyle
+    }
+
     struct Match {
         /// The exact substring that triggered (so caller can strip / replace).
         let originalText: String
@@ -31,29 +37,54 @@ enum ThreeDGenerationDispatcher {
 
     // MARK: - Entry points
 
+    /// Parse explicit 3D triggers from text without starting jobs.
+    static func parseTriggers(in text: String) -> [ParsedTrigger] {
+        var triggers: [ParsedTrigger] = []
+
+        // 1. /3d <prompt>  (one per line)
+        for line in text.components(separatedBy: .newlines) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if let trigger = parseSlashCommandTrigger(trimmed) {
+                triggers.append(trigger)
+            }
+        }
+
+        // 2. [OPENCLICKY_3D] sentinel — anywhere in text, possibly multi-line.
+        triggers.append(contentsOf: parseSentinelTriggers(text))
+
+        return triggers
+    }
+
+    /// Only explicit user input may trigger 3D generation; assistant replies are
+    /// deliberately ignored to prevent prompt-injected or unintended paid jobs.
+    static func parseUserExchangeTriggers(userTranscript: String, assistantResponse _: String) -> [ParsedTrigger] {
+        parseTriggers(in: userTranscript)
+    }
+
+    /// Scan explicit user input from a voice/text exchange and dispatch matches.
+    /// Assistant responses are never scanned.
+    @discardableResult
+    static func scanAndDispatchUserExchange(userTranscript: String, assistantResponse: String) -> [Match] {
+        parseUserExchangeTriggers(userTranscript: userTranscript, assistantResponse: assistantResponse)
+            .compactMap { dispatch(originalText: $0.originalText, prompt: $0.prompt, style: $0.style) }
+    }
+
     /// Scan a block of text. Returns matches in order found. Each match has
     /// already started a generation job — caller only needs to substitute the
     /// `originalText` with `userMessage` in the displayed transcript.
     @discardableResult
     static func scanAndDispatch(_ text: String) -> [Match] {
-        var matches: [Match] = []
-
-        // 1. /3d <prompt>  (one per line)
-        for line in text.components(separatedBy: .newlines) {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if let match = parseSlashCommand(trimmed) {
-                matches.append(match)
-            }
-        }
-
-        // 2. [OPENCLICKY_3D] sentinel — anywhere in text, possibly multi-line.
-        matches.append(contentsOf: parseSentinels(text))
-
-        return matches
+        parseTriggers(in: text)
+            .compactMap { dispatch(originalText: $0.originalText, prompt: $0.prompt, style: $0.style) }
     }
 
     /// Try to parse a single line as `/3d <prompt>`. Returns nil if not a match.
     static func parseSlashCommand(_ line: String) -> Match? {
+        guard let trigger = parseSlashCommandTrigger(line) else { return nil }
+        return dispatch(originalText: trigger.originalText, prompt: trigger.prompt, style: trigger.style)
+    }
+
+    private static func parseSlashCommandTrigger(_ line: String) -> ParsedTrigger? {
         let trimmed = line.trimmingCharacters(in: .whitespaces)
         guard let range = trimmed.range(of: #"^/3d\b\s*"#, options: .regularExpression) else {
             return nil
@@ -61,11 +92,11 @@ enum ThreeDGenerationDispatcher {
         let prompt = String(trimmed[range.upperBound...])
             .trimmingCharacters(in: .whitespaces)
         guard !prompt.isEmpty else { return nil }
-        return dispatch(originalText: line, prompt: prompt, style: .lowPolyStylized)
+        return ParsedTrigger(originalText: line, prompt: prompt, style: .lowPolyStylized)
     }
 
     /// Find every `[OPENCLICKY_3D] prompt: ...` occurrence in arbitrary text.
-    private static func parseSentinels(_ text: String) -> [Match] {
+    private static func parseSentinelTriggers(_ text: String) -> [ParsedTrigger] {
         let pattern = #"\[OPENCLICKY_3D\][^\n]*"#
         guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive])
         else { return [] }
@@ -74,13 +105,11 @@ enum ThreeDGenerationDispatcher {
         let range = NSRange(location: 0, length: nsText.length)
         let results = regex.matches(in: text, options: [], range: range)
 
-        var out: [Match] = []
+        var out: [ParsedTrigger] = []
         for r in results {
             let line = nsText.substring(with: r.range)
             guard let (prompt, style) = extractSentinelFields(from: line) else { continue }
-            if let m = dispatch(originalText: line, prompt: prompt, style: style) {
-                out.append(m)
-            }
+            out.append(ParsedTrigger(originalText: line, prompt: prompt, style: style))
         }
         return out
     }

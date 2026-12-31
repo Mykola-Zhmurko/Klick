@@ -206,45 +206,58 @@ public struct DSPrimaryButtonStyle: ButtonStyle {
         self.isFullWidth = isFullWidth
     }
 
-    @State private var isHovered = false
-
-    public func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 16, weight: .medium))
-            .foregroundColor(DS.Colors.textOnAccent)
-            .frame(maxWidth: isFullWidth ? .infinity : nil)
-            .padding(.vertical, 14)
-            .padding(.horizontal, isFullWidth ? 0 : 20)
-            .background(
-                Capsule()
-                    .fill(buttonBackgroundColor(isPressed: configuration.isPressed))
-            )
-            .overlay(
-                Capsule()
-                    .strokeBorder(DS.Colors.edgeLight, lineWidth: 1)
-                    .shadow(color: DS.Colors.edgeOuterShadow, radius: 0, x: 0, y: 1)
-            )
-            .animation(.easeOut(duration: 0.15), value: isHovered)
-            .shadow(
-                color: DS.Colors.accent.opacity(isHovered ? 0.24 : 0),
-                radius: isHovered ? 12 : 0
-            )
-            .scaleEffect(configuration.isPressed ? 0.97 : (isHovered ? 1.03 : 1.0))
-            .animation(.easeInOut(duration: isHovered ? 0.6 : 0.3), value: isHovered)
-            .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
-            .onHover { hovering in
-                isHovered = hovering
-                if hovering { NSCursor.pointingHand.push() } else { NSCursor.pop() }
-            }
+    public func makeBody(configuration: Configuration) -> Body {
+        Body(configuration: configuration, isFullWidth: isFullWidth)
     }
 
-    private func buttonBackgroundColor(isPressed: Bool) -> Color {
-        if isPressed {
-            return DS.Colors.accentHover.blendedWithWhite(fraction: DS.StateLayer.pressed)
-        } else if isHovered {
-            return DS.Colors.accentHover
-        } else {
-            return DS.Colors.accent
+    public struct Body: View {
+        let configuration: Configuration
+        let isFullWidth: Bool
+        @State private var isHovered = false
+
+        init(configuration: Configuration, isFullWidth: Bool) {
+            self.configuration = configuration
+            self.isFullWidth = isFullWidth
+        }
+
+        public var body: some View {
+            configuration.label
+                .font(.system(size: 16, weight: .medium))
+                .foregroundColor(DS.Colors.textOnAccent)
+                .frame(maxWidth: isFullWidth ? .infinity : nil)
+                .padding(.vertical, 14)
+                .padding(.horizontal, isFullWidth ? 0 : 20)
+                .background(
+                    Capsule()
+                        .fill(buttonBackgroundColor(isPressed: configuration.isPressed))
+                )
+                .overlay(
+                    Capsule()
+                        .strokeBorder(DS.Colors.edgeLight, lineWidth: 1)
+                        .shadow(color: DS.Colors.edgeOuterShadow, radius: 0, x: 0, y: 1)
+                )
+                .animation(.easeOut(duration: 0.15), value: isHovered)
+                .shadow(
+                    color: DS.Colors.accent.opacity(isHovered ? 0.24 : 0),
+                    radius: isHovered ? 12 : 0
+                )
+                .scaleEffect(configuration.isPressed ? 0.97 : (isHovered ? 1.03 : 1.0))
+                .animation(.easeInOut(duration: isHovered ? 0.6 : 0.3), value: isHovered)
+                .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
+                .onHover { hovering in
+                    isHovered = hovering
+                    if hovering { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+                }
+        }
+
+        private func buttonBackgroundColor(isPressed: Bool) -> Color {
+            if isPressed {
+                return DS.Colors.accentHover.blendedWithWhite(fraction: DS.StateLayer.pressed)
+            } else if isHovered {
+                return DS.Colors.accentHover
+            } else {
+                return DS.Colors.accent
+            }
         }
     }
 }
@@ -256,40 +269,53 @@ public struct DSSecondaryButtonStyle: ButtonStyle {
         self.isFullWidth = isFullWidth
     }
 
-    @State private var isHovered = false
-
-    public func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 16, weight: .medium))
-            .foregroundColor(DS.Colors.textPrimary)
-            .frame(maxWidth: isFullWidth ? .infinity : nil)
-            .padding(.vertical, 12)
-            .padding(.horizontal, isFullWidth ? 0 : 16)
-            .background(
-                Capsule()
-                    .fill(buttonBackgroundColor(isPressed: configuration.isPressed))
-            )
-            .overlay(
-                Capsule()
-                    .strokeBorder(DS.Colors.edgeLight, lineWidth: 1)
-                    .shadow(color: DS.Colors.edgeOuterShadow, radius: 0, x: 0, y: 1)
-            )
-            .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
-            .animation(.easeOut(duration: DS.Animation.fast), value: configuration.isPressed)
-            .animation(.easeOut(duration: DS.Animation.fast), value: isHovered)
-            .onHover { hovering in
-                isHovered = hovering
-                if hovering { NSCursor.pointingHand.push() } else { NSCursor.pop() }
-            }
+    public func makeBody(configuration: Configuration) -> Body {
+        Body(configuration: configuration, isFullWidth: isFullWidth)
     }
 
-    private func buttonBackgroundColor(isPressed: Bool) -> Color {
-        if isPressed {
-            return DS.Colors.surface4
-        } else if isHovered {
-            return DS.Colors.surface3
-        } else {
-            return DS.Colors.surface2
+    public struct Body: View {
+        let configuration: Configuration
+        let isFullWidth: Bool
+        @State private var isHovered = false
+
+        init(configuration: Configuration, isFullWidth: Bool) {
+            self.configuration = configuration
+            self.isFullWidth = isFullWidth
+        }
+
+        public var body: some View {
+            configuration.label
+                .font(.system(size: 16, weight: .medium))
+                .foregroundColor(DS.Colors.textPrimary)
+                .frame(maxWidth: isFullWidth ? .infinity : nil)
+                .padding(.vertical, 12)
+                .padding(.horizontal, isFullWidth ? 0 : 16)
+                .background(
+                    Capsule()
+                        .fill(buttonBackgroundColor(isPressed: configuration.isPressed))
+                )
+                .overlay(
+                    Capsule()
+                        .strokeBorder(DS.Colors.edgeLight, lineWidth: 1)
+                        .shadow(color: DS.Colors.edgeOuterShadow, radius: 0, x: 0, y: 1)
+                )
+                .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
+                .animation(.easeOut(duration: DS.Animation.fast), value: configuration.isPressed)
+                .animation(.easeOut(duration: DS.Animation.fast), value: isHovered)
+                .onHover { hovering in
+                    isHovered = hovering
+                    if hovering { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+                }
+        }
+
+        private func buttonBackgroundColor(isPressed: Bool) -> Color {
+            if isPressed {
+                return DS.Colors.surface4
+            } else if isHovered {
+                return DS.Colors.surface3
+            } else {
+                return DS.Colors.surface2
+            }
         }
     }
 }
@@ -297,45 +323,56 @@ public struct DSSecondaryButtonStyle: ButtonStyle {
 public struct DSTertiaryButtonStyle: ButtonStyle {
     public init() {}
 
-    @State private var isHovered = false
-
-    public func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 16, weight: .medium))
-            .foregroundColor(
-                configuration.isPressed
-                    ? DS.Colors.accentHover
-                    : isHovered
-                        ? DS.Colors.accentText
-                        : DS.Colors.textSecondary
-            )
-            .padding(.vertical, 8)
-            .padding(.horizontal, 12)
-            .background(
-                Capsule()
-                    .fill(buttonBackgroundColor(isPressed: configuration.isPressed))
-            )
-            .overlay(
-                Capsule()
-                    .strokeBorder(DS.Colors.edgeLight.opacity(isHovered || configuration.isPressed ? 1.0 : 0.65), lineWidth: 1)
-                    .shadow(color: DS.Colors.edgeOuterShadow, radius: 0, x: 0, y: 1)
-            )
-            .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
-            .animation(.easeOut(duration: DS.Animation.fast), value: configuration.isPressed)
-            .animation(.easeOut(duration: DS.Animation.fast), value: isHovered)
-            .onHover { hovering in
-                isHovered = hovering
-                if hovering { NSCursor.pointingHand.push() } else { NSCursor.pop() }
-            }
+    public func makeBody(configuration: Configuration) -> Body {
+        Body(configuration: configuration)
     }
 
-    private func buttonBackgroundColor(isPressed: Bool) -> Color {
-        if isPressed {
-            return DS.Colors.surface3
-        } else if isHovered {
-            return DS.Colors.surface2
-        } else {
-            return Color.clear
+    public struct Body: View {
+        let configuration: Configuration
+        @State private var isHovered = false
+
+        init(configuration: Configuration) {
+            self.configuration = configuration
+        }
+
+        public var body: some View {
+            configuration.label
+                .font(.system(size: 16, weight: .medium))
+                .foregroundColor(
+                    configuration.isPressed
+                        ? DS.Colors.accentHover
+                        : isHovered
+                            ? DS.Colors.accentText
+                            : DS.Colors.textSecondary
+                )
+                .padding(.vertical, 8)
+                .padding(.horizontal, 12)
+                .background(
+                    Capsule()
+                        .fill(buttonBackgroundColor(isPressed: configuration.isPressed))
+                )
+                .overlay(
+                    Capsule()
+                        .strokeBorder(DS.Colors.edgeLight.opacity(isHovered || configuration.isPressed ? 1.0 : 0.65), lineWidth: 1)
+                        .shadow(color: DS.Colors.edgeOuterShadow, radius: 0, x: 0, y: 1)
+                )
+                .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
+                .animation(.easeOut(duration: DS.Animation.fast), value: configuration.isPressed)
+                .animation(.easeOut(duration: DS.Animation.fast), value: isHovered)
+                .onHover { hovering in
+                    isHovered = hovering
+                    if hovering { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+                }
+        }
+
+        private func buttonBackgroundColor(isPressed: Bool) -> Color {
+            if isPressed {
+                return DS.Colors.surface3
+            } else if isHovered {
+                return DS.Colors.surface2
+            } else {
+                return Color.clear
+            }
         }
     }
 }
@@ -347,24 +384,37 @@ public struct DSTextButtonStyle: ButtonStyle {
         self.fontSize = fontSize
     }
 
-    @State private var isHovered = false
+    public func makeBody(configuration: Configuration) -> Body {
+        Body(configuration: configuration, fontSize: fontSize)
+    }
 
-    public func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: fontSize, weight: .medium))
-            .foregroundColor(
-                configuration.isPressed
-                    ? DS.Colors.textPrimary
-                    : isHovered
+    public struct Body: View {
+        let configuration: Configuration
+        let fontSize: CGFloat
+        @State private var isHovered = false
+
+        init(configuration: Configuration, fontSize: CGFloat) {
+            self.configuration = configuration
+            self.fontSize = fontSize
+        }
+
+        public var body: some View {
+            configuration.label
+                .font(.system(size: fontSize, weight: .medium))
+                .foregroundColor(
+                    configuration.isPressed
                         ? DS.Colors.textPrimary
-                        : DS.Colors.textTertiary
-            )
-            .animation(.easeOut(duration: DS.Animation.fast), value: configuration.isPressed)
-            .animation(.easeOut(duration: DS.Animation.fast), value: isHovered)
-            .onHover { hovering in
-                isHovered = hovering
-                if hovering { NSCursor.pointingHand.push() } else { NSCursor.pop() }
-            }
+                        : isHovered
+                            ? DS.Colors.textPrimary
+                            : DS.Colors.textTertiary
+                )
+                .animation(.easeOut(duration: DS.Animation.fast), value: configuration.isPressed)
+                .animation(.easeOut(duration: DS.Animation.fast), value: isHovered)
+                .onHover { hovering in
+                    isHovered = hovering
+                    if hovering { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+                }
+        }
     }
 }
 
@@ -375,51 +425,64 @@ public struct DSOutlinedButtonStyle: ButtonStyle {
         self.isFullWidth = isFullWidth
     }
 
-    @State private var isHovered = false
-
-    public func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 16, weight: .medium))
-            .foregroundColor(DS.Colors.textPrimary)
-            .frame(maxWidth: isFullWidth ? .infinity : nil)
-            .padding(.vertical, 12)
-            .padding(.horizontal, isFullWidth ? 0 : 16)
-            .background(
-                Capsule()
-                    .fill(buttonBackgroundColor(isPressed: configuration.isPressed))
-            )
-            .overlay(
-                Capsule()
-                    .strokeBorder(
-                        borderColor(isPressed: configuration.isPressed),
-                        lineWidth: 1
-                    )
-                    .shadow(color: DS.Colors.edgeOuterShadow, radius: 0, x: 0, y: 1)
-            )
-            .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
-            .animation(.easeOut(duration: DS.Animation.fast), value: configuration.isPressed)
-            .animation(.easeOut(duration: DS.Animation.fast), value: isHovered)
-            .onHover { hovering in
-                isHovered = hovering
-                if hovering { NSCursor.pointingHand.push() } else { NSCursor.pop() }
-            }
+    public func makeBody(configuration: Configuration) -> Body {
+        Body(configuration: configuration, isFullWidth: isFullWidth)
     }
 
-    private func buttonBackgroundColor(isPressed: Bool) -> Color {
-        if isPressed {
-            return DS.Colors.surface3
-        } else if isHovered {
-            return DS.Colors.surface2
-        } else {
-            return DS.Colors.surface1
+    public struct Body: View {
+        let configuration: Configuration
+        let isFullWidth: Bool
+        @State private var isHovered = false
+
+        init(configuration: Configuration, isFullWidth: Bool) {
+            self.configuration = configuration
+            self.isFullWidth = isFullWidth
         }
-    }
 
-    private func borderColor(isPressed: Bool) -> Color {
-        if isPressed || isHovered {
-            return DS.Colors.edgeInset.opacity(1.0)
-        } else {
-            return DS.Colors.edgeInset.opacity(0.78)
+        public var body: some View {
+            configuration.label
+                .font(.system(size: 16, weight: .medium))
+                .foregroundColor(DS.Colors.textPrimary)
+                .frame(maxWidth: isFullWidth ? .infinity : nil)
+                .padding(.vertical, 12)
+                .padding(.horizontal, isFullWidth ? 0 : 16)
+                .background(
+                    Capsule()
+                        .fill(buttonBackgroundColor(isPressed: configuration.isPressed))
+                )
+                .overlay(
+                    Capsule()
+                        .strokeBorder(
+                            borderColor(isPressed: configuration.isPressed),
+                            lineWidth: 1
+                        )
+                        .shadow(color: DS.Colors.edgeOuterShadow, radius: 0, x: 0, y: 1)
+                )
+                .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
+                .animation(.easeOut(duration: DS.Animation.fast), value: configuration.isPressed)
+                .animation(.easeOut(duration: DS.Animation.fast), value: isHovered)
+                .onHover { hovering in
+                    isHovered = hovering
+                    if hovering { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+                }
+        }
+
+        private func buttonBackgroundColor(isPressed: Bool) -> Color {
+            if isPressed {
+                return DS.Colors.surface3
+            } else if isHovered {
+                return DS.Colors.surface2
+            } else {
+                return DS.Colors.surface1
+            }
+        }
+
+        private func borderColor(isPressed: Bool) -> Color {
+            if isPressed || isHovered {
+                return DS.Colors.edgeInset.opacity(1.0)
+            } else {
+                return DS.Colors.edgeInset.opacity(0.78)
+            }
         }
     }
 }
@@ -427,54 +490,65 @@ public struct DSOutlinedButtonStyle: ButtonStyle {
 public struct DSDestructiveButtonStyle: ButtonStyle {
     public init() {}
 
-    @State private var isHovered = false
-
-    public func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: 16, weight: .medium))
-            .foregroundColor(
-                isHovered || configuration.isPressed
-                    ? .white
-                    : DS.Colors.destructiveText
-            )
-            .padding(.vertical, 10)
-            .padding(.horizontal, 16)
-            .background(
-                Capsule()
-                    .fill(buttonBackgroundColor(isPressed: configuration.isPressed))
-            )
-            .overlay(
-                Capsule()
-                    .strokeBorder(
-                        borderColor(isPressed: configuration.isPressed),
-                        lineWidth: 1
-                    )
-                    .shadow(color: DS.Colors.edgeOuterShadow, radius: 0, x: 0, y: 1)
-            )
-            .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
-            .animation(.easeOut(duration: DS.Animation.fast), value: configuration.isPressed)
-            .animation(.easeOut(duration: DS.Animation.fast), value: isHovered)
-            .onHover { hovering in
-                isHovered = hovering
-                if hovering { NSCursor.pointingHand.push() } else { NSCursor.pop() }
-            }
+    public func makeBody(configuration: Configuration) -> Body {
+        Body(configuration: configuration)
     }
 
-    private func buttonBackgroundColor(isPressed: Bool) -> Color {
-        if isPressed {
-            return DS.Colors.destructive.opacity(0.40)
-        } else if isHovered {
-            return DS.Colors.destructive.opacity(0.30)
-        } else {
-            return DS.Colors.destructive.opacity(0.10)
+    public struct Body: View {
+        let configuration: Configuration
+        @State private var isHovered = false
+
+        init(configuration: Configuration) {
+            self.configuration = configuration
         }
-    }
 
-    private func borderColor(isPressed: Bool) -> Color {
-        if isPressed || isHovered {
-            return DS.Colors.destructive.opacity(0.40)
-        } else {
-            return DS.Colors.destructive.opacity(0.15)
+        public var body: some View {
+            configuration.label
+                .font(.system(size: 16, weight: .medium))
+                .foregroundColor(
+                    isHovered || configuration.isPressed
+                        ? .white
+                        : DS.Colors.destructiveText
+                )
+                .padding(.vertical, 10)
+                .padding(.horizontal, 16)
+                .background(
+                    Capsule()
+                        .fill(buttonBackgroundColor(isPressed: configuration.isPressed))
+                )
+                .overlay(
+                    Capsule()
+                        .strokeBorder(
+                            borderColor(isPressed: configuration.isPressed),
+                            lineWidth: 1
+                        )
+                        .shadow(color: DS.Colors.edgeOuterShadow, radius: 0, x: 0, y: 1)
+                )
+                .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
+                .animation(.easeOut(duration: DS.Animation.fast), value: configuration.isPressed)
+                .animation(.easeOut(duration: DS.Animation.fast), value: isHovered)
+                .onHover { hovering in
+                    isHovered = hovering
+                    if hovering { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+                }
+        }
+
+        private func buttonBackgroundColor(isPressed: Bool) -> Color {
+            if isPressed {
+                return DS.Colors.destructive.opacity(0.40)
+            } else if isHovered {
+                return DS.Colors.destructive.opacity(0.30)
+            } else {
+                return DS.Colors.destructive.opacity(0.10)
+            }
+        }
+
+        private func borderColor(isPressed: Bool) -> Color {
+            if isPressed || isHovered {
+                return DS.Colors.destructive.opacity(0.40)
+            } else {
+                return DS.Colors.destructive.opacity(0.15)
+            }
         }
     }
 }
@@ -492,130 +566,166 @@ public struct DSIconButtonStyle: ButtonStyle {
         self.tooltipAlignment = tooltipAlignment
     }
 
-    @State private var isHovered = false
-    @State private var isTooltipVisible = false
-    @State private var tooltipShowWorkItem: DispatchWorkItem? = nil
+    public func makeBody(configuration: Configuration) -> Body {
+        Body(
+            configuration: configuration,
+            size: size,
+            isDestructiveOnHover: isDestructiveOnHover,
+            tooltipText: tooltipText,
+            tooltipAlignment: tooltipAlignment
+        )
+    }
 
-    public func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.system(size: size * 0.43, weight: .semibold))
-            .foregroundColor(iconColor(isPressed: configuration.isPressed))
-            .frame(width: size, height: size)
-            .background(
-                Circle()
-                    .fill(circleBackgroundColor(isPressed: configuration.isPressed))
-            )
-            .overlay(
-                Circle()
-                    .strokeBorder(circleBorderColor(isPressed: configuration.isPressed), lineWidth: 1)
-                    .shadow(color: DS.Colors.edgeOuterShadow, radius: 0, x: 0, y: 1)
-            )
-            .scaleEffect(configuration.isPressed ? 0.93 : 1.0)
-            .animation(.easeOut(duration: DS.Animation.fast), value: configuration.isPressed)
-            .animation(.easeOut(duration: DS.Animation.fast), value: isHovered)
-            .contentShape(Circle())
-            .overlay(PointerCursorView())
-            .onHover { hovering in
-                isHovered = hovering
-                tooltipShowWorkItem?.cancel()
-                if hovering {
-                    let workItem = DispatchWorkItem {
-                        withAnimation(.easeOut(duration: 0.15)) {
-                            isTooltipVisible = true
+    public struct Body: View {
+        let configuration: Configuration
+        let size: CGFloat
+        let isDestructiveOnHover: Bool
+        let tooltipText: String?
+        let tooltipAlignment: Alignment
+
+        @State private var isHovered = false
+        @State private var isTooltipVisible = false
+        @State private var tooltipShowWorkItem: DispatchWorkItem? = nil
+
+        init(
+            configuration: Configuration,
+            size: CGFloat,
+            isDestructiveOnHover: Bool,
+            tooltipText: String?,
+            tooltipAlignment: Alignment
+        ) {
+            self.configuration = configuration
+            self.size = size
+            self.isDestructiveOnHover = isDestructiveOnHover
+            self.tooltipText = tooltipText
+            self.tooltipAlignment = tooltipAlignment
+        }
+
+        public var body: some View {
+            configuration.label
+                .font(.system(size: size * 0.43, weight: .semibold))
+                .foregroundColor(iconColor(isPressed: configuration.isPressed))
+                .frame(width: size, height: size)
+                .background(
+                    Circle()
+                        .fill(circleBackgroundColor(isPressed: configuration.isPressed))
+                )
+                .overlay(
+                    Circle()
+                        .strokeBorder(circleBorderColor(isPressed: configuration.isPressed), lineWidth: 1)
+                        .shadow(color: DS.Colors.edgeOuterShadow, radius: 0, x: 0, y: 1)
+                )
+                .scaleEffect(configuration.isPressed ? 0.93 : 1.0)
+                .animation(.easeOut(duration: DS.Animation.fast), value: configuration.isPressed)
+                .animation(.easeOut(duration: DS.Animation.fast), value: isHovered)
+                .contentShape(Circle())
+                .overlay(PointerCursorView())
+                .onHover { hovering in
+                    isHovered = hovering
+                    tooltipShowWorkItem?.cancel()
+                    if hovering {
+                        let workItem = DispatchWorkItem {
+                            withAnimation(.easeOut(duration: 0.15)) {
+                                isTooltipVisible = true
+                            }
+                        }
+                        tooltipShowWorkItem = workItem
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: workItem)
+                    } else {
+                        withAnimation(.easeOut(duration: 0.1)) {
+                            isTooltipVisible = false
                         }
                     }
-                    tooltipShowWorkItem = workItem
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: workItem)
+                }
+                .onDisappear {
+                    tooltipShowWorkItem?.cancel()
+                    tooltipShowWorkItem = nil
+                }
+                .overlay(
+                    Group {
+                        if isTooltipVisible, let text = tooltipText, !text.isEmpty {
+                            Text(text)
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundColor(DS.Colors.textSecondary)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 6)
+                                        .fill(DS.Colors.surface3.opacity(0.85))
+                                )
+                                .overlay(
+                                    ZStack {
+                                        RoundedRectangle(cornerRadius: 6)
+                                            .stroke(Color.white.opacity(0.20), lineWidth: 0.8)
+
+                                        RoundedRectangle(cornerRadius: 6)
+                                            .trim(from: 0, to: 0.5)
+                                            .stroke(
+                                                LinearGradient(
+                                                    colors: [
+                                                        Color.white.opacity(0.10),
+                                                        Color.white.opacity(0.02)
+                                                    ],
+                                                    startPoint: .top,
+                                                    endPoint: .bottom
+                                                ),
+                                                lineWidth: 0.8
+                                            )
+                                    }
+                                )
+                                .shadow(color: Color.black.opacity(0.42), radius: 14, x: 0, y: 8)
+                                .shadow(color: Color.black.opacity(0.26), radius: 4, x: 0, y: 2)
+                                .fixedSize()
+                                .offset(y: -(size / 2 + 20))
+                                .allowsHitTesting(false)
+                                .transition(.opacity)
+                        }
+                    },
+                    alignment: tooltipAlignment
+                )
+        }
+
+        private func iconColor(isPressed: Bool) -> Color {
+            if isDestructiveOnHover && (isHovered || isPressed) {
+                return .white
+            }
+            if isPressed {
+                return DS.Colors.textPrimary
+            } else if isHovered {
+                return DS.Colors.textPrimary
+            } else {
+                return DS.Colors.textSecondary
+            }
+        }
+
+        private func circleBackgroundColor(isPressed: Bool) -> Color {
+            if isDestructiveOnHover {
+                if isPressed {
+                    return DS.Colors.destructive.opacity(0.40)
+                } else if isHovered {
+                    return DS.Colors.destructive.opacity(0.30)
                 } else {
-                    withAnimation(.easeOut(duration: 0.1)) {
-                        isTooltipVisible = false
-                    }
+                    return DS.Colors.surface2
                 }
             }
-            .overlay(
-                Group {
-                    if isTooltipVisible, let text = tooltipText, !text.isEmpty {
-                        Text(text)
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundColor(DS.Colors.textSecondary)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(
-                                RoundedRectangle(cornerRadius: 6)
-                                    .fill(DS.Colors.surface3.opacity(0.85))
-                            )
-                            .overlay(
-                                ZStack {
-                                    RoundedRectangle(cornerRadius: 6)
-                                        .stroke(Color.white.opacity(0.20), lineWidth: 0.8)
-
-                                    RoundedRectangle(cornerRadius: 6)
-                                        .trim(from: 0, to: 0.5)
-                                        .stroke(
-                                            LinearGradient(
-                                                colors: [
-                                                    Color.white.opacity(0.10),
-                                                    Color.white.opacity(0.02)
-                                                ],
-                                                startPoint: .top,
-                                                endPoint: .bottom
-                                            ),
-                                            lineWidth: 0.8
-                                        )
-                                }
-                            )
-                            .shadow(color: Color.black.opacity(0.42), radius: 14, x: 0, y: 8)
-                            .shadow(color: Color.black.opacity(0.26), radius: 4, x: 0, y: 2)
-                            .fixedSize()
-                            .offset(y: -(size / 2 + 20))
-                            .allowsHitTesting(false)
-                            .transition(.opacity)
-                    }
-                },
-                alignment: tooltipAlignment
-            )
-    }
-
-    private func iconColor(isPressed: Bool) -> Color {
-        if isDestructiveOnHover && (isHovered || isPressed) {
-            return .white
-        }
-        if isPressed {
-            return DS.Colors.textPrimary
-        } else if isHovered {
-            return DS.Colors.textPrimary
-        } else {
-            return DS.Colors.textSecondary
-        }
-    }
-
-    private func circleBackgroundColor(isPressed: Bool) -> Color {
-        if isDestructiveOnHover {
             if isPressed {
-                return DS.Colors.destructive.opacity(0.40)
+                return DS.Colors.surface4
             } else if isHovered {
-                return DS.Colors.destructive.opacity(0.30)
+                return DS.Colors.surface3
             } else {
                 return DS.Colors.surface2
             }
         }
-        if isPressed {
-            return DS.Colors.surface4
-        } else if isHovered {
-            return DS.Colors.surface3
-        } else {
-            return DS.Colors.surface2
-        }
-    }
 
-    private func circleBorderColor(isPressed: Bool) -> Color {
-        if isDestructiveOnHover && (isHovered || isPressed) {
-            return DS.Colors.destructive.opacity(0.30)
-        }
-        if isPressed || isHovered {
-            return DS.Colors.edgeInset.opacity(1.0)
-        } else {
-            return DS.Colors.edgeInset.opacity(0.58)
+        private func circleBorderColor(isPressed: Bool) -> Color {
+            if isDestructiveOnHover && (isHovered || isPressed) {
+                return DS.Colors.destructive.opacity(0.30)
+            }
+            if isPressed || isHovered {
+                return DS.Colors.edgeInset.opacity(1.0)
+            } else {
+                return DS.Colors.edgeInset.opacity(0.58)
+            }
         }
     }
 }

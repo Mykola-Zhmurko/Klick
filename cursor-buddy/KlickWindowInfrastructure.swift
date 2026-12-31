@@ -108,7 +108,7 @@ final class KlickLiquidGlassBackdropView: NSView {
     private let glassContentView = NSView()
     private let glassView = NSGlassEffectView()
     private let persistentAccentView = KlickLiquidGlassAccentWashView()
-    private var defaultsObserver: NSObjectProtocol?
+    private var defaultsObserver: KlickUserDefaultsKeyObserver?
     private let maskLayer = CAShapeLayer()
     private var cornerRadius: CGFloat
     private var roundsTopCorners = true
@@ -169,11 +169,13 @@ final class KlickLiquidGlassBackdropView: NSView {
         applyShape()
         updateLiquidGlassState()
 
-        defaultsObserver = NotificationCenter.default.addObserver(
-            forName: UserDefaults.didChangeNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
+        defaultsObserver = KlickUserDefaultsKeyObserver(
+            defaults: .standard,
+            keys: [
+                AppBundleConfiguration.userGlassOpacityDefaultsKey,
+                AppBundleConfiguration.userGlassFrostingDefaultsKey
+            ]
+        ) { [weak self] in
             self?.updateLiquidGlassState()
         }
     }
@@ -183,9 +185,7 @@ final class KlickLiquidGlassBackdropView: NSView {
     }
 
     deinit {
-        if let defaultsObserver {
-            NotificationCenter.default.removeObserver(defaultsObserver)
-        }
+        defaultsObserver?.invalidate()
     }
 
     private func updateLiquidGlassState() {

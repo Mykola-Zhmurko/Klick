@@ -75,7 +75,7 @@
 		24D85D5B2FBEE591004FEDAD /* OCMarkdown */ = {isa = PBXFileReference; lastKnownFileType = wrapper; path = OCMarkdown; sourceTree = "<group>"; };
 		24D85D5C2FBEE591004FEDAD /* OCMemory */ = {isa = PBXFileReference; lastKnownFileType = wrapper; path = OCMemory; sourceTree = "<group>"; };
 		24D85D5D2FBEE591004FEDAD /* OCUI */ = {isa = PBXFileReference; lastKnownFileType = wrapper; path = OCUI; sourceTree = "<group>"; };
-		28F22CBF2F56440300A0FC59 /* OpenClicky.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = OpenClicky.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		28F22CBF2F56440300A0FC59 /* Klick.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Klick.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		28F22CCC2F56440300A0FC59 /* cursor-buddyTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = "cursor-buddyTests.xctest"; sourceTree = BUILT_PRODUCTS_DIR; };
 		28F22CD62F56440300A0FC59 /* cursor-buddyUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = "cursor-buddyUITests.xctest"; sourceTree = BUILT_PRODUCTS_DIR; };
 		AA20FR010000000000000001 /* KlickWidgetModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KlickWidgetModels.swift; sourceTree = "<group>"; };
@@ -202,7 +202,7 @@
 		28F22CC02F56440300A0FC59 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				28F22CBF2F56440300A0FC59 /* OpenClicky.app */,
+				28F22CBF2F56440300A0FC59 /* Klick.app */,
 				AA20FR060000000000000001 /* KlickWidgets.appex */,
 				28F22CCC2F56440300A0FC59 /* cursor-buddyTests.xctest */,
 				28F22CD62F56440300A0FC59 /* cursor-buddyUITests.xctest */,
@@ -262,7 +262,7 @@
 				24026C88304789F100DF2722 /* OCComputerUseCore */,
 			);
 			productName = "cursor-buddy";
-			productReference = 28F22CBF2F56440300A0FC59 /* OpenClicky.app */;
+			productReference = 28F22CBF2F56440300A0FC59 /* Klick.app */;
 			productType = "com.apple.product-type.application";
 		};
 		28F22CCB2F56440300A0FC59 /* cursor-buddyTests */ = {
@@ -444,7 +444,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "set -euo pipefail\nROOT=\"${PROJECT_DIR}/AppResources/Klick\"\nDST=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}\"\nmkdir -p \"$DST\"\nfor rel in SOUL.md OpenClickyModelInstructions.md AGENTS.md ATTRIBUTION.md ClickyBuildInfo.plist skill-suggestion-rules.json OpenClickyBundledSkills OpenClickyBundledWikiSeed CodexRuntime CuaDriverRuntime ClaudeAgentSDKBridge BackgroundComputerUseRuntime agent-done.mp3; do\n  if [ -e \"$ROOT/$rel\" ]; then\n    rm -rf \"$DST/$rel\"\n    /usr/bin/ditto \"$ROOT/$rel\" \"$DST/$rel\"\n  fi\ndone\n";
+			shellScript = "set -euo pipefail\nROOT=\"${PROJECT_DIR}/AppResources/Klick\"\nDST=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}\"\nmkdir -p \"$DST\"\nfor rel in SOUL.md OpenClickyModelInstructions.md OpenClickySetupReference.md AGENTS.md ATTRIBUTION.md ClickyBuildInfo.plist skill-suggestion-rules.json OpenClickyBundledSkills OpenClickyBundledWikiSeed CodexRuntime CuaDriverRuntime ClaudeAgentSDKBridge BackgroundComputerUseRuntime agent-done.mp3; do\n  if [ -e \"$ROOT/$rel\" ]; then\n    rm -rf \"$DST/$rel\"\n    /usr/bin/ditto \"$ROOT/$rel\" \"$DST/$rel\"\n  fi\ndone\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 
@@ -735,7 +735,7 @@
 				MARKETING_VERSION = 1.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.mykolazhmurko.openclicky;
 				PRODUCT_MODULE_NAME = OpenClicky;
-				PRODUCT_NAME = OpenClicky;
+				PRODUCT_NAME = Klick;
 				REGISTER_APP_GROUPS = YES;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
@@ -781,7 +781,7 @@
 				MARKETING_VERSION = 1.0.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.mykolazhmurko.openclicky;
 				PRODUCT_MODULE_NAME = OpenClicky;
-				PRODUCT_NAME = OpenClicky;
+				PRODUCT_NAME = Klick;
 				REGISTER_APP_GROUPS = YES;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
@@ -810,7 +810,7 @@
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/OpenClicky.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/OpenClicky";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Klick.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Klick";
 			};
 			name = Debug;
 		};
@@ -832,7 +832,7 @@
 				SWIFT_EMIT_LOC_STRINGS = NO;
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/OpenClicky.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/OpenClicky";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Klick.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Klick";
 			};
 			name = Release;
 		};

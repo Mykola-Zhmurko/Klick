@@ -29,8 +29,25 @@ final class ClaudeAgentSDKAPI {
     private let bridgeScriptURL: URL?
     private let fileManager: FileManager
     private let workingDirectory: URL
+    private let ownsWorkingDirectory: Bool
     var model: String
     var maxOutputTokens: Int
+
+    var sessionWorkingDirectoryURL: URL {
+        workingDirectory
+    }
+
+    static func makeSessionWorkspaceDirectory(fileManager: FileManager = .default) -> URL {
+        let directory = fileManager.temporaryDirectory
+            .appendingPathComponent("OpenClickyClaudeVoice", isDirectory: true)
+            .appendingPathComponent("session-\(UUID().uuidString)", isDirectory: true)
+        try? fileManager.createDirectory(
+            at: directory,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: NSNumber(value: 0o700)]
+        )
+        return directory
+    }
 
     private static let persistentBridgeSystemPrompt = """
     You are Klick's persistent local Claude Agent SDK voice response session.
@@ -71,7 +88,8 @@ final class ClaudeAgentSDKAPI {
         self.nodeExecutableURL = Self.findNodeExecutable(fileManager: fileManager)
         self.bridgeScriptURL = Self.findBridgeScript(fileManager: fileManager)
         self.fileManager = fileManager
-        self.workingDirectory = workingDirectory ?? fileManager.homeDirectoryForCurrentUser
+        self.ownsWorkingDirectory = workingDirectory == nil
+        self.workingDirectory = workingDirectory ?? Self.makeSessionWorkspaceDirectory(fileManager: fileManager)
         self.model = model
         self.maxOutputTokens = maxOutputTokens
     }
@@ -82,70 +100,145 @@ final class ClaudeAgentSDKAPI {
         bridgeError?.readabilityHandler = nil
         try? bridgeInput?.close()
         terminateBridgeProcess(bridgeProcess)
-    }
-
-    static func findExecutable(fileManager: FileManager = .default) -> URL? {
-        let environment = ProcessInfo.processInfo.environment
-        if let explicitPath = environment["OPENCLICKY_CLAUDE_EXECUTABLE"],
-           let executable = executableURL(atPath: explicitPath, fileManager: fileManager) {
-            return executable
-        }
-
-        let pathCandidates = (environment["PATH"] ?? "")
-            .split(separator: ":")
-            .map { URL(fileURLWithPath: String($0)).appendingPathComponent("claude", isDirectory: false) }
-
-        // Canonical native-install locations are checked before a raw PATH scan.
-        // Third-party tools (terminal wrappers, IDE-bundled copies, etc.) commonly
-        // prepend their own bin directory onto PATH ahead of the real install;
-        // their `claude` is often a thin shim built for interactive terminal use
-        // and can misbehave when driven through the SDK's non-interactive
-        // stdin/stdout protocol. Prefer the user's actual Claude Code install.
-        let fixedCandidates = [
-            fileManager.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/claude", isDirectory: false),
-            URL(fileURLWithPath: "/opt/homebrew/bin/claude", isDirectory: false),
-            URL(fileURLWithPath: "/usr/local/bin/claude", isDirectory: false)
-        ]
-
-        return (fixedCandidates + pathCandidates).first { candidate in
-            fileManager.isExecutableFile(atPath: candidate.path)
+        if ownsWorkingDirectory {
+            try? FileManager.default.removeItem(at: workingDirectory)
         }
     }
 
-    static func findNodeExecutable(fileManager: FileManager = .default) -> URL? {
-        let environment = ProcessInfo.processInfo.environment
-        if let explicitPath = environment["OPENCLICKY_NODE_EXECUTABLE"],
-           let executable = executableURL(atPath: explicitPath, fileManager: fileManager) {
-            return executable
+    static func findExecutable(
+        fileManager: FileManager = .default,
+        bundle: Bundle = .main,
+        allowDevelopmentOverrides: Bool = AppBundleConfiguration.defaultAllowDevelopmentOverrides
+    ) -> URL? {
+        var bundledCandidates: [URL] = []
+        if let bridgeDir = bundle.url(forResource: "ClaudeAgentSDKBridge", withExtension: nil) {
+            bundledCandidates.append(bridgeDir.appendingPathComponent("bin/claude", isDirectory: false))
+            bundledCandidates.append(bridgeDir.appendingPathComponent("claude", isDirectory: false))
+        }
+        if let resourceURL = bundle.resourceURL {
+            bundledCandidates.append(resourceURL.appendingPathComponent("ClaudeAgentSDKBridge/bin/claude", isDirectory: false))
+            bundledCandidates.append(resourceURL.appendingPathComponent("ClaudeAgentSDKBridge/claude", isDirectory: false))
+            bundledCandidates.append(resourceURL.appendingPathComponent("ClaudeRuntime/bin/claude", isDirectory: false))
+            bundledCandidates.append(resourceURL.appendingPathComponent("bin/claude", isDirectory: false))
+            bundledCandidates.append(resourceURL.appendingPathComponent("claude", isDirectory: false))
+        }
+        if let siblingExecutable = bundle.executableURL?.deletingLastPathComponent().appendingPathComponent("claude", isDirectory: false) {
+            bundledCandidates.append(siblingExecutable)
+        }
+        for candidate in bundledCandidates {
+            if let validated = AppBundleConfiguration.validatedBundledFileURL(
+                at: candidate,
+                in: bundle,
+                requireExecutable: true,
+                fileManager: fileManager
+            ) {
+                return validated
+            }
         }
 
-        var candidates = (environment["PATH"] ?? "")
-            .split(separator: ":")
-            .map { URL(fileURLWithPath: String($0)).appendingPathComponent("node", isDirectory: false) }
+        #if DEBUG
+        if allowDevelopmentOverrides {
+            let environment = ProcessInfo.processInfo.environment
+            if let explicitPath = environment["OPENCLICKY_CLAUDE_EXECUTABLE"],
+               let executable = executableURL(atPath: explicitPath, fileManager: fileManager) {
+                return executable
+            }
 
-        let home = fileManager.homeDirectoryForCurrentUser
-        candidates.append(contentsOf: [
-            URL(fileURLWithPath: "/opt/homebrew/bin/node", isDirectory: false),
-            URL(fileURLWithPath: "/usr/local/bin/node", isDirectory: false),
-            URL(fileURLWithPath: "/usr/bin/node", isDirectory: false)
-        ])
+            let pathCandidates = (environment["PATH"] ?? "")
+                .split(separator: ":")
+                .map { URL(fileURLWithPath: String($0)).appendingPathComponent("claude", isDirectory: false) }
 
-        let nvmRoot = home
-            .appendingPathComponent(".nvm", isDirectory: true)
-            .appendingPathComponent("versions/node", isDirectory: true)
-        if let versions = try? fileManager.contentsOfDirectory(
-            at: nvmRoot,
-            includingPropertiesForKeys: [.isDirectoryKey],
-            options: [.skipsHiddenFiles]
-        ) {
-            candidates.append(contentsOf: versions
-                .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedDescending }
-                .map { $0.appendingPathComponent("bin/node", isDirectory: false) })
+            // Canonical native-install locations are checked before a raw PATH scan.
+            // Third-party tools (terminal wrappers, IDE-bundled copies, etc.) commonly
+            // prepend their own bin directory onto PATH ahead of the real install;
+            // their `claude` is often a thin shim built for interactive terminal use
+            // and can misbehave when driven through the SDK's non-interactive
+            // stdin/stdout protocol. Prefer the user's actual Claude Code install.
+            let fixedCandidates = [
+                fileManager.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin/claude", isDirectory: false),
+                URL(fileURLWithPath: "/opt/homebrew/bin/claude", isDirectory: false),
+                URL(fileURLWithPath: "/usr/local/bin/claude", isDirectory: false)
+            ]
+
+            return (fixedCandidates + pathCandidates).first { candidate in
+                fileManager.isExecutableFile(atPath: candidate.path)
+            }
+        }
+        #endif
+
+        return nil
+    }
+
+    static func findNodeExecutable(
+        fileManager: FileManager = .default,
+        bundle: Bundle = .main,
+        allowDevelopmentOverrides: Bool = AppBundleConfiguration.defaultAllowDevelopmentOverrides
+    ) -> URL? {
+        var bundledCandidates: [URL] = []
+        if let bridgeDir = bundle.url(forResource: "ClaudeAgentSDKBridge", withExtension: nil) {
+            bundledCandidates.append(bridgeDir.appendingPathComponent("bin/node", isDirectory: false))
+            bundledCandidates.append(bridgeDir.appendingPathComponent("node", isDirectory: false))
+        }
+        if let resourceURL = bundle.resourceURL {
+            bundledCandidates.append(resourceURL.appendingPathComponent("ClaudeAgentSDKBridge/bin/node", isDirectory: false))
+            bundledCandidates.append(resourceURL.appendingPathComponent("ClaudeAgentSDKBridge/node", isDirectory: false))
+            bundledCandidates.append(resourceURL.appendingPathComponent("NodeRuntime/bin/node", isDirectory: false))
+            bundledCandidates.append(resourceURL.appendingPathComponent("bin/node", isDirectory: false))
+            bundledCandidates.append(resourceURL.appendingPathComponent("node", isDirectory: false))
+        }
+        if let siblingExecutable = bundle.executableURL?.deletingLastPathComponent().appendingPathComponent("node", isDirectory: false) {
+            bundledCandidates.append(siblingExecutable)
+        }
+        for candidate in bundledCandidates {
+            if let validated = AppBundleConfiguration.validatedBundledFileURL(
+                at: candidate,
+                in: bundle,
+                requireExecutable: true,
+                fileManager: fileManager
+            ) {
+                return validated
+            }
         }
 
-        return candidates.first { candidate in
-            fileManager.isExecutableFile(atPath: candidate.path)
+        #if DEBUG
+        if allowDevelopmentOverrides {
+            let environment = ProcessInfo.processInfo.environment
+            if let explicitPath = environment["OPENCLICKY_NODE_EXECUTABLE"],
+               let executable = executableURL(atPath: explicitPath, fileManager: fileManager) {
+                return executable
+            }
+
+            var candidates = (environment["PATH"] ?? "")
+                .split(separator: ":")
+                .map { URL(fileURLWithPath: String($0)).appendingPathComponent("node", isDirectory: false) }
+
+            let home = fileManager.homeDirectoryForCurrentUser
+            candidates.append(contentsOf: [
+                URL(fileURLWithPath: "/opt/homebrew/bin/node", isDirectory: false),
+                URL(fileURLWithPath: "/usr/local/bin/node", isDirectory: false),
+                URL(fileURLWithPath: "/usr/bin/node", isDirectory: false)
+            ])
+
+            let nvmRoot = home
+                .appendingPathComponent(".nvm", isDirectory: true)
+                .appendingPathComponent("versions/node", isDirectory: true)
+            if let versions = try? fileManager.contentsOfDirectory(
+                at: nvmRoot,
+                includingPropertiesForKeys: [.isDirectoryKey],
+                options: [.skipsHiddenFiles]
+            ) {
+                candidates.append(contentsOf: versions
+                    .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedDescending }
+                    .map { $0.appendingPathComponent("bin/node", isDirectory: false) })
+            }
+
+            return candidates.first { candidate in
+                fileManager.isExecutableFile(atPath: candidate.path)
+            }
         }
+        #endif
+
+        return nil
     }
 
     func warmUp(systemPrompt: String) {
@@ -262,21 +355,27 @@ final class ClaudeAgentSDKAPI {
             payload["assistantPrefill"] = assistantPrefill
         }
 
+        var logFields: [String: Any] = [
+            "executor": "voice_response",
+            "executionMethod": "ClaudeAgentSDKAPI.query",
+            "transport": "agent_sdk_query",
+            "streamingMethod": "claude_agent_sdk_query",
+            "model": model,
+            "maxTokens": maxOutputTokens,
+            "requestID": requestID,
+            "imageCount": images.count,
+            "promptLength": userPrompt.count,
+            "assistantPrefillUsed": (assistantPrefill?.isEmpty == false)
+        ]
+        if let assistantPrefill, !assistantPrefill.isEmpty {
+            logFields["assistantPrefillMode"] = "bridge_continuation_instruction"
+        }
+
         KlickMessageLogStore.shared.append(
             lane: "voice",
             direction: "outgoing",
             event: kind == "warmup" ? "claude_agent_sdk.warmup.request" : "claude_agent_sdk.query.request",
-            fields: [
-                "executor": "voice_response",
-                "executionMethod": "ClaudeAgentSDKAPI.query",
-                "transport": "agent_sdk_query",
-                "streamingMethod": "claude_agent_sdk_query",
-                "model": model,
-                "maxTokens": maxOutputTokens,
-                "requestID": requestID,
-                "imageCount": images.count,
-                "promptLength": userPrompt.count
-            ]
+            fields: logFields
         )
 
         return try await withTaskCancellationHandler(operation: { [weak self] in
@@ -440,19 +539,39 @@ final class ClaudeAgentSDKAPI {
         )
     }
 
-    private func bridgeEnvironment(
+    static func makeBridgeEnvironment(
+        claudeExecutableURL: URL,
         nodeExecutableURL: URL,
         bridgeScriptURL: URL,
-        systemPrompt: String
+        workingDirectory: URL,
+        model: String,
+        maxOutputTokens: Int,
+        systemPrompt: String,
+        parentEnvironment: [String: String] = ProcessInfo.processInfo.environment,
+        anthropicBaseURL: String = AppBundleConfiguration.anthropicBaseURL(),
+        anthropicAPIKey: String? = AppBundleConfiguration.anthropicAPIKey(),
+        fileManager: FileManager = .default,
+        bundle: Bundle = .main,
+        allowDevelopmentOverrides: Bool = AppBundleConfiguration.defaultAllowDevelopmentOverrides
     ) -> [String: String] {
-        var environment = ProcessInfo.processInfo.environment
+        #if DEBUG
+        let extraAllowedKeys: Set<String> = ["OPENCLICKY_CLAUDE_BRIDGE_DEBUG"]
+        #else
+        let extraAllowedKeys: Set<String> = []
+        #endif
+        var environment = CodexProcessManager.filteredBaseEnvironment(
+            from: parentEnvironment,
+            extraAllowedKeys: extraAllowedKeys
+        )
+        environment.removeValue(forKey: "OPENCLICKY_CLAUDE_ALLOW_DANGEROUS_PERMISSIONS")
+        environment.removeValue(forKey: "NODE_OPTIONS")
         let nodeDirectory = nodeExecutableURL.deletingLastPathComponent().path
         let existingPath = environment["PATH"] ?? ""
         let baselinePath = "\(fileManager.homeDirectoryForCurrentUser.path)/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
         environment["PATH"] = [nodeDirectory, existingPath, baselinePath]
             .filter { !$0.isEmpty }
             .joined(separator: ":")
-        environment["OPENCLICKY_CLAUDE_EXECUTABLE"] = executableURL.path
+        environment["OPENCLICKY_CLAUDE_EXECUTABLE"] = claudeExecutableURL.path
         environment["OPENCLICKY_CLAUDE_MODEL"] = model
         environment["OPENCLICKY_CLAUDE_MAX_OUTPUT_TOKENS"] = String(maxOutputTokens)
         environment["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] = String(maxOutputTokens)
@@ -460,7 +579,9 @@ final class ClaudeAgentSDKAPI {
         environment["OPENCLICKY_CLAUDE_SYSTEM_PROMPT"] = systemPrompt
         environment["OPENCLICKY_CLAUDE_AGENT_SDK_PATHS"] = Self.nodeModuleSearchPaths(
             bridgeScriptURL: bridgeScriptURL,
-            fileManager: fileManager
+            fileManager: fileManager,
+            bundle: bundle,
+            allowDevelopmentOverrides: allowDevelopmentOverrides
         ).joined(separator: ":")
         environment["CLAUDE_AGENT_SDK_CLIENT_APP"] = "openclicky/1.0"
 
@@ -471,8 +592,8 @@ final class ClaudeAgentSDKAPI {
         // affects this one subprocess — it does not touch the user's own
         // interactive `claude` CLI sessions or their ~/.claude credentials.
         environment.removeValue(forKey: "ANTHROPIC_AUTH_TOKEN")
-        environment["ANTHROPIC_BASE_URL"] = AppBundleConfiguration.anthropicBaseURL()
-        if let anthropicAPIKey = AppBundleConfiguration.anthropicAPIKey(), !anthropicAPIKey.isEmpty {
+        environment["ANTHROPIC_BASE_URL"] = anthropicBaseURL
+        if let anthropicAPIKey, !anthropicAPIKey.isEmpty {
             environment["ANTHROPIC_API_KEY"] = anthropicAPIKey
         } else {
             environment.removeValue(forKey: "ANTHROPIC_API_KEY")
@@ -481,10 +602,63 @@ final class ClaudeAgentSDKAPI {
         return environment
     }
 
-    private static func nodeModuleSearchPaths(bridgeScriptURL: URL, fileManager: FileManager) -> [String] {
+    private func bridgeEnvironment(
+        nodeExecutableURL: URL,
+        bridgeScriptURL: URL,
+        systemPrompt: String
+    ) -> [String: String] {
+        Self.makeBridgeEnvironment(
+            claudeExecutableURL: executableURL,
+            nodeExecutableURL: nodeExecutableURL,
+            bridgeScriptURL: bridgeScriptURL,
+            workingDirectory: workingDirectory,
+            model: model,
+            maxOutputTokens: maxOutputTokens,
+            systemPrompt: systemPrompt,
+            fileManager: fileManager
+        )
+    }
+
+    static func nodeModuleSearchPaths(
+        bridgeScriptURL: URL,
+        fileManager: FileManager = .default,
+        bundle: Bundle = .main,
+        allowDevelopmentOverrides: Bool = AppBundleConfiguration.defaultAllowDevelopmentOverrides
+    ) -> [String] {
+        let bridgeDirectory = bridgeScriptURL
+            .standardizedFileURL
+            .resolvingSymlinksInPath()
+            .deletingLastPathComponent()
+
+        func bundleOnlyPaths() -> [String] {
+            let resolvedBundleRoot = bundle.bundleURL.standardizedFileURL.resolvingSymlinksInPath()
+            let bundlePrefix = resolvedBundleRoot.path.hasSuffix("/")
+                ? resolvedBundleRoot.path
+                : resolvedBundleRoot.path + "/"
+            guard bridgeDirectory.path.hasPrefix(bundlePrefix) else {
+                return []
+            }
+            var paths = [bridgeDirectory.path]
+            let nodeModules = bridgeDirectory
+                .appendingPathComponent("node_modules", isDirectory: true)
+                .standardizedFileURL
+                .resolvingSymlinksInPath()
+            var isDirectory: ObjCBool = false
+            if nodeModules.path.hasPrefix(bundlePrefix),
+               fileManager.fileExists(atPath: nodeModules.path, isDirectory: &isDirectory),
+               isDirectory.boolValue {
+                paths.append(nodeModules.path)
+            }
+            return paths
+        }
+
+        #if DEBUG
+        if !allowDevelopmentOverrides {
+            return bundleOnlyPaths()
+        }
         let home = fileManager.homeDirectoryForCurrentUser
         var paths = [
-            bridgeScriptURL.deletingLastPathComponent().path,
+            bridgeDirectory.path,
             home.appendingPathComponent(".nvm/versions/node", isDirectory: true).path,
             "/opt/homebrew/lib/node_modules",
             "/usr/local/lib/node_modules"
@@ -502,6 +676,9 @@ final class ClaudeAgentSDKAPI {
         }
 
         return Array(Set(paths)).sorted()
+        #else
+        return bundleOnlyPaths()
+        #endif
     }
 
     private func writeBridgeCommand(_ command: [String: Any]) throws {
@@ -791,61 +968,94 @@ final class ClaudeAgentSDKAPI {
         return URL(fileURLWithPath: expandedPath, isDirectory: false)
     }
 
-    private static func findBridgeScript(fileManager: FileManager = .default) -> URL? {
-        let environment = ProcessInfo.processInfo.environment
-        var candidates: [URL] = []
-
-        func appendBridgeCandidate(_ url: URL) {
+    static func findBridgeScript(
+        fileManager: FileManager = .default,
+        bundle: Bundle = .main,
+        allowDevelopmentOverrides: Bool = AppBundleConfiguration.defaultAllowDevelopmentOverrides
+    ) -> URL? {
+        func bridgeScriptURL(from url: URL) -> URL {
             if url.lastPathComponent == "bridge.mjs" {
-                candidates.append(url)
-            } else {
-                candidates.append(url.appendingPathComponent("bridge.mjs", isDirectory: false))
+                return url
+            }
+            return url.appendingPathComponent("bridge.mjs", isDirectory: false)
+        }
+
+        #if DEBUG
+        if allowDevelopmentOverrides {
+            let environment = ProcessInfo.processInfo.environment
+            for key in ["OPENCLICKY_CLAUDE_AGENT_BRIDGE", "OPENCLICKY_CLAUDE_AGENT_SDK_BRIDGE"] {
+                guard let rawPath = environment[key]?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !rawPath.isEmpty else {
+                    continue
+                }
+                let candidate = bridgeScriptURL(
+                    from: URL(fileURLWithPath: (rawPath as NSString).expandingTildeInPath, isDirectory: false)
+                )
+                if fileManager.fileExists(atPath: candidate.path) {
+                    return candidate
+                }
+            }
+        }
+        #endif
+
+        var bundledCandidates: [URL] = []
+        if let bundled = bundle.url(forResource: "ClaudeAgentSDKBridge", withExtension: nil) {
+            bundledCandidates.append(bridgeScriptURL(from: bundled))
+        }
+        if let resourcesDirectory = bundle.resourceURL {
+            bundledCandidates.append(
+                bridgeScriptURL(
+                    from: resourcesDirectory.appendingPathComponent("ClaudeAgentSDKBridge", isDirectory: true)
+                )
+            )
+        }
+        for candidate in bundledCandidates {
+            if let validated = AppBundleConfiguration.validatedBundledFileURL(
+                at: candidate,
+                in: bundle,
+                requireExecutable: false,
+                fileManager: fileManager
+            ) {
+                return validated
             }
         }
 
-        for key in ["OPENCLICKY_CLAUDE_AGENT_BRIDGE", "OPENCLICKY_CLAUDE_AGENT_SDK_BRIDGE"] {
-            guard let rawPath = environment[key]?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  !rawPath.isEmpty else {
-                continue
+        #if DEBUG
+        if allowDevelopmentOverrides {
+            var devCandidates: [URL] = []
+            if let sourceResources = CodexRuntimeLocator.sourceAppResourcesDirectory(
+                fileManager: fileManager,
+                bundle: bundle,
+                allowDevelopmentOverrides: true
+            ) {
+                devCandidates.append(
+                    bridgeScriptURL(
+                        from: sourceResources.appendingPathComponent("ClaudeAgentSDKBridge", isDirectory: true)
+                    )
+                )
             }
-            appendBridgeCandidate(URL(fileURLWithPath: (rawPath as NSString).expandingTildeInPath, isDirectory: false))
-        }
 
-        if let bundled = Bundle.main.url(forResource: "ClaudeAgentSDKBridge", withExtension: nil) {
-            appendBridgeCandidate(bundled)
-        }
+            devCandidates.append(bridgeScriptURL(from: URL(
+                fileURLWithPath: "\(fileManager.homeDirectoryForCurrentUser.path)/Documents/GitHub/openclicky/AppResources/Klick/ClaudeAgentSDKBridge",
+                isDirectory: true
+            )))
 
-        if let resourcesDirectory = Bundle.main.resourceURL {
-            appendBridgeCandidate(resourcesDirectory.appendingPathComponent("ClaudeAgentSDKBridge", isDirectory: true))
-        }
-
-        if let sourceResources = CodexRuntimeLocator.sourceAppResourcesDirectory(fileManager: fileManager) {
-            appendBridgeCandidate(sourceResources.appendingPathComponent("ClaudeAgentSDKBridge", isDirectory: true))
-        }
-
-        appendBridgeCandidate(URL(
-            fileURLWithPath: "\(fileManager.homeDirectoryForCurrentUser.path)/Documents/GitHub/openclicky/AppResources/Klick/ClaudeAgentSDKBridge",
-            isDirectory: true
-        ))
-
-        var currentDirectory = URL(fileURLWithPath: fileManager.currentDirectoryPath, isDirectory: true)
-        for _ in 0..<8 {
-            appendBridgeCandidate(
-                currentDirectory
+            var currentDirectory = URL(fileURLWithPath: fileManager.currentDirectoryPath, isDirectory: true)
+            for _ in 0..<8 {
+                devCandidates.append(bridgeScriptURL(from: currentDirectory
                     .appendingPathComponent("AppResources", isDirectory: true)
                     .appendingPathComponent("Klick", isDirectory: true)
-                    .appendingPathComponent("ClaudeAgentSDKBridge", isDirectory: true)
-            )
-            let parent = currentDirectory.deletingLastPathComponent()
-            guard parent.path != currentDirectory.path else { break }
-            currentDirectory = parent
-        }
+                    .appendingPathComponent("ClaudeAgentSDKBridge", isDirectory: true)))
+                let parent = currentDirectory.deletingLastPathComponent()
+                guard parent.path != currentDirectory.path else { break }
+                currentDirectory = parent
+            }
 
-        for candidate in candidates {
-            if fileManager.fileExists(atPath: candidate.path) {
+            for candidate in devCandidates where fileManager.fileExists(atPath: candidate.path) {
                 return candidate
             }
         }
+        #endif
 
         return nil
     }

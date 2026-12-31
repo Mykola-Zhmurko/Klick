@@ -18,6 +18,7 @@ public actor TripoThreeDProvider: ThreeDGenerationProvider {
     private let modelVersion: String?
     private let baseURL: URL
     private let session: URLSession
+    private let downloadRedirectDelegate = ThreeDDownloadRedirectDelegate()
     private let pollInterval: TimeInterval
     private let timeoutSeconds: Int
 
@@ -242,9 +243,14 @@ public actor TripoThreeDProvider: ThreeDGenerationProvider {
             throw ThreeDGenerationError.downloadFailed(remote, underlying: "URL is not an allowed HTTPS download target")
         }
         do {
-            let (tempURL, resp) = try await session.download(from: remote)
+            let (tempURL, resp) = try await session.download(from: remote, delegate: downloadRedirectDelegate)
+            if let finalURL = resp.url, !ThreeDDownloadPolicy.isAllowedDownloadURL(finalURL) {
+                try? FileManager.default.removeItem(at: tempURL)
+                throw ThreeDGenerationError.downloadFailed(remote, underlying: "redirect target is not an allowed HTTPS download target")
+            }
             let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
             guard (200..<300).contains(status) else {
+                try? FileManager.default.removeItem(at: tempURL)
                 throw ThreeDGenerationError.downloadFailed(remote, underlying: "HTTP \(status)")
             }
             let expectedLength = resp.expectedContentLength

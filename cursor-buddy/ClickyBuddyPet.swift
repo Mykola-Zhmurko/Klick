@@ -322,13 +322,13 @@ final class ClickyBuddyPetLibrary: ObservableObject {
         return codexHome.appendingPathComponent("pets", isDirectory: true)
     }
 
-    /// `<OpenClicky app support>/CodexHome/pets/` — where in-app hatches
+    /// `<Klick app support>/AgentHome/pets/` — where in-app hatches
     /// land. Returned even if the directory doesn't exist yet; the watcher
     /// will create it.
     nonisolated static func defaultMirrorSourceURL() -> URL? {
         let openClickyCodexHome = CodexHomeManager
             .defaultApplicationSupportDirectory()
-            .appendingPathComponent("CodexHome", isDirectory: true)
+            .appendingPathComponent("AgentHome", isDirectory: true)
         return openClickyCodexHome.appendingPathComponent("pets", isDirectory: true)
     }
 

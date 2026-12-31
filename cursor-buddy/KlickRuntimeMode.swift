@@ -14,6 +14,6 @@ enum KlickRuntimeMode {
     }
 
     static var stableApplicationPath: String {
-        "/Applications/OpenClicky.app"
+        "/Applications/Klick.app"
     }
 }

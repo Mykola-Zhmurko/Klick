@@ -168,6 +168,28 @@ final class TripoThreeDProviderTests: XCTestCase {
         }, "noModelURL for a blocked download target")
     }
 
+    func testNonCanonicalAndInternalModelURLsAreRejectedAsNoModelURL() async {
+        let blocked = [
+            "https://127.1/a.glb",
+            "https://0x7f000001/a.glb",
+            "https://2130706433/a.glb",
+            "https://0177.0.0.1/a.glb",
+            "https://localhost./a.glb",
+            "https://service.internal./a.glb",
+            "https://100.64.0.1/a.glb"
+        ]
+        for modelURL in blocked {
+            StubURLProtocol.reset([
+                .init(json: #"{"code":0,"data":{"task_id":"t1"}}"#),
+                .init(json: "{\"code\":0,\"data\":{\"task_id\":\"t1\",\"status\":\"success\",\"output\":{\"model\":\"\(modelURL)\"}}}"),
+            ])
+            await assertThrows(makeProvider(), {
+                if case .noModelURL = $0 { return true }
+                return false
+            }, "noModelURL for \(modelURL)")
+        }
+    }
+
     func testPollingErrorStatusThrowsPollingFailed() async {
         StubURLProtocol.reset([
             .init(json: #"{"code":0,"data":{"task_id":"t1"}}"#),

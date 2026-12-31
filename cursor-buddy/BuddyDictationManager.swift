@@ -220,6 +220,11 @@ final class BuddyDictationManager: NSObject, ObservableObject {
     private static let recordedAudioPowerHistoryLength = 44
     private static let recordedAudioPowerHistoryBaselineLevel: CGFloat = 0.02
     private static let recordedAudioPowerHistorySampleIntervalSeconds: TimeInterval = 0.03
+    private var wakeWordTrailingSilenceSeconds: TimeInterval {
+        let stored = UserDefaults.standard.object(forKey: AppBundleConfiguration.userWakeWordSpeakingWaitSecondsDefaultsKey) as? Double
+        let value = stored ?? AppBundleConfiguration.defaultWakeWordSpeakingWaitSeconds
+        return min(max(value, AppBundleConfiguration.minimumWakeWordSpeakingWaitSeconds), AppBundleConfiguration.maximumWakeWordSpeakingWaitSeconds)
+    }
 
     @Published private(set) var isRecordingFromMicrophoneButton = false
     @Published private(set) var isRecordingFromKeyboardShortcut = false
@@ -996,6 +1001,9 @@ final class BuddyDictationManager: NSObject, ObservableObject {
         guard !hasFinishedCurrentDictationSession else { return }
         hasFinishedCurrentDictationSession = true
 
+        let speechDetectedInRound = speechDetectedInCurrentSession
+        let isWakeWordAutoSubmitRound = shouldAutoStopAfterTrailingSilence
+
         finalizeFallbackWorkItem?.cancel()
         finalizeFallbackWorkItem = nil
 
@@ -1003,7 +1011,7 @@ final class BuddyDictationManager: NSObject, ObservableObject {
         let finalDraftText = composeDraftText(withTranscribedText: finalRecognizedText)
         let finalTranscriptText = finalRecognizedText.trimmingCharacters(in: .whitespacesAndNewlines)
         let currentDraftCallbacks = draftCallbacks
-        let submittedFinalDraft = shouldSubmitFinalDraft && !finalTranscriptText.isEmpty
+        let submittedFinalDraft = shouldSubmitFinalDraft && !finalTranscriptText.isEmpty && (!isWakeWordAutoSubmitRound || speechDetectedInRound)
 
         logDictationEvent(
             "voice.dictation.finished",
@@ -1013,7 +1021,9 @@ final class BuddyDictationManager: NSObject, ObservableObject {
                 "finalDraftLength": finalDraftText.trimmingCharacters(in: .whitespacesAndNewlines).count,
                 "shouldSubmitFinalDraft": shouldSubmitFinalDraft,
                 "submittedFinalDraft": submittedFinalDraft,
-                "recordingDurationMs": Self.elapsedMilliseconds(since: activeDictationRecordingStartedAt)
+                "recordingDurationMs": Self.elapsedMilliseconds(since: activeDictationRecordingStartedAt),
+                "speechDetected": speechDetectedInRound,
+                "wakeWordAutoSubmitRound": isWakeWordAutoSubmitRound
             ]
         )
 
@@ -1027,6 +1037,17 @@ final class BuddyDictationManager: NSObject, ObservableObject {
 
         guard shouldSubmitFinalDraft else { return }
         guard !finalTranscriptText.isEmpty else { return }
+
+        if isWakeWordAutoSubmitRound && !speechDetectedInRound {
+            logDictationEvent(
+                "voice.wake_word.phantom_transcript_ignored",
+                fields: [
+                    "transcriptLength": finalTranscriptText.count,
+                    "preview": String(finalTranscriptText.prefix(60))
+                ]
+            )
+            return
+        }
 
         currentDraftCallbacks?.submitDraftText(finalDraftText)
     }
@@ -1125,9 +1146,9 @@ final class BuddyDictationManager: NSObject, ObservableObject {
             return
         }
 
-        if Date().timeIntervalSince(silenceStartedAt) >= 2.0 {
+        if Date().timeIntervalSince(silenceStartedAt) >= wakeWordTrailingSilenceSeconds {
             logDictationEvent("voice.dictation.silence_auto_stop", fields: [
-                "silenceSeconds": 2.0,
+                "silenceSeconds": wakeWordTrailingSilenceSeconds,
                 "level": Double(level),
                 "speechThreshold": Double(speechThreshold),
                 "recordingDurationMs": Self.elapsedMilliseconds(since: activeDictationRecordingStartedAt)

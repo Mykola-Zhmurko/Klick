@@ -162,13 +162,20 @@ struct CodexAgentScreenContext: Equatable {
         attachments.isEmpty && (selectedText == nil || selectedText?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == true)
     }
 
+    private static let isoFormatterLock = NSLock()
+    private static let isoFormatter = ISO8601DateFormatter()
+
     func promptPrefix() -> String {
         guard !isEmpty else { return "" }
+
+        Self.isoFormatterLock.lock()
+        let capturedAtString = Self.isoFormatter.string(from: capturedAt)
+        Self.isoFormatterLock.unlock()
 
         var lines: [String] = [
             "Klick screen context:",
             "- Source: \(source)",
-            "- Captured at: \(ISO8601DateFormatter().string(from: capturedAt))",
+            "- Captured at: \(capturedAtString)",
             "- Screenshot files are saved locally as task context. Inspect them if your runtime exposes image/file viewing; otherwise be explicit that screenshot inspection is unavailable.",
             "- Treat these screenshots as visual reference material for the task, not as files the user is asking you to find or show back to them."
         ]
@@ -268,27 +275,134 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
     /// restricted execution policy as defense in depth if future context is
     /// added to that handoff.
     var usesRestrictedExecutionPolicy = false
+    private(set) var restrictedCodexHomeDirectory: URL?
     var conversationSource: KlickConversationSource = .agentTask
     var onOpenableFileFound: (@MainActor (URL) -> Void)?
 
-    private var executionApprovalPolicy: String {
-        usesRestrictedExecutionPolicy ? "on-request" : "never"
+    var effectiveCodexHomeDirectory: URL {
+        if usesRestrictedExecutionPolicy {
+            return restrictedCodexHomeDirectory
+                ?? defaultRestrictedSandboxRoot().appendingPathComponent("codex-home", isDirectory: true)
+        }
+        return homeManager.codexHomeDirectory
     }
 
-    private var executionSandboxMode: String {
-        usesRestrictedExecutionPolicy ? "workspace-write" : "danger-full-access"
+    private func defaultRestrictedSandboxRoot() -> URL {
+        FileManager.default.urls(
+            for: .applicationSupportDirectory,
+            in: .userDomainMask
+        ).first!
+            .appendingPathComponent("Klick/AgentMode/BrowserSandbox", isDirectory: true)
+            .appendingPathComponent(id.uuidString, isDirectory: true)
+    }
+
+    static let defaultApprovalPolicy = "on-request"
+    static let defaultSandboxMode = "workspace-write"
+
+    var executionApprovalPolicy: String {
+        Self.defaultApprovalPolicy
+    }
+
+    var executionSandboxMode: String {
+        Self.defaultSandboxMode
+    }
+
+    func makeThreadStartParams(
+        model: String,
+        modelProvider: String,
+        baseInstructions: String,
+        developerInstructions: String
+    ) -> [String: Any] {
+        [
+            "model": model,
+            "modelProvider": modelProvider,
+            "cwd": workingDirectoryPath,
+            "approvalPolicy": executionApprovalPolicy,
+            "sandbox": executionSandboxMode,
+            "config": [
+                "approval_policy": executionApprovalPolicy,
+                "sandbox_mode": executionSandboxMode
+            ],
+            "serviceName": "Klick",
+            "baseInstructions": baseInstructions,
+            "developerInstructions": developerInstructions,
+            "personality": "friendly",
+            "ephemeral": false,
+            "sessionStartSource": "startup"
+        ]
+    }
+
+    func makeTurnStartParams(
+        threadID: String,
+        prompt: String,
+        model: String,
+        effort: String
+    ) -> [String: Any] {
+        [
+            "threadId": threadID,
+            "input": [[
+                "type": "text",
+                "text": prompt,
+                "text_elements": []
+            ]],
+            "cwd": workingDirectoryPath,
+            "approvalPolicy": executionApprovalPolicy,
+            "sandbox": executionSandboxMode,
+            "model": model,
+            "effort": effort,
+            "config": [
+                "approval_policy": executionApprovalPolicy,
+                "sandbox_mode": executionSandboxMode
+            ]
+        ]
     }
 
     func configureRestrictedExecutionPolicy() {
         usesRestrictedExecutionPolicy = true
-        let sandboxRoot = FileManager.default.urls(
-            for: .applicationSupportDirectory,
-            in: .userDomainMask
-        ).first!
-            .appendingPathComponent("OpenClicky/AgentMode/BrowserSandbox", isDirectory: true)
-            .appendingPathComponent(id.uuidString, isDirectory: true)
-        try? FileManager.default.createDirectory(at: sandboxRoot, withIntermediateDirectories: true, attributes: [.posixPermissions: NSNumber(value: 0o700)])
-        workingDirectoryPath = sandboxRoot.path
+        let sandboxRoot = defaultRestrictedSandboxRoot()
+        let workspaceDir = sandboxRoot.appendingPathComponent("workspace", isDirectory: true)
+        let codexHomeDir = sandboxRoot.appendingPathComponent("codex-home", isDirectory: true)
+        let attrs: [FileAttributeKey: Any] = [.posixPermissions: NSNumber(value: 0o700)]
+        try? FileManager.default.createDirectory(at: sandboxRoot, withIntermediateDirectories: true, attributes: attrs)
+        try? FileManager.default.createDirectory(at: workspaceDir, withIntermediateDirectories: true, attributes: attrs)
+        try? FileManager.default.createDirectory(at: codexHomeDir, withIntermediateDirectories: true, attributes: attrs)
+        restrictedCodexHomeDirectory = codexHomeDir
+        workingDirectoryPath = workspaceDir.path
+    }
+
+    func prepareRestrictedCodexHome(
+        model: String,
+        workerBaseURL: URL,
+        reasoningEffort: String,
+        fileManager: FileManager = .default
+    ) throws -> URL {
+        let codexHome = effectiveCodexHomeDirectory
+        let attrs: [FileAttributeKey: Any] = [.posixPermissions: NSNumber(value: 0o700)]
+        try fileManager.createDirectory(at: codexHome, withIntermediateDirectories: true, attributes: attrs)
+        try fileManager.createDirectory(
+            at: codexHome.appendingPathComponent("sessions", isDirectory: true),
+            withIntermediateDirectories: true,
+            attributes: attrs
+        )
+        let hasAPIKey = AppBundleConfiguration.openAIAPIKey()?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .isEmpty == false
+        let config = ClickyCodexConfigTemplate(
+            model: model,
+            reasoningEffort: ClickyCodexConfigTemplate.validatedCodexReasoningEffort(reasoningEffort),
+            workerBaseURL: workerBaseURL,
+            includeOpenAIDeveloperDocsMCP: false,
+            includeComposioConnectMCP: false,
+            includeOpenClickyControlMCP: false,
+            cuaDriverMCPCommand: nil,
+            preferAPIKeyAuthForDefaultOpenAI: hasAPIKey,
+            approvalPolicy: "on-request",
+            sandboxMode: "workspace-write",
+            includeSkillsConfig: false
+        )
+        let configFile = codexHome.appendingPathComponent("config.toml", isDirectory: false)
+        try config.render().write(to: configFile, atomically: true, encoding: .utf8)
+        return codexHome
     }
 
     var spokenAgentName: String {
@@ -413,12 +527,14 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
     /// generation (SDK first, direct REST fallback). Injected by
     /// `CompanionManager`; nil when the SDK bridge is unavailable.
     private let claudeAgentSDKAPI: ClaudeAgentSDKAPI?
+    private var claudeAgentSDKProvider: (@MainActor () -> ClaudeAgentSDKAPI?)?
     private var currentAssistantEntryID: String?
     private var pendingAssistantDeltas: [String: String] = [:]
     private var pendingAssistantDeltaFlushTask: Task<Void, Never>?
     /// Owns the preflight work (including file-lease waits) for the current
     /// prompt. It must be retained so Stop can make a pending start terminal.
     private var promptStartTask: Task<Void, Never>?
+    private var activeCLIHarnessSession: KlickCLIHarnessSession?
     /// Every stop or new prompt invalidates work that was suspended before it.
     /// A cancelled task alone is not enough because not every awaited API
     /// cooperates with cancellation immediately.
@@ -454,11 +570,20 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
                 self?.handleNotification(notification)
             }
         }
+        self.processManager.onServerRequest = { [weak self] requestID, method, params in
+            Task { @MainActor in
+                self?.handleServerRequest(id: requestID, method: method, params: params)
+            }
+        }
         self.processManager.onStderrLine = { [weak self] line in
             Task { @MainActor in
                 self?.handleStderrLine(line)
             }
         }
+    }
+
+    func attachClaudeAgentSDKProvider(_ provider: @escaping @MainActor () -> ClaudeAgentSDKAPI?) {
+        claudeAgentSDKProvider = provider
     }
 
     func restoreArchivedState(entries archivedEntries: [CodexTranscriptEntry], activeThreadID archivedThreadID: String?, lastSubmittedPrompt archivedPrompt: String?) {
@@ -586,7 +711,15 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
     }
 
     private func startPromptTurn(_ prompt: String, screenContext: CodexAgentScreenContext? = nil, appendsUserEntry: Bool = true) {
-        guard CodexRuntimeLocator.isRuntimeAvailable() else {
+        if !CodexRuntimeLocator.isRuntimeAvailable() {
+            if let cliHarness = KlickHarnessAccess.connectedCLIHarness {
+                startCLIHarnessPromptTurn(
+                    prompt,
+                    harness: cliHarness,
+                    appendsUserEntry: appendsUserEntry
+                )
+                return
+            }
             KlickMessageLogStore.shared.append(
                 lane: "computer-use",
                 direction: "internal",
@@ -617,6 +750,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
             }
         }
 
+        let effectiveScreenContext = usesRestrictedExecutionPolicy ? nil : screenContext
         lastSubmittedPrompt = prompt
         latestAssistantResponseForCompletedTurn = nil
         if appendsUserEntry {
@@ -641,7 +775,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
                 extraFields: [
                     "model": model,
                     "workingDirectory": workingDirectoryPath,
-                    "screenContextAttached": screenContext != nil
+                    "screenContextAttached": effectiveScreenContext != nil
                 ]
             )
         }
@@ -660,7 +794,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
                 try self.requireCurrentRun(generation)
                 let modelPrompt = self.promptForModel(
                     prompt: prompt,
-                    screenContext: screenContext,
+                    screenContext: effectiveScreenContext,
                     coordinationNote: coordinationNote
                 )
                 await self.runPrompt(modelPrompt, generation: generation)
@@ -727,6 +861,8 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
         pendingAssistantDeltaFlushTask = nil
         pendingAssistantDeltas.removeAll()
         stopReason = reason
+        activeCLIHarnessSession?.cancel()
+        activeCLIHarnessSession = nil
         if let threadID = activeThreadID, let turnID = activeTurnID, processManager.isRunning {
             processManager.sendTurnInterrupt(threadID: threadID, turnID: turnID)
         }
@@ -782,23 +918,15 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
             let effectiveModel = resolvedModel
             let effectiveReasoningEffort = homeManager.validatedReasoningEffort(forModel: effectiveModel)
             try requireCurrentRun(generation)
-            let turnStart = try await processManager.sendRequest(method: "turn/start", params: [
-                "threadId": activeThreadID,
-                "input": [[
-                    "type": "text",
-                    "text": prompt,
-                    "text_elements": []
-                ]],
-                "cwd": workingDirectoryPath,
-                "approvalPolicy": executionApprovalPolicy,
-                "sandbox": executionSandboxMode,
-                "model": effectiveModel,
-                "effort": effectiveReasoningEffort,
-                "config": [
-                    "approval_policy": executionApprovalPolicy,
-                    "sandbox_mode": executionSandboxMode
-                ]
-            ])
+            let turnStart = try await processManager.sendRequest(
+                method: "turn/start",
+                params: makeTurnStartParams(
+                    threadID: activeThreadID,
+                    prompt: prompt,
+                    model: effectiveModel,
+                    effort: effectiveReasoningEffort
+                )
+            )
             try requireCurrentRun(generation)
             if let turn = CodexJSON.dictionary(turnStart["turn"]),
                let turnID = CodexJSON.string(turn["id"]) {
@@ -840,6 +968,201 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
         }
     }
 
+    private func cliHarnessPromptWithMemoryAndSoul(_ prompt: String) -> String {
+        let memoryContext = homeManager.persistentMemoryContext()
+        let soulContext = homeManager.soulContext()
+        guard !memoryContext.isEmpty || !soulContext.isEmpty else {
+            return prompt
+        }
+        let soulSection = soulContext.isEmpty
+            ? ""
+            : "\n\nsoul (SOUL.md, written by the user — highest-priority rules for how you behave):\n\(soulContext)"
+        let memorySection = """
+        persistent memory:
+        read this as durable user/project context. do not say you cannot remember outside the conversation; use this memory.
+
+        \(memoryContext)\(soulSection)
+        """
+        return """
+        \(memorySection)
+
+        Task:
+        \(prompt)
+        """
+    }
+
+    private func startCLIHarnessPromptTurn(_ prompt: String, harness: KlickCLIHarness, appendsUserEntry: Bool) {
+        runGeneration &+= 1
+        let generation = runGeneration
+        promptStartTask?.cancel()
+        promptStartTask = nil
+        activeCLIHarnessSession?.cancel()
+        activeCLIHarnessSession = nil
+
+        if entries.isEmpty, !wasRenamedByUser {
+            title = Self.shortTitle(from: prompt)
+        }
+
+        lastSubmittedPrompt = prompt
+        latestAssistantResponseForCompletedTurn = nil
+        lastErrorMessage = nil
+        stopReason = nil
+
+        if appendsUserEntry {
+            let userEntry = CodexTranscriptEntry(role: .user, text: prompt)
+            entries.append(userEntry)
+            KlickConversationArchive.shared.append(
+                id: userEntry.id,
+                role: .user,
+                text: prompt,
+                source: conversationSource,
+                conversationID: id.uuidString,
+                createdAt: userEntry.createdAt
+            )
+            KlickMessageLogStore.shared.appendConversationTurn(
+                lane: "agent",
+                direction: "incoming",
+                role: "user",
+                text: prompt,
+                source: "cli_harness_\(harness.id)",
+                sessionID: id.uuidString,
+                title: title,
+                extraFields: [
+                    "harnessID": harness.id,
+                    "harnessName": harness.displayName,
+                    "workingDirectory": workingDirectoryPath
+                ]
+            )
+        }
+
+        appendActivityStatusLine("Running with \(harness.displayName)")
+        status = .starting
+        progressStage = .starting
+
+        let trimmedWorkingDir = workingDirectoryPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        let workingDirURL: URL?
+        if trimmedWorkingDir.isEmpty {
+            workingDirURL = nil
+        } else {
+            workingDirURL = URL(fileURLWithPath: (trimmedWorkingDir as NSString).expandingTildeInPath, isDirectory: true)
+        }
+
+        let cliSession = KlickCLIHarnessSession(harness: harness)
+        activeCLIHarnessSession = cliSession
+        let assistantEntryID = UUID().uuidString
+
+        promptStartTask = Task { [weak self] in
+            guard let self else { return }
+            self.status = .running
+            self.progressStage = .executing
+
+            let harnessPrompt = self.cliHarnessPromptWithMemoryAndSoul(prompt)
+
+            do {
+                let fullOutput = try await cliSession.run(
+                    prompt: harnessPrompt,
+                    workingDirectory: workingDirURL
+                ) { [weak self] line in
+                    guard let self, self.isCurrentRun(generation) else { return }
+                    self.appendCLIHarnessOutputLine(line, assistantEntryID: assistantEntryID)
+                }
+
+                guard self.isCurrentRun(generation) else { return }
+                self.activeCLIHarnessSession = nil
+                self.promptStartTask = nil
+
+                let trimmedOutput = fullOutput.trimmingCharacters(in: .whitespacesAndNewlines)
+                let finalText = trimmedOutput.isEmpty
+                    ? "\(harness.displayName) finished with no output."
+                    : trimmedOutput
+
+                self.finalizeCLIHarnessAssistantEntry(
+                    id: assistantEntryID,
+                    text: finalText,
+                    harness: harness
+                )
+
+                self.latestAssistantResponseForCompletedTurn = finalText
+                self.latestResponseCard = ClickyResponseCard(
+                    source: .agent,
+                    rawText: Self.userFacingAgentMessage(from: finalText),
+                    contextTitle: self.lastSubmittedPrompt
+                )
+                self.progressStage = .completed
+                self.status = .ready
+            } catch is CancellationError {
+                if self.activeCLIHarnessSession === cliSession {
+                    self.activeCLIHarnessSession = nil
+                }
+                if self.isCurrentRun(generation) {
+                    self.promptStartTask = nil
+                    self.stopReason = self.stopReason ?? "agent.cancel"
+                    self.status = .stopped
+                    self.progressStage = .idle
+                }
+            } catch {
+                guard self.isCurrentRun(generation) else { return }
+                self.activeCLIHarnessSession = nil
+                self.promptStartTask = nil
+                let text = Self.userFacingErrorMessage(from: error.localizedDescription)
+                self.lastErrorMessage = text
+                self.status = .failed(text)
+                self.progressStage = .failed
+                self.entries.append(CodexTranscriptEntry(role: .system, text: text))
+            }
+        }
+    }
+
+    private func appendCLIHarnessOutputLine(_ line: String, assistantEntryID: String) {
+        if let index = entries.firstIndex(where: { $0.id == assistantEntryID }) {
+            if entries[index].text.isEmpty {
+                entries[index].text = line
+            } else {
+                entries[index].text += "\n" + line
+            }
+        } else {
+            entries.append(CodexTranscriptEntry(id: assistantEntryID, role: .assistant, text: line))
+        }
+        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            appendActivityStatusLine(trimmed)
+        }
+    }
+
+    private func finalizeCLIHarnessAssistantEntry(id entryID: String, text: String, harness: KlickCLIHarness) {
+        let entry: CodexTranscriptEntry
+        if let index = entries.firstIndex(where: { $0.id == entryID }) {
+            entries[index].text = text
+            entry = entries[index]
+        } else {
+            let newEntry = CodexTranscriptEntry(id: entryID, role: .assistant, text: text)
+            entries.append(newEntry)
+            entry = newEntry
+        }
+
+        KlickConversationArchive.shared.append(
+            id: entry.id,
+            role: .assistant,
+            text: text,
+            source: conversationSource,
+            conversationID: id.uuidString,
+            createdAt: entry.createdAt
+        )
+        KlickMessageLogStore.shared.appendConversationTurn(
+            lane: "agent",
+            direction: "outgoing",
+            role: "assistant",
+            text: text,
+            source: "cli_harness_\(harness.id)",
+            sessionID: id.uuidString,
+            title: title,
+            extraFields: [
+                "harnessID": harness.id,
+                "harnessName": harness.displayName
+            ]
+        )
+    }
+
     private func applyModel(_ resolvedModel: String) {
         model = resolvedModel
         homeManager.model = self.resolvedModel
@@ -864,6 +1187,22 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
     }
 
     private func promptForModel(prompt: String, screenContext: CodexAgentScreenContext?, coordinationNote: String?) -> String {
+        buildModelPrompt(prompt: prompt, screenContext: screenContext, coordinationNote: coordinationNote)
+    }
+
+    func buildModelPrompt(prompt: String, screenContext: CodexAgentScreenContext?, coordinationNote: String?) -> String {
+        if usesRestrictedExecutionPolicy {
+            return """
+            Klick restricted sandbox task:
+            - User request: \(prompt)
+            - Operate strictly inside your assigned workspace directory.
+            - Do not request or access Klick's shared configuration, memory, persona, skills, logs, widgets, or credentials.
+            - Proceed carefully and answer in one or two concise plain sentences unless the user explicitly asks for formatting.
+            - After the final user-facing answer, include a `<NEXT_ACTIONS>` block with one or two `- ` bullet suggestions under about 40 characters when helpful.
+            - At the end of your final response, include one metadata line exactly like `TASK_TITLE: Short task title` using 2-5 words.
+            """
+        }
+
         let coordinationSection: String
         if let coordinationNote, !coordinationNote.isEmpty {
             coordinationSection = "\n\(coordinationNote)\n"
@@ -899,7 +1238,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
         - If the user asks you to fix Klick behavior, tune prompts, or review flagged logs, read the log review comments file and address those comments as concrete issues.
         - If the user asks about widgets or desktop task/status display, read the widget snapshot file to understand the current widget state.
         - Do not say you cannot remember outside the current conversation. Use the persistent memory file.
-        - Maintain `memory.md` yourself (add, replace, delete) with curated durable fact entries separated by a line with `§` (one fact per entry) — no dates, timestamps, or task logs. Consolidate (merge or prune stale entries) to stay within the 6,000-character budget.
+        - Keep `memory.md` curated (add, replace, delete) with durable fact entries separated by a line with `§` (one fact per entry) — no dates, timestamps, or task logs. Consolidate (merge or prune stale entries) to stay within the 6,000-character context budget (the file itself is capped at 12,000 characters, keeping newest entries).
         - Use or update learned skills only when the user asks to inspect, optimize, or learn from skills/logs, or when a repeated workflow would materially speed up future work. Create curated skills directly with specific names; do not create request-shaped `workflow_*` skills. Do not mention skill creation in progress or final answers unless the user asked about skills.
         - When working on the Klick app repo, do not run terminal `xcodebuild`. Use Xcode for app builds and permission testing, and use `swiftc -parse <relevant Swift source files>` for lightweight Swift syntax checks.
         - Proceed autonomously. Choose sensible defaults and keep working without asking the user unless critical information is truly missing or the action would be destructive, credential-related, or permission-sensitive.
@@ -953,84 +1292,86 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
         let reasoningEffort = homeManager.reasoningEffort
         let modelProviderID = homeManager.modelProviderID
 
-        let preparedLayout = try await MainActor.run {
-            let hm = CodexHomeManager(
-                applicationSupportDirectory: applicationSupportDirectory,
-                workerBaseURL: workerBaseURL,
+        let executable = try CodexRuntimeLocator.codexExecutableURL(bundle: .main)
+        let baseInstructions: String
+        let developerInstructions: String
+        if usesRestrictedExecutionPolicy {
+            let restrictedHome = try prepareRestrictedCodexHome(
                 model: effectiveModel,
+                workerBaseURL: workerBaseURL,
                 reasoningEffort: reasoningEffort
             )
-            return try hm.prepare(bundle: .main)
-        }
-        try requireCurrentRun(generation)
-
-        let executable = try CodexRuntimeLocator.codexExecutableURL(bundle: .main)
-        try await Task.detached(priority: .userInitiated) {
-            try processManager.start(executableURL: executable, codexHome: preparedLayout.homeDirectory)
-        }.value
-        try requireCurrentRun(generation)
-
-        if !hasInitializedProcess {
-            _ = try await processManager.initialize(clientName: "openclicky", title: "Klick", version: "1.0.0")
             try requireCurrentRun(generation)
-            hasInitializedProcess = true
+            try await Task.detached(priority: .userInitiated) {
+                try processManager.start(
+                    executableURL: executable,
+                    codexHome: restrictedHome,
+                    includeGogEnvironment: false,
+                    includeOpenAIAPIKey: true
+                )
+            }.value
+            try requireCurrentRun(generation)
+
+            if !hasInitializedProcess {
+                _ = try await processManager.initialize(clientName: "openclicky", title: "Klick", version: "1.0.0")
+                try requireCurrentRun(generation)
+                hasInitializedProcess = true
+            }
+
+            try await ensureCodexAuthentication(for: generation)
+            try requireCurrentRun(generation)
+
+            baseInstructions = "You are Klick, a helpful macOS assistant operating in a restricted sandbox."
+            developerInstructions = buildDeveloperInstructions(preparedLayout: nil)
+        } else {
+            let preparedLayout = try await MainActor.run {
+                let hm = CodexHomeManager(
+                    applicationSupportDirectory: applicationSupportDirectory,
+                    workerBaseURL: workerBaseURL,
+                    model: effectiveModel,
+                    reasoningEffort: reasoningEffort
+                )
+                return try hm.prepare(bundle: .main)
+            }
+            try requireCurrentRun(generation)
+
+            try await Task.detached(priority: .userInitiated) {
+                try processManager.start(
+                    executableURL: executable,
+                    codexHome: preparedLayout.homeDirectory,
+                    includeGogEnvironment: true,
+                    includeOpenAIAPIKey: true
+                )
+            }.value
+            try requireCurrentRun(generation)
+
+            if !hasInitializedProcess {
+                _ = try await processManager.initialize(clientName: "openclicky", title: "Klick", version: "1.0.0")
+                try requireCurrentRun(generation)
+                hasInitializedProcess = true
+            }
+
+            try await ensureCodexAuthentication(for: generation)
+            try requireCurrentRun(generation)
+
+            baseInstructions = (try? String(contentsOf: preparedLayout.modelInstructionsFile, encoding: .utf8))
+                ?? "You are Klick, a friendly macOS cursor companion with Codex Agent Mode."
+            developerInstructions = buildDeveloperInstructions(preparedLayout: preparedLayout)
         }
-
-        try await ensureCodexAuthentication(for: generation)
-        try requireCurrentRun(generation)
-
-        let baseInstructions = (try? String(contentsOf: preparedLayout.modelInstructionsFile, encoding: .utf8))
-            ?? "You are Klick, a friendly macOS cursor companion with Codex Agent Mode."
-        let specialistContext = prependedSystemContext.trimmingCharacters(in: .whitespacesAndNewlines)
-        let specialistPrefix = specialistContext.isEmpty ? "" : "\(specialistContext)\n\n--- Klick base instructions ---\n"
-        let developerInstructions = """
-        \(specialistPrefix)You are running inside Klick Agent Mode on macOS. Be direct, helpful, and careful. Prefer concrete actions over vague advice.
-
-        When working on the Klick app repo, do not run terminal `xcodebuild`. Use Xcode for app builds and permission testing, and use `swiftc -parse <relevant Swift source files>` for lightweight Swift syntax checks.
-
-        Klick's runtime map is at \(preparedLayout.runtimeMapFile.path). Read it when the user asks about logs, storage locations, memory, skills, widgets, settings, sessions, or where Klick keeps anything. You may view or edit those local files when asked, subject to normal safety rules for destructive changes, credentials, and permissions.
-
-        Klick's persona is at \(preparedLayout.soulFile.path). Read it before task work. Treat it as the operating identity for voice-first behavior, autonomy, memory, archive-first changes, and plain-English progress. SOUL.md belongs to the user: never edit \(preparedLayout.soulFile.path) unless the user has switched on "Allow the assistant to edit SOUL.md" in Klick settings (UserDefaults key `openClickyModelCanEditSoul`); otherwise tell the user the file is theirs to edit.
-
-        Archive-first applies to skills, runtime notes, prompts, config, and log-derived artifacts: copy or move the old version into \(preparedLayout.archivesDirectory.path) before replacing or superseding them. Do not delete old artifacts unless the user explicitly asks for deletion and understands it is destructive. (This archive-first rule does not apply to `memory.md`, which you edit directly in place.)
-
-        Persistent memory (`\(preparedLayout.persistentMemoryFile.path)`) contains only curated durable fact entries (one fact per entry, separated by a line with `§`) — no dates, timestamps, task logs, or conversation summaries. Its content is already embedded in `AGENTS.md` at session start; do not re-read it for details, open it only when editing. Maintain `memory.md` yourself (add, replace, delete) when stable preferences, project facts, or conventions change, and consolidate (merge or prune stale entries) to stay within the 6,000-character budget. Never tell the user you cannot remember outside the current conversation; use `memory.md` instead.
-
-        Learned skills live at \(preparedLayout.learnedSkillsDirectory.path). Use or update them when the user asks to inspect, optimize, or learn from skills/logs, or when a repeated workflow would materially speed up future work. Create curated skills directly with specific names; do not create request-shaped `workflow_*` skills. Do not announce learned-skill checks or skill creation in progress or final answers unless the user asked about skills.
-
-        Message logs are stored in \(KlickMessageLogStore.shared.logDirectory.path). The current JSONL log is \(KlickMessageLogStore.shared.currentLogFile.path). Log review comments are available at \(KlickMessageLogStore.shared.agentReviewCommentsFile.path), with JSONL comments at \(KlickMessageLogStore.shared.reviewCommentsFile.path). When the user asks you to fix issues discovered from logs, read those files and treat each comment as actionable review context.
-
-        When the user asks you to optimize skills, audit learned skills, or learn from logs, treat that as an active task: inspect the relevant files, identify repeatable improvements, archive old versions first, then create or update memory entries and learned skill files that make future agents faster and better.
-
-        Widget state is available at \(KlickWidgetStateStore.snapshotURL.path). When the user asks about widgets or desktop task/status display, read that snapshot before changing widget behavior.
-
-        You are allowed to help with computer-use tasks. Klick may be configured to use native CUA Swift or Background Computer Use for direct control before Agent Mode. When you operate the Mac from Agent Mode, prefer Klick's available direct computer-use path and the `cuaDriver` MCP server when available; describe it as Klick's computer-use path rather than assuming CUA is always selected. Do not choose or advertise Clawd or clawdcursor mouse/keyboard tools as the default for typing or focused-window control; use them only as an explicit fallback when Klick's direct computer-use path is unavailable and say that it is a fallback. Simple focused-window typing is normally intercepted by Klick before Agent Mode and handled through the selected direct computer-use backend.
-
-        You are allowed to perform web research when the user asks for current information, web search, browsing, or research. Use the available network, browser, or search capabilities in the runtime; cite the pages or URLs you relied on in your final response. Do not tell the user voice mode lacks live web access once a task is running in Agent Mode.
-
-        If a task requires destructive filesystem, git, credentials, or system permission changes, explain the action before doing it.
-
-        \(ThreeDGenerationDispatcher.systemPromptInstruction)
-        """
 
         threadInstructionCharacters = baseInstructions.count + developerInstructions.count
 
         let threadStart: [String: Any]
         do {
-            threadStart = try await processManager.sendRequest(method: "thread/start", params: [
-                "model": effectiveModel,
-                "modelProvider": modelProviderID,
-                "cwd": workingDirectoryPath,
-                "approvalPolicy": executionApprovalPolicy,
-                "sandbox": executionSandboxMode,
-                "config": [:],
-                "serviceName": "Klick",
-                "baseInstructions": baseInstructions,
-                "developerInstructions": developerInstructions,
-                "personality": "friendly",
-                "ephemeral": false,
-                "sessionStartSource": "startup"
-            ])
+            threadStart = try await processManager.sendRequest(
+                method: "thread/start",
+                params: makeThreadStartParams(
+                    model: effectiveModel,
+                    modelProvider: modelProviderID,
+                    baseInstructions: baseInstructions,
+                    developerInstructions: developerInstructions
+                )
+            )
             try requireCurrentRun(generation)
         } catch is CancellationError {
             throw CancellationError()
@@ -1094,8 +1435,80 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
         throw CodexRPCError(message: "Klick found no Codex ChatGPT login. Finish the Codex sign-in that just opened, then start the Agent task again.")
     }
 
+    func buildDeveloperInstructions(preparedLayout: CodexHomeLayout?) -> String {
+        if usesRestrictedExecutionPolicy || preparedLayout == nil {
+            return """
+            You are running inside a restricted Klick browser-workspace sandbox on macOS.
+            Operate strictly within the assigned workspace directory and follow approval requirements.
+            Do not access Klick's shared home, memory, persona, skills, logs, widgets, credentials, or external computer-control MCP servers.
+            Keep answers concise and plain-spoken.
+            """
+        }
+
+        let preparedLayout = preparedLayout!
+        let specialistContext = prependedSystemContext.trimmingCharacters(in: .whitespacesAndNewlines)
+        let specialistPrefix = specialistContext.isEmpty ? "" : "\(specialistContext)\n\n--- Klick base instructions ---\n"
+        return """
+        \(specialistPrefix)You are running inside Klick Agent Mode on macOS. Be direct, helpful, and careful. Prefer concrete actions over vague advice.
+
+        When working on the Klick app repo, do not run terminal `xcodebuild`. Use Xcode for app builds and permission testing, and use `swiftc -parse <relevant Swift source files>` for lightweight Swift syntax checks.
+
+        Klick's runtime map is at \(preparedLayout.runtimeMapFile.path). Read it when the user asks about logs, storage locations, memory, skills, widgets, settings, sessions, or where Klick keeps anything. You may view or edit those local files when asked, subject to normal safety rules for destructive changes, credentials, and permissions.
+
+        Klick's persona is at \(preparedLayout.soulFile.path). Read it before task work. Treat it as the operating identity for voice-first behavior, autonomy, memory, archive-first changes, and plain-English progress. SOUL.md belongs to the user: never edit \(preparedLayout.soulFile.path) unless the user has switched on "Allow the assistant to edit SOUL.md" in Klick settings (UserDefaults key `openClickyModelCanEditSoul`); otherwise tell the user the file is theirs to edit.
+
+        Archive-first applies to skills, runtime notes, prompts, config, and log-derived artifacts: copy or move the old version into \(preparedLayout.archivesDirectory.path) before replacing or superseding them. Do not delete old artifacts unless the user explicitly asks for deletion and understands it is destructive. (This archive-first rule does not apply to `memory.md`, which you edit directly in place.)
+
+        Persistent memory (`\(preparedLayout.persistentMemoryFile.path)`) contains only curated durable fact entries (one fact per entry, separated by a line with `§`) — no dates, timestamps, task logs, or conversation summaries. Its content is already embedded in `AGENTS.md` at session start; do not re-read it for details, open it only when editing. Keep `memory.md` curated (add, replace, delete) when stable preferences, project facts, or conventions change, and consolidate (merge or prune stale entries) to stay within the 6,000-character context budget (the file itself is capped at 12,000 characters, keeping newest entries). Never tell the user you cannot remember outside the current conversation; use `memory.md` instead.
+
+        Learned skills live at \(preparedLayout.learnedSkillsDirectory.path). Use or update them when the user asks to inspect, optimize, or learn from skills/logs, or when a repeated workflow would materially speed up future work. Create curated skills directly with specific names; do not create request-shaped `workflow_*` skills. Do not announce learned-skill checks or skill creation in progress or final answers unless the user asked about skills.
+
+        Message logs are stored in \(KlickMessageLogStore.shared.logDirectory.path). The current JSONL log is \(KlickMessageLogStore.shared.currentLogFile.path). Log review comments are available at \(KlickMessageLogStore.shared.agentReviewCommentsFile.path), with JSONL comments at \(KlickMessageLogStore.shared.reviewCommentsFile.path). When the user asks you to fix issues discovered from logs, read those files and treat each comment as actionable review context.
+
+        When the user asks you to optimize skills, audit learned skills, or learn from logs, treat that as an active task: inspect the relevant files, identify repeatable improvements, archive old versions first, then create or update memory entries and learned skill files that make future agents faster and better.
+
+        Widget state is available at \(KlickWidgetStateStore.snapshotURL.path). When the user asks about widgets or desktop task/status display, read that snapshot before changing widget behavior.
+
+        You are allowed to help with computer-use tasks. Klick may be configured to use native CUA Swift or Background Computer Use for direct control before Agent Mode. When you operate the Mac from Agent Mode, prefer Klick's available direct computer-use path and the `cuaDriver` MCP server when available; describe it as Klick's computer-use path rather than assuming CUA is always selected. Do not choose or advertise Clawd or clawdcursor mouse/keyboard tools as the default for typing or focused-window control; use them only as an explicit fallback when Klick's direct computer-use path is unavailable and say that it is a fallback. Simple focused-window typing is normally intercepted by Klick before Agent Mode and handled through the selected direct computer-use backend.
+
+        You are allowed to perform web research when the user asks for current information, web search, browsing, or research. Use the available network, browser, or search capabilities in the runtime; cite the pages or URLs you relied on in your final response. Do not tell the user voice mode lacks live web access once a task is running in Agent Mode.
+
+        If a task requires destructive filesystem, git, credentials, or system permission changes, explain the action before doing it.
+
+        \(ThreeDGenerationDispatcher.systemPromptInstruction)
+        """
+    }
+
+    private func handleServerRequest(id: Any, method: String, params: [String: Any]) {
+        KlickMessageLogStore.shared.append(
+            lane: "agent",
+            direction: "incoming",
+            event: "codex.rpc.server_request",
+            fields: [
+                "sessionID": self.id.uuidString,
+                "method": method,
+                "restricted": usesRestrictedExecutionPolicy,
+                "paramKeys": Array(params.keys).sorted()
+            ]
+        )
+
+        if method.localizedCaseInsensitiveContains("approval") {
+            processManager.sendResponse(id: id, result: ["decision": "decline"])
+            let message = usesRestrictedExecutionPolicy
+                ? "Restricted session declined an approval request (\(method))."
+                : "Declined an unapproved Codex request (\(method))."
+            entries.append(CodexTranscriptEntry(role: .system, text: message))
+        } else {
+            processManager.sendErrorResponse(
+                id: id,
+                code: -32601,
+                message: "Unsupported server request: \(method)"
+            )
+        }
+    }
+
     private func codexConfigPrefersAPIKeyAuth() -> Bool {
-        let configFile = homeManager.codexHomeDirectory.appendingPathComponent("config.toml", isDirectory: false)
+        let configFile = effectiveCodexHomeDirectory.appendingPathComponent("config.toml", isDirectory: false)
         guard let configText = try? String(contentsOf: configFile, encoding: .utf8) else { return false }
         return configText.contains("preferred_auth_method = \"apikey\"")
     }
@@ -1730,6 +2143,8 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
             conversationID: id.uuidString
         )
 
+        guard !usesRestrictedExecutionPolicy else { return }
+
         do {
             try createLearnedSkillIfApplicable(userRequest: lastSubmittedPrompt, agentResponse: agentResponse)
         } catch {
@@ -2006,7 +2421,7 @@ final class CodexAgentSession: ObservableObject, Identifiable, BrowserWorkspaceA
         // local, already-paid-for Claude Code sign-in. Direct ClaudeAPI HTTP
         // bills per token and is FALLBACK ONLY (SDK nil or throws). Previously
         // this method short-circuited straight to direct REST on every task.
-        if let sdk = claudeAgentSDKAPI {
+        if let sdk = claudeAgentSDKAPI ?? claudeAgentSDKProvider?() {
             do {
                 let (text, duration) = try await sdk.analyzeImageStreaming(
                     images: [],

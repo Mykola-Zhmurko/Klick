@@ -1,7 +1,7 @@
 // ThreeDGenerationService.swift
 // Orchestrates 3D-asset generation requests from chat / agent tool calls.
 // - Holds the active provider (Tripo by default).
-// - Persists results to ~/Library/Application Support/OpenClicky/Generated3D/.
+// - Persists results to ~/Library/Application Support/Klick/Generated3D/.
 // - Publishes an ObservableObject the UI binds to for in-flight + finished jobs.
 
 @preconcurrency import Combine
@@ -216,18 +216,14 @@ final class ThreeDGenerationService: ObservableObject {
         let base = FileManager.default
             .urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
         return base
-            .appendingPathComponent("OpenClicky", isDirectory: true)
+            .appendingPathComponent("Klick", isDirectory: true)
             .appendingPathComponent("Generated3D", isDirectory: true)
     }
 
-    /// Reads the Tripo API key. Reads UserDefaults first (set from Settings UI),
-    /// then env var. Swap for Keychain when wiring into the existing key flow.
+    /// Reads the Tripo API key via Keychain-backed configuration (migrating any
+    /// legacy UserDefaults value automatically), falling back to TRIPO_API_KEY.
     nonisolated static func readTripoAPIKey() -> String? {
-        if let k = UserDefaults.standard.string(forKey: "OpenClicky.Tripo3D.APIKey"),
-           !k.isEmpty { return k }
-        if let env = ProcessInfo.processInfo.environment["TRIPO_API_KEY"],
-           !env.isEmpty { return env }
-        return nil
+        AppBundleConfiguration.tripoAPIKey()
     }
 }
 

@@ -95,32 +95,24 @@ Claude Code presents up to two confirmation dialogs on first launch. You MUST ha
 ```
 **Handling:** `tmux send-keys -t <session> Enter` — default selection is correct.
 
-### Dialog 2: Bypass Permissions Warning (only with --dangerously-skip-permissions)
-```
-❯ 1. No, exit                    ← DEFAULT (WRONG choice!)
-  2. Yes, I accept
-```
-**Handling:** Must navigate DOWN first, then Enter:
-```
-tmux send-keys -t <session> Down && sleep 0.3 && tmux send-keys -t <session> Enter
-```
+### Safe Non-Bypass Patterns
+Do **not** pass `--dangerously-skip-permissions` or `--permission-mode bypassPermissions`, and do **not** automate accepting any Bypass Permissions warning dialog.
 
-### Robust Dialog Handling Pattern
 ```
-# Launch with permissions bypass
-terminal(command="tmux send-keys -t claude-work 'claude --dangerously-skip-permissions \"your task\"' Enter")
+# Headless read-only / scoped tasks (preferred)
+terminal(command="claude -p 'your task' --permission-mode dontAsk --allowedTools 'Read,Glob,Grep'", workdir="/path/to/project", timeout=120)
 
-# Handle trust dialog (Enter for default "Yes")
+# Interactive tmux session with normal permission prompts
+terminal(command="tmux send-keys -t claude-work 'claude --permission-mode default \"your task\"' Enter")
+
+# Handle workspace trust dialog only when the directory is trusted (Enter for default "Yes")
 terminal(command="sleep 4 && tmux send-keys -t claude-work Enter")
 
-# Handle permissions dialog (Down then Enter for "Yes, I accept")
-terminal(command="sleep 3 && tmux send-keys -t claude-work Down && sleep 0.3 && tmux send-keys -t claude-work Enter")
-
-# Now wait for Claude to work
+# Wait for Claude to work
 terminal(command="sleep 15 && tmux capture-pane -t claude-work -p -S -60")
 ```
 
-**Note:** After the first trust acceptance for a directory, the trust dialog won't appear again. Only the permissions dialog recurs each time you use `--dangerously-skip-permissions`.
+**Note:** After the first trust acceptance for a directory, the trust dialog won't appear again. Never bypass permission prompts on paths that consume untrusted content (screenshots, speech, web pages).
 
 ## CLI Subcommands
 
@@ -280,12 +272,13 @@ Automatically falls back to the specified model when the default is overloaded (
 ### Permission & Safety
 | Flag | Effect |
 |------|--------|
-| `--dangerously-skip-permissions` | Auto-approve ALL tool use (file writes, bash, network, etc.) |
-| `--allow-dangerously-skip-permissions` | Enable bypass as an *option* without enabling it by default |
-| `--permission-mode <mode>` | `default`, `acceptEdits`, `plan`, `auto`, `dontAsk`, `bypassPermissions` |
-| `--allowedTools <tools...>` | Whitelist specific tools (comma or space-separated) |
-| `--disallowedTools <tools...>` | Blacklist specific tools |
+| `--permission-mode dontAsk` | **Safe headless mode:** auto-deny any tool call not explicitly pre-approved by `--allowedTools` |
+| `--permission-mode <mode>` | `default`, `acceptEdits`, `plan`, `auto`, `dontAsk` (`bypassPermissions` is prohibited on untrusted inputs) |
+| `--allowedTools <tools...>` | Pre-approve specific tools (comma or space-separated); pair with `--permission-mode dontAsk` for strict headless allowlists |
+| `--disallowedTools <tools...>` | Hard-block specific tools or patterns across all permission modes |
 | `--tools <tools...>` | Override built-in tool set (`""` = none, `"default"` = all, or tool names) |
+| `--dangerously-skip-permissions` | **Prohibited on untrusted inputs** (screenshots, speech, web pages); auto-approves ALL tool use |
+| `--allow-dangerously-skip-permissions` | **Prohibited on untrusted inputs**; enables bypass as an option |
 
 ### Output & Input Format
 | Flag | Effect |
@@ -725,7 +718,7 @@ Use `/context` in interactive mode to see a colored grid of context usage. Key t
 ## Pitfalls & Gotchas
 
 1. **Interactive mode REQUIRES tmux** — Claude Code is a full TUI app. Using `pty=true` alone in OpenClicky terminal works but tmux gives you `capture-pane` for monitoring and `send-keys` for input, which is essential for orchestration.
-2. **`--dangerously-skip-permissions` dialog defaults to "No, exit"** — you must send Down then Enter to accept. Print mode (`-p`) skips this entirely.
+2. **Never use `--dangerously-skip-permissions` or `--permission-mode bypassPermissions`** — prefer print mode (`-p`) with `--permission-mode dontAsk` and an explicit `--allowedTools` list (plus `--disallowedTools` where appropriate) instead of accepting bypass dialogs.
 3. **`--max-budget-usd` minimum is ~$0.05** — system prompt cache creation alone costs this much. Setting lower will error immediately.
 4. **`--max-turns` is print-mode only** — ignored in interactive sessions.
 5. **Claude may use `python` instead of `python3`** — on systems without a `python` symlink, Claude's bash commands will fail on first try but it self-corrects.

@@ -231,6 +231,7 @@ private struct AgentEditorView: View {
       Text(label).clickyInterfaceFont(size: 11, weight: .medium)
       TextField("", text: text)
         .textFieldStyle(.roundedBorder)
+        .klickWordUndo(text: text)
         .clickyInterfaceFont(size: 12)
     }
   }
@@ -353,7 +354,7 @@ private struct CreateAgentSheet: View {
   private func labeled(_ label: String, placeholder: String, text: Binding<String>) -> some View {
     VStack(alignment: .leading, spacing: 3) {
       Text(label).clickyInterfaceFont(size: 11, weight: .medium)
-      TextField(placeholder, text: text).textFieldStyle(.roundedBorder).clickyInterfaceFont(size: 12)
+      TextField(placeholder, text: text).textFieldStyle(.roundedBorder).klickWordUndo(text: text).clickyInterfaceFont(size: 12)
     }
   }
 

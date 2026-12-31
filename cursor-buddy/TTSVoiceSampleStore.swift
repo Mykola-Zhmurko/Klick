@@ -26,7 +26,7 @@ nonisolated enum TTSVoiceSampleStore {
             ?? FileManager.default.homeDirectoryForCurrentUser
                 .appendingPathComponent("Library/Caches", isDirectory: true)
         return base
-            .appendingPathComponent("OpenClicky", isDirectory: true)
+            .appendingPathComponent("Klick", isDirectory: true)
             .appendingPathComponent("VoiceSamples", isDirectory: true)
     }
 

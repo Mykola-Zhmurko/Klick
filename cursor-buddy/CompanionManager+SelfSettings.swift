@@ -216,6 +216,20 @@ extension CompanionManager {
             ]),
             writeTarget: .setter(name: "setVoiceActivationMode"),
             settingsTab: "Basic"
+        ),
+
+        // o) ttsProvider
+        KlickSelfSettingDefinition(
+            id: "ttsProvider",
+            title: "TTS method",
+            kind: .choice([
+                "local",
+                "mac_voice",
+                "main_model",
+                "cloud"
+            ]),
+            writeTarget: .setter(name: "setTTSProvider"),
+            settingsTab: "Models"
         )
     ]
 
@@ -310,6 +324,17 @@ extension CompanionManager {
             if case .string(let rawValue) = request.value,
                let mode = KlickVoiceActivationMode(rawValue: rawValue) {
                 setVoiceActivationMode(mode)
+            }
+        case "ttsProvider":
+            if case .string(let rawValue) = request.value {
+                let provider: KlickTTSProvider
+                switch rawValue {
+                case "local": provider = .localEndpoint
+                case "main_model": provider = .mainModel
+                case "cloud": provider = .cloud
+                default: provider = .systemVoice
+                }
+                setTTSProvider(provider)
             }
         default:
             guard let definition = Self.selfSettingsCatalog.first(where: { $0.id == request.settingID }),

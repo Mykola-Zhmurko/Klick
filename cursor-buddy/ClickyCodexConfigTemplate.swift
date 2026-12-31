@@ -3,6 +3,8 @@ import Foundation
 struct ClickyCodexConfigTemplate: Equatable {
     static let defaultModelProviderID = "openai"
     static let customModelProviderID = "openclicky"
+    static let defaultApprovalPolicy = "on-request"
+    static let defaultSandboxMode = "workspace-write"
 
     /// Schema-defined values accepted by Codex's `model_reasoning_effort` key in `config.toml`.
     /// This is the Codex config schema itself — NOT a per-model list — and is only used as a
@@ -53,6 +55,9 @@ struct ClickyCodexConfigTemplate: Equatable {
     var includeOpenClickyControlMCP: Bool
     var cuaDriverMCPCommand: String?
     var preferAPIKeyAuthForDefaultOpenAI: Bool
+    var approvalPolicy: String
+    var sandboxMode: String
+    var includeSkillsConfig: Bool
 
     init(
         model: String = KlickModelCatalog.defaultCodexActionsModelID,
@@ -61,12 +66,15 @@ struct ClickyCodexConfigTemplate: Equatable {
         workerBaseURL: URL = ClickyCodexBackend.configuredWorkerBaseURL(),
         modelInstructionsFileName: String = "OpenClickyModelInstructions.md",
         bundledSkillsDirectoryName: String = "OpenClickyBundledSkills",
-        learnedSkillsDirectoryName: String = "OpenClickyLearnedSkills",
+        learnedSkillsDirectoryName: String = "Skills",
         includeOpenAIDeveloperDocsMCP: Bool = false,
         includeComposioConnectMCP: Bool = false,
         includeOpenClickyControlMCP: Bool = false,
         cuaDriverMCPCommand: String? = nil,
-        preferAPIKeyAuthForDefaultOpenAI: Bool = false
+        preferAPIKeyAuthForDefaultOpenAI: Bool = false,
+        approvalPolicy: String = ClickyCodexConfigTemplate.defaultApprovalPolicy,
+        sandboxMode: String = ClickyCodexConfigTemplate.defaultSandboxMode,
+        includeSkillsConfig: Bool = true
     ) {
         self.model = model
         self.reasoningEffort = reasoningEffort
@@ -80,6 +88,9 @@ struct ClickyCodexConfigTemplate: Equatable {
         self.includeOpenClickyControlMCP = includeOpenClickyControlMCP
         self.cuaDriverMCPCommand = cuaDriverMCPCommand
         self.preferAPIKeyAuthForDefaultOpenAI = preferAPIKeyAuthForDefaultOpenAI
+        self.approvalPolicy = approvalPolicy
+        self.sandboxMode = sandboxMode
+        self.includeSkillsConfig = includeSkillsConfig
     }
 
     var openAICompatibleEndpoint: URL {
@@ -103,8 +114,8 @@ struct ClickyCodexConfigTemplate: Equatable {
             "model_reasoning_effort = \"\(escape(validatedEffort))\"",
             "model_provider = \"\(modelProviderID)\"",
             "preferred_auth_method = \"\(preferredAuthMethod)\"",
-            "approval_policy = \"never\"",
-            "sandbox_mode = \"danger-full-access\"",
+            "approval_policy = \"\(escape(approvalPolicy))\"",
+            "sandbox_mode = \"\(escape(sandboxMode))\"",
             "personality = \"friendly\"",
             "cli_auth_credentials_store = \"file\"",
             "history.persistence = \"save-all\"",
@@ -122,7 +133,6 @@ struct ClickyCodexConfigTemplate: Equatable {
                 "base_url = \"\(escape(openAICompatibleEndpoint.absoluteString))\"",
                 "wire_api = \"responses\"",
                 "trust_level = \"trusted\"",
-                "hide_full_access_warning = true",
                 "fast_mode = true",
                 "multi_agent = true"
             ])
@@ -170,18 +180,20 @@ struct ClickyCodexConfigTemplate: Equatable {
             ])
         }
 
-        lines.append(contentsOf: [
-            "",
-            "[[skills.config]]",
-            "model_instructions_file = \"\(escape(modelInstructionsFileName))\"",
-            "bundled_skills_dir = \"\(escape(bundledSkillsDirectoryName))\"",
-            "enabled = true",
-            "",
-            "[[skills.config]]",
-            "model_instructions_file = \"\(escape(modelInstructionsFileName))\"",
-            "bundled_skills_dir = \"\(escape(learnedSkillsDirectoryName))\"",
-            "enabled = true"
-        ])
+        if includeSkillsConfig {
+            lines.append(contentsOf: [
+                "",
+                "[[skills.config]]",
+                "model_instructions_file = \"\(escape(modelInstructionsFileName))\"",
+                "bundled_skills_dir = \"\(escape(bundledSkillsDirectoryName))\"",
+                "enabled = true",
+                "",
+                "[[skills.config]]",
+                "model_instructions_file = \"\(escape(modelInstructionsFileName))\"",
+                "bundled_skills_dir = \"\(escape(learnedSkillsDirectoryName))\"",
+                "enabled = true"
+            ])
+        }
 
         return lines.joined(separator: "\n") + "\n"
     }
@@ -221,43 +233,78 @@ nonisolated enum CuaDriverMCPConfiguration {
 
     static func resolvedCommandPath(
         fileManager: FileManager = .default,
-        environment: [String: String] = ProcessInfo.processInfo.environment
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        bundle: Bundle = .main,
+        allowDevelopmentOverrides: Bool = AppBundleConfiguration.defaultAllowDevelopmentOverrides
     ) -> String? {
-        if let override = normalized(environment[environmentOverrideKey]) {
+        #if DEBUG
+        if allowDevelopmentOverrides,
+           let override = normalized(environment[environmentOverrideKey]) {
             return override
         }
+        #endif
 
-        if let bundled = bundledRuntimeExecutableURL(fileManager: fileManager) {
+        if let bundled = bundledRuntimeExecutableURL(
+            bundle: bundle,
+            fileManager: fileManager,
+            allowDevelopmentOverrides: allowDevelopmentOverrides
+        ) {
             return bundled.path
         }
 
-        return knownCommandPaths.first { fileManager.isExecutableFile(atPath: $0) || fileManager.fileExists(atPath: $0) }
+        #if DEBUG
+        if allowDevelopmentOverrides {
+            return knownCommandPaths.first { fileManager.isExecutableFile(atPath: $0) || fileManager.fileExists(atPath: $0) }
+        }
+        #endif
+
+        return nil
     }
 
     static func bundledRuntimeExecutableURL(
         bundle: Bundle = .main,
-        fileManager: FileManager = .default
+        fileManager: FileManager = .default,
+        allowDevelopmentOverrides: Bool = AppBundleConfiguration.defaultAllowDevelopmentOverrides
     ) -> URL? {
         // Release builds copy CuaDriverRuntime directly into the app's
-        // Resources directory. Resolve that bundle location first; the source
-        // checkout fallback is only for development/test execution.
-        var runtimeDirectories: [URL] = []
+        // Resources directory and accept only regular executables inside the
+        // signed bundle. Source-checkout fallbacks are Debug-only.
+        var bundleDirectories: [URL] = []
         if let bundledRuntime = bundle.url(forResource: "CuaDriverRuntime", withExtension: nil) {
-            runtimeDirectories.append(bundledRuntime)
+            bundleDirectories.append(bundledRuntime)
         }
         if let resourceURL = bundle.resourceURL {
-            runtimeDirectories.append(resourceURL.appendingPathComponent("CuaDriverRuntime", isDirectory: true))
-        }
-        if let sourceResources = CodexRuntimeLocator.sourceAppResourcesDirectory(fileManager: fileManager) {
-            runtimeDirectories.append(sourceResources.appendingPathComponent("CuaDriverRuntime", isDirectory: true))
+            bundleDirectories.append(resourceURL.appendingPathComponent("CuaDriverRuntime", isDirectory: true))
         }
 
-        for runtimeDirectory in runtimeDirectories {
+        for runtimeDirectory in bundleDirectories {
             let executable = runtimeDirectory.appendingPathComponent("cua-driver", isDirectory: false)
+            if let validated = AppBundleConfiguration.validatedBundledFileURL(
+                at: executable,
+                in: bundle,
+                requireExecutable: true,
+                fileManager: fileManager
+            ) {
+                return validated
+            }
+        }
+
+        #if DEBUG
+        if allowDevelopmentOverrides,
+           let sourceResources = CodexRuntimeLocator.sourceAppResourcesDirectory(
+               fileManager: fileManager,
+               bundle: bundle,
+               allowDevelopmentOverrides: true
+           ) {
+            let executable = sourceResources
+                .appendingPathComponent("CuaDriverRuntime", isDirectory: true)
+                .appendingPathComponent("cua-driver", isDirectory: false)
             if fileManager.isExecutableFile(atPath: executable.path) {
                 return executable
             }
         }
+        #endif
+
         return nil
     }
 
@@ -335,7 +382,8 @@ nonisolated enum ClickyCodexBackend {
         }
         // M15: reject http:// for non-loopback hosts in code (don't lean on ATS).
         // A remote http endpoint would send the OpenAI key over plaintext.
-        if scheme == "http", host != "127.0.0.1", host != "localhost" {
+        let normalizedHost = host.lowercased()
+        if scheme == "http", normalizedHost != "127.0.0.1", normalizedHost != "localhost", normalizedHost != "::1" {
             return nil
         }
         return url

@@ -476,10 +476,21 @@ private nonisolated final class LocalMLXAudioProcessRegistry: @unchecked Sendabl
         }
     }
 
+    nonisolated fileprivate static let logDateFormatterLock = NSLock()
+    nonisolated(unsafe) fileprivate static let logISOFormatter = ISO8601DateFormatter()
+    nonisolated(unsafe) fileprivate static let logFilenameFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        return formatter
+    }()
+
     static func logLifecycle(_ message: String, logFilePath: String?) {
         print(message)
         guard let logFilePath, !logFilePath.isEmpty else { return }
-        let timestamp = ISO8601DateFormatter().string(from: Date())
+        logDateFormatterLock.lock()
+        let timestamp = logISOFormatter.string(from: Date())
+        logDateFormatterLock.unlock()
         let line = "[\(timestamp)] \(message)\n"
         let fd = Darwin.open(logFilePath, O_WRONLY | O_APPEND)
         guard fd >= 0 else { return }
@@ -1121,6 +1132,13 @@ final class LocalMLXAudioServerController: ObservableObject {
         }
 
         // Step 4: Launch the server under our orphan-watchdog shell supervisor in its own process group.
+        guard let validatedPythonPath = AppBundleConfiguration.validatedLocalAudioPythonPath(
+            config.pythonPath,
+            fileManager: fileManager
+        ) else {
+            fail(with: "Refused to launch unverified Python binary at: \(config.pythonPath)")
+            return
+        }
         let wrapperArguments = [
             "/bin/sh",
             "-c",
@@ -1128,9 +1146,9 @@ final class LocalMLXAudioServerController: ObservableObject {
             "openclicky-mlx-audio-supervisor",
             String(parentPID),
             workingDirectoryURL.path,
-            config.pythonPath
+            validatedPythonPath
         ] + serverArguments
-        let environment = Self.makeChildEnvironment(pythonPath: config.pythonPath)
+        let environment = Self.makeChildEnvironment(pythonPath: validatedPythonPath)
 
         statusDetail = "Launching mlx-audio server on \(config.host):\(config.port)..."
         let process: LocalMLXAudioManagedProcess
@@ -1141,7 +1159,7 @@ final class LocalMLXAudioServerController: ObservableObject {
                 logFilePath: logFileURL.path
             )
         } catch {
-            fail(with: "Failed to launch \(config.pythonPath): \(error.localizedDescription)\nLog: \(logFileURL.path)")
+            fail(with: "Failed to launch \(validatedPythonPath): \(error.localizedDescription)\nLog: \(logFileURL.path)")
             return
         }
 
@@ -1438,6 +1456,7 @@ final class LocalMLXAudioServerController: ObservableObject {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executablePath)
         process.arguments = arguments
+        process.environment = CodexProcessManager.filteredBaseEnvironment()
         let stdoutPipe = Pipe()
         let stderrPipe = Pipe()
         process.standardOutput = stdoutPipe
@@ -1606,8 +1625,8 @@ final class LocalMLXAudioServerController: ObservableObject {
             &fileActions,
             STDOUT_FILENO,
             logFilePath,
-            O_WRONLY | O_APPEND | O_CREAT,
-            mode_t(0o644)
+            O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW,
+            mode_t(0o600)
         )
         guard stdoutStatus == 0 else {
             throw makeSpawnError("posix_spawn_file_actions_addopen(stdout)", code: stdoutStatus)
@@ -1707,13 +1726,20 @@ final class LocalMLXAudioServerController: ObservableObject {
 
     private func runPreflightChecks(for config: LocalMLXAudioServerConfiguration) -> String? {
         // 1. Python executable check.
-        if !fileManager.isExecutableFile(atPath: config.pythonPath) {
+        guard AppBundleConfiguration.validatedLocalAudioPythonPath(
+            config.pythonPath,
+            fileManager: fileManager
+        ) != nil else {
+            #if DEBUG
             if config.usesExplicitPythonPath {
                 return "Python binary not found or not executable at: \(config.pythonPath). Check the Python path in Settings."
             } else {
                 let candidates = AppBundleConfiguration.defaultLocalAudioPythonCandidates(fileManager: fileManager)
                 return "Python binary for mlx-audio not found. Checked:\n- \(candidates.joined(separator: "\n- "))\nSet the Python path in Settings."
             }
+            #else
+            return "Bundled Python binary for mlx-audio is not available in the app bundle."
+            #endif
         }
 
         // 2. Model IDs and Hugging Face Hub cache check (never loads models into the app process).
@@ -1931,10 +1957,10 @@ final class LocalMLXAudioServerController: ObservableObject {
     }
 
     nonisolated private static func makeLogFilename(date: Date = Date()) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyyMMdd-HHmmss"
-        return "mlx-audio-\(formatter.string(from: date)).log"
+        LocalMLXAudioProcessRegistry.logDateFormatterLock.lock()
+        let formatted = LocalMLXAudioProcessRegistry.logFilenameFormatter.string(from: date)
+        LocalMLXAudioProcessRegistry.logDateFormatterLock.unlock()
+        return "mlx-audio-\(formatted).log"
     }
 
     nonisolated private static func makeLogHeader(
@@ -1944,7 +1970,9 @@ final class LocalMLXAudioServerController: ObservableObject {
         logFilePath: String,
         parentPID: pid_t
     ) -> String {
-        let isoTimestamp = ISO8601DateFormatter().string(from: Date())
+        LocalMLXAudioProcessRegistry.logDateFormatterLock.lock()
+        let isoTimestamp = LocalMLXAudioProcessRegistry.logISOFormatter.string(from: Date())
+        LocalMLXAudioProcessRegistry.logDateFormatterLock.unlock()
         return """
         === OpenClicky local mlx-audio server ===
         Timestamp: \(isoTimestamp)
@@ -1972,7 +2000,9 @@ final class LocalMLXAudioServerController: ObservableObject {
     }
 
     nonisolated private static func makeChildEnvironment(pythonPath: String) -> [String: String] {
-        var env = ProcessInfo.processInfo.environment
+        var env = CodexProcessManager.filteredBaseEnvironment(
+            extraAllowedKeys: ["HF_HOME", "HUGGINGFACE_HUB_CACHE"]
+        )
         env["PYTHONUNBUFFERED"] = "1"
         // The launch preflight already requires both models in the local Hugging Face cache, so the
         // server must never query the Hub: each lookup cost a network round trip before every TTS

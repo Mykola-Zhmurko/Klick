@@ -627,7 +627,12 @@ final class OpenAIRealtimeSpeechClient: KlickTTSClient {
         guard var components = URLComponents(string: "wss://api.openai.com/v1/realtime") else {
             throw NSError(domain: "OpenAIRealtimeSpeechClient", code: -1, userInfo: [NSLocalizedDescriptionKey: "OpenAI Realtime WebSocket URL is invalid."])
         }
-        let requestModel = modelID?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? modelID! : model
+        let requestModel: String
+        if let modelID, !modelID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            requestModel = modelID
+        } else {
+            requestModel = model
+        }
         components.queryItems = [URLQueryItem(name: "model", value: requestModel)]
         guard let url = components.url else {
             throw NSError(domain: "OpenAIRealtimeSpeechClient", code: -1, userInfo: [NSLocalizedDescriptionKey: "OpenAI Realtime WebSocket URL could not be created."])

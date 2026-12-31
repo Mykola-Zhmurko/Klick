@@ -17,6 +17,69 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
+EXPECTED_DOWNLOAD_HOST="github.com"
+
+xml_escape() {
+    printf '%s' "$1" | sed \
+        -e 's/&/\&amp;/g' \
+        -e 's/</\&lt;/g' \
+        -e 's/>/\&gt;/g' \
+        -e 's/"/\&quot;/g' \
+        -e "s/'/\\&apos;/g"
+}
+
+validate_download_url() {
+    local url="$1"
+    if [[ -z "$url" || "$url" =~ [[:space:][:cntrl:]\"\'\<\>] ]]; then
+        echo "ERROR: Invalid DOWNLOAD_URL rejected." >&2
+        return 1
+    fi
+
+    local pattern='^https://([A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?/[^[:space:][:cntrl:]]+$'
+    if [[ ! "$url" =~ $pattern ]]; then
+        echo "ERROR: DOWNLOAD_URL must be a valid https:// URL without userinfo or custom port." >&2
+        return 1
+    fi
+
+    local remainder="${url#https://}"
+    local host="${remainder%%[/?#]*}"
+    local host_lower
+    host_lower=$(printf '%s' "$host" | tr '[:upper:]' '[:lower:]')
+
+    if [[ "$host_lower" != "$EXPECTED_DOWNLOAD_HOST" ]]; then
+        echo "ERROR: DOWNLOAD_URL host must be ${EXPECTED_DOWNLOAD_HOST}, got: ${host}" >&2
+        return 1
+    fi
+    return 0
+}
+
+# Resolve Sparkle's sign_update binary from fixed explicit paths only.
+# Never search DerivedData or PATH.
+resolve_sign_update() {
+    if [[ -n "${SPARKLE_SIGN_UPDATE:-}" ]]; then
+        local candidate="$SPARKLE_SIGN_UPDATE"
+        if [[ "$candidate" == /* && -f "$candidate" && -x "$candidate" ]]; then
+            echo "$candidate"
+            return 0
+        fi
+        echo "ERROR: SPARKLE_SIGN_UPDATE must point to an absolute executable file." >&2
+        return 1
+    fi
+
+    local fixed_path
+    for fixed_path in /opt/homebrew/bin/sign_update /usr/local/bin/sign_update; do
+        if [[ -f "$fixed_path" && -x "$fixed_path" ]]; then
+            echo "$fixed_path"
+            return 0
+        fi
+    done
+
+    echo "ERROR: Could not find Sparkle's sign_update tool at /opt/homebrew/bin/sign_update or /usr/local/bin/sign_update." >&2
+    echo "       Install via: brew install --cask sparkle" >&2
+    echo "       Or set SPARKLE_SIGN_UPDATE to an explicit absolute path." >&2
+    return 1
+}
+
 DMG_PATH="${1:-}"
 DOWNLOAD_URL="${2:-}"
 
@@ -34,25 +97,11 @@ if [[ -z "$DOWNLOAD_URL" ]]; then
     DOWNLOAD_URL="https://github.com/jasonkneen/openclicky/releases/download/v${VERSION}/$(basename "$DMG_PATH")"
 fi
 
-# Locate Sparkle's sign_update binary. First try our project's DerivedData
-# (preferred -- guarantees the same Sparkle version we link against);
-# fall back to any sign_update on disk, or Homebrew.
-find_sign_update() {
-    local hit
-    hit=$(find ~/Library/Developer/Xcode/DerivedData -path '*cursor*' -name sign_update -not -path '*old_dsa_scripts*' -type f 2>/dev/null | head -1)
-    if [[ -n "$hit" ]]; then echo "$hit"; return; fi
-    hit=$(find ~/Library/Developer/Xcode/DerivedData -name sign_update -not -path '*old_dsa_scripts*' -type f 2>/dev/null | head -1)
-    if [[ -n "$hit" ]]; then echo "$hit"; return; fi
-    command -v sign_update 2>/dev/null || true
-}
-
-SIGN_UPDATE=$(find_sign_update)
-if [[ -z "$SIGN_UPDATE" ]]; then
-    echo "ERROR: Could not find Sparkle's sign_update tool." >&2
-    echo "       Build the project once in Xcode (Sparkle is an SPM dependency)" >&2
-    echo "       or install via: brew install --cask sparkle" >&2
+if ! validate_download_url "$DOWNLOAD_URL"; then
     exit 1
 fi
+
+SIGN_UPDATE=$(resolve_sign_update) || exit 1
 
 echo "==> Using sign_update: $SIGN_UPDATE"
 SIG_OUTPUT=$("$SIGN_UPDATE" "$DMG_PATH")
@@ -71,6 +120,14 @@ fi
 
 PUB_DATE=$(LC_ALL=C date -u '+%a, %d %b %Y %H:%M:%S +0000')
 
+VERSION_XML=$(xml_escape "$VERSION")
+BUILD_XML=$(xml_escape "$BUILD")
+MINIMUM_MACOS_XML=$(xml_escape "$MINIMUM_MACOS")
+DOWNLOAD_URL_XML=$(xml_escape "$DOWNLOAD_URL")
+LENGTH_XML=$(xml_escape "$LENGTH")
+ED_SIG_XML=$(xml_escape "$ED_SIG")
+PUB_DATE_XML=$(xml_escape "$PUB_DATE")
+
 echo "==> Writing appcast.xml"
 cat > appcast.xml <<XML
 <?xml version="1.0" standalone="yes"?>
@@ -81,16 +138,16 @@ cat > appcast.xml <<XML
         <description>OpenClicky direct-distribution updates.</description>
         <language>en</language>
         <item>
-            <title>OpenClicky ${VERSION}</title>
-            <pubDate>${PUB_DATE}</pubDate>
-            <sparkle:version>${BUILD}</sparkle:version>
-            <sparkle:shortVersionString>${VERSION}</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>${MINIMUM_MACOS}</sparkle:minimumSystemVersion>
+            <title>OpenClicky ${VERSION_XML}</title>
+            <pubDate>${PUB_DATE_XML}</pubDate>
+            <sparkle:version>${BUILD_XML}</sparkle:version>
+            <sparkle:shortVersionString>${VERSION_XML}</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>${MINIMUM_MACOS_XML}</sparkle:minimumSystemVersion>
             <enclosure
-                url="${DOWNLOAD_URL}"
-                length="${LENGTH}"
+                url="${DOWNLOAD_URL_XML}"
+                length="${LENGTH_XML}"
                 type="application/octet-stream"
-                sparkle:edSignature="${ED_SIG}"/>
+                sparkle:edSignature="${ED_SIG_XML}"/>
         </item>
     </channel>
 </rss>

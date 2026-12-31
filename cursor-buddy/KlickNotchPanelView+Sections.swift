@@ -5,7 +5,10 @@ import UniformTypeIdentifiers
 
 extension KlickNotchPanelView {
 
-    private var isAPIMode: Bool { KlickHarnessAccess.isAPIMode }
+    private var isAPIMode: Bool {
+        _ = connectedCLIHarnessID
+        return KlickHarnessAccess.isAPIMode
+    }
 
     var panelRoot: some View {
         VStack(spacing: 0) {
@@ -173,7 +176,7 @@ extension KlickNotchPanelView {
             syncCompactChatVisibility()
             notifyPanelSizeChanged()
         }
-        .onChange(of: companionManager.pendingChatQuoteExcerpt) { newValue in
+        .onChange(of: companionManager.pendingChatQuoteExcerpt) { _, newValue in
             if newValue == nil, quotedChatExcerpt != nil {
                 quotedChatExcerpt = nil
             }
@@ -537,7 +540,7 @@ extension KlickNotchPanelView {
 
     private var agentsTab: some View {
         VStack(spacing: 8) {
-            if KlickHarnessAccess.isAPIMode {
+            if isAPIMode {
                 KlickNotchEmptyState(
                     systemImageName: "lock.fill",
                     title: "Harness required",
@@ -1102,11 +1105,11 @@ extension KlickNotchPanelView {
 
     private func installSkillSuggestion(_ suggestion: KlickSkillDiscoverySuggestion) {
         guard !isAPIMode else { return }
-        let prompt = suggestion.installPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        companionManager.submitNewAgentTaskFromUI(
-            prompt.isEmpty ? "Install or connect the \(suggestion.title) skill for Klick Agent Mode, preserving local skill and memory rules." : prompt,
-            source: "open_clicky_connect_tab"
-        )
+        let prompt = KlickSkillDiscoveryStore.resolvedInstallPrompt(for: suggestion)
+        guard KlickSkillDiscoveryStore.confirmInstallPrompt(for: suggestion, prompt: prompt) else {
+            return
+        }
+        companionManager.submitNewAgentTaskFromUI(prompt, source: "open_clicky_connect_tab")
         notifyPanelSizeChanged()
     }
 
@@ -1130,6 +1133,7 @@ extension KlickNotchPanelView {
                     .foregroundColor(DS.Colors.accentText)
                 TextField(quickPromptAttachments.isEmpty ? quickPromptMode.placeholder : "Ask about the attachment…", text: $quickPrompt, axis: .vertical)
                     .textFieldStyle(.plain)
+                    .klickWordUndo(text: $quickPrompt)
                     .font(panelUIFont(size: 13, weight: .medium))
                     .foregroundColor(DS.Colors.textPrimary)
                     .lineLimit(1...8)
@@ -1354,6 +1358,7 @@ extension KlickNotchPanelView {
         return VStack(alignment: .trailing, spacing: 6) {
             TextField("Edit request", text: $editingHomeChatDraft, axis: .vertical)
                 .textFieldStyle(.plain)
+                .klickWordUndo(text: $editingHomeChatDraft)
                 .font(appUIFont(size: max(11, bodyFontSize - 1), weight: .medium))
                 .foregroundColor(DS.Colors.textPrimary)
                 .lineLimit(1...10)
@@ -2033,6 +2038,7 @@ extension KlickNotchPanelView {
                     .foregroundColor(DS.Colors.accentText)
                 TextField(expandedAgentAttachments.isEmpty ? "Talk to this task…" : "Talk to this task about the attachment…", text: $expandedAgentPrompt, axis: .vertical)
                     .textFieldStyle(.plain)
+                    .klickWordUndo(text: $expandedAgentPrompt)
                     .font(panelUIFont(size: 13, weight: .medium))
                     .foregroundColor(DS.Colors.textPrimary)
                     .lineLimit(1...8)
@@ -2793,7 +2799,7 @@ extension KlickNotchPanelView {
     nonisolated private static func persistDroppedImage(_ data: Data) -> URL? {
         let directory = FileManager.default
             .homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/OpenClicky/AgentMode/DroppedAttachments", isDirectory: true)
+            .appendingPathComponent("Library/Application Support/Klick/AgentMode/DroppedAttachments", isDirectory: true)
 
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

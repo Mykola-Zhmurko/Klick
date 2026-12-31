@@ -5,6 +5,15 @@ nonisolated final class KlickMessageLogStore: @unchecked Sendable {
 
     private let fileManager: FileManager
     private let lock = NSLock()
+    private let formatterLock = NSLock()
+    private let dayDateFormatter: DateFormatter
+    private let isoDateFormatter: ISO8601DateFormatter
+    private static let staticFormatterLock = NSLock()
+    private static let staticISOFormatter: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        return formatter
+    }()
     private let writeQueue = DispatchQueue(label: "com.jkneen.openclicky.message-log-writes", qos: .utility)
 
     let logDirectory: URL
@@ -18,16 +27,24 @@ nonisolated final class KlickMessageLogStore: @unchecked Sendable {
     }
 
     var currentLogFile: URL {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        formatter.dateFormat = "yyyy-MM-dd"
-        return logDirectory.appendingPathComponent("messages-\(formatter.string(from: Date())).jsonl", isDirectory: false)
+        let dayString: String
+        formatterLock.lock()
+        dayString = dayDateFormatter.string(from: Date())
+        formatterLock.unlock()
+        return logDirectory.appendingPathComponent("messages-\(dayString).jsonl", isDirectory: false)
     }
 
     init(fileManager: FileManager = .default, logDirectory: URL? = nil) {
         self.fileManager = fileManager
         self.logDirectory = logDirectory ?? Self.defaultLogDirectory(fileManager: fileManager)
+        let dayFormatter = DateFormatter()
+        dayFormatter.locale = Locale(identifier: "en_US_POSIX")
+        dayFormatter.timeZone = TimeZone(secondsFromGMT: 0)
+        dayFormatter.dateFormat = "yyyy-MM-dd"
+        self.dayDateFormatter = dayFormatter
+        let isoFormatter = ISO8601DateFormatter()
+        isoFormatter.timeZone = TimeZone(secondsFromGMT: 0)
+        self.isoDateFormatter = isoFormatter
     }
 
     /// Message logs can contain transcripts and agent output. Keep a short,
@@ -132,9 +149,10 @@ nonisolated final class KlickMessageLogStore: @unchecked Sendable {
             }
             try ensureEmptyJSONLReviewCommentsFileExists()
 
-            let isoFormatter = ISO8601DateFormatter()
-            isoFormatter.timeZone = TimeZone(secondsFromGMT: 0)
-            let createdAt = isoFormatter.string(from: Date())
+            let createdAt: String
+            formatterLock.lock()
+            createdAt = isoDateFormatter.string(from: Date())
+            formatterLock.unlock()
 
             let entry: [String: Any] = [
                 "id": UUID().uuidString,
@@ -175,11 +193,13 @@ nonisolated final class KlickMessageLogStore: @unchecked Sendable {
             do {
                 try self.ensureLogDirectoryExists()
 
-                let isoFormatter = ISO8601DateFormatter()
-                isoFormatter.timeZone = TimeZone(secondsFromGMT: 0)
+                let timestamp: String
+                self.formatterLock.lock()
+                timestamp = self.isoDateFormatter.string(from: Date())
+                self.formatterLock.unlock()
 
                 let entry: [String: Any] = [
-                    "timestamp": isoFormatter.string(from: Date()),
+                    "timestamp": timestamp,
                     "lane": lane,
                     "direction": direction,
                     "event": event,
@@ -272,7 +292,7 @@ nonisolated final class KlickMessageLogStore: @unchecked Sendable {
         let base = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? fileManager.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
         return base
-            .appendingPathComponent("OpenClicky", isDirectory: true)
+            .appendingPathComponent("Klick", isDirectory: true)
             .appendingPathComponent("Logs", isDirectory: true)
     }
 
@@ -281,15 +301,18 @@ nonisolated final class KlickMessageLogStore: @unchecked Sendable {
         guard let contents = try? String(contentsOf: reviewCommentsFile, encoding: .utf8) else { return }
         let existingMarkdown = try? String(contentsOf: agentReviewCommentsFile, encoding: .utf8)
 
-        let dateFormatter = ISO8601DateFormatter()
         let retainedEntries: [[String: Any]] = contents
             .split(separator: "\n", omittingEmptySubsequences: true)
             .compactMap { line -> [String: Any]? in
                 guard let data = String(line).data(using: .utf8),
                       let entry = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                      let createdAt = entry["createdAt"] as? String,
-                      let date = dateFormatter.date(from: createdAt),
-                      date >= cutoff else {
+                      let createdAt = entry["createdAt"] as? String else {
+                    return nil
+                }
+                formatterLock.lock()
+                let date = isoDateFormatter.date(from: createdAt)
+                formatterLock.unlock()
+                guard let date, date >= cutoff else {
                     return nil
                 }
                 return Self.privacySanitizedReviewEntry(entry)
@@ -332,14 +355,19 @@ nonisolated final class KlickMessageLogStore: @unchecked Sendable {
             return header + fallbackEntries.map(Self.markdownReviewEntry).joined()
         }
 
-        let formatter = ISO8601DateFormatter()
         let sections = existing.components(separatedBy: "\n## ")
         let preserved = sections.dropFirst().compactMap { section -> String? in
             let heading = section.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? ""
             let dateText = heading.split(separator: " ").first.map(String.init)
-            guard let dateText, let date = formatter.date(from: dateText) else {
+            guard let dateText else {
                 // Keep hand-authored sections whose heading is not a generated
                 // ISO timestamp; pruning must not discard manual review notes.
+                return "\n## " + section
+            }
+            formatterLock.lock()
+            let date = isoDateFormatter.date(from: dateText)
+            formatterLock.unlock()
+            guard let date else {
                 return "\n## " + section
             }
             return date >= cutoff ? "\n## " + section : nil
@@ -466,9 +494,10 @@ nonisolated final class KlickMessageLogStore: @unchecked Sendable {
         }
 
         if let date = value as? Date {
-            let isoFormatter = ISO8601DateFormatter()
-            isoFormatter.timeZone = TimeZone(secondsFromGMT: 0)
-            return isoFormatter.string(from: date)
+            staticFormatterLock.lock()
+            let formatted = staticISOFormatter.string(from: date)
+            staticFormatterLock.unlock()
+            return formatted
         }
 
         if let data = value as? Data {

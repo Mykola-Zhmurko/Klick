@@ -234,6 +234,7 @@ struct CompanionPanelView: View {
             .buttonStyle(.plain)
             .pointerCursor()
             .help(isPanelPinned ? "Unpin panel" : "Pin and detach panel")
+            .accessibilityLabel(isPanelPinned ? "Unpin panel" : "Pin panel")
 
             if !isPanelPinned {
                 closePanelButton
@@ -258,6 +259,7 @@ struct CompanionPanelView: View {
         }
         .buttonStyle(.plain)
         .pointerCursor()
+        .accessibilityLabel("Close panel")
     }
 
     // MARK: - Permissions Copy
@@ -1202,6 +1204,7 @@ struct CompanionPanelView: View {
         .buttonStyle(.plain)
         .pointerCursor()
         .help(label)
+        .accessibilityLabel(label)
     }
 
     private func avatarTileForPet(_ pet: ClickyBuddyPet) -> some View {
@@ -1225,6 +1228,7 @@ struct CompanionPanelView: View {
         .buttonStyle(.plain)
         .pointerCursor()
         .help(pet.displayName)
+        .accessibilityLabel(pet.displayName)
     }
 
     // MARK: - Hatch sheet
@@ -1318,6 +1322,7 @@ struct CompanionPanelView: View {
         .buttonStyle(.plain)
         .pointerCursor()
         .help(accentTheme.title)
+        .accessibilityLabel(accentTheme.title)
     }
 
     private var compactFooterSection: some View {
@@ -1389,6 +1394,7 @@ struct CompanionPanelView: View {
         .buttonStyle(.plain)
         .pointerCursor()
         .help(helpText)
+        .accessibilityLabel(helpText)
     }
 
     // MARK: - Footer

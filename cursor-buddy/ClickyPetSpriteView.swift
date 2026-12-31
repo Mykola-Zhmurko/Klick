@@ -50,27 +50,39 @@ struct ClickyPetSpriteView: View {
     /// pre-colored, so we never tint the sprite itself.
     var haloColor: Color? = nil
 
+    /// Stops periodic sprite timeline ticks while the pet is hidden.
+    var isActive: Bool = true
+
+    @ViewBuilder
     var body: some View {
-        TimelineView(.periodic(from: .now, by: renderInterval)) { context in
-            let frame = currentFrame(for: context.date)
-            ZStack {
-                if let haloColor = haloColor {
-                    Circle()
-                        .fill(haloColor.opacity(0.18))
-                        .blur(radius: 10)
-                }
-                if let frame = frame {
-                    Image(decorative: frame, scale: 1.0, orientation: .up)
-                        .resizable()
-                        .interpolation(.none) // preserve crisp pixel-art edges
-                        .scaledToFit()
-                } else {
-                    // No frames decoded — render a faint placeholder so we
-                    // don't silently disappear.
-                    Image(systemName: "pawprint.fill")
-                        .clickyInterfaceFont(size: 22, weight: .semibold)
-                        .foregroundStyle(.secondary)
-                }
+        if isActive {
+            TimelineView(.periodic(from: .now, by: renderInterval)) { context in
+                spriteContent(frame: currentFrame(for: context.date))
+            }
+        } else {
+            spriteContent(frame: pet.frames[animationState.row]?.first ?? pet.thumbnailFrame)
+        }
+    }
+
+    @ViewBuilder
+    private func spriteContent(frame: CGImage?) -> some View {
+        ZStack {
+            if let haloColor = haloColor {
+                Circle()
+                    .fill(haloColor.opacity(0.18))
+                    .blur(radius: 10)
+            }
+            if let frame = frame {
+                Image(decorative: frame, scale: 1.0, orientation: .up)
+                    .resizable()
+                    .interpolation(.none) // preserve crisp pixel-art edges
+                    .scaledToFit()
+            } else {
+                // No frames decoded — render a faint placeholder so we
+                // don't silently disappear.
+                Image(systemName: "pawprint.fill")
+                    .clickyInterfaceFont(size: 22, weight: .semibold)
+                    .foregroundStyle(.secondary)
             }
         }
     }

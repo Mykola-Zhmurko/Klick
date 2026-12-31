@@ -24,7 +24,7 @@ Move to the next step as soon as you find out the user's name.
 
 Save directly into your default agent projects directory — **not** the Desktop, not `~/Documents`, not the repo you were last looking at.
 
-Concretely: write the file to `hello-<firstname>.html` relative to your current working directory (your cwd is already `~/Library/Application Support/OpenClicky/projects`, so the full path becomes `~/Library/Application Support/OpenClicky/projects/hello-<firstname>.html`).
+Concretely: write the file to `hello-<firstname>.html` relative to your current working directory (your cwd is already `~/Library/Application Support/Klick/projects`, so the full path becomes `~/Library/Application Support/Klick/projects/hello-<firstname>.html`).
 
 Use a lowercased first name in the filename (`hello-kamil.html`, `hello-jason.html`).
 

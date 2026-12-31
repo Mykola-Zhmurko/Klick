@@ -364,7 +364,7 @@ enum KlickActiveModels {
             resolvedID = resolvedModelID(forCatalogModelID: selectedID)
         }
 
-        let resolvedLabel = catalog.first(where: { $0.id == resolvedID })?.label ?? resolvedID
+        let resolvedLabel = catalog.first(where: { $0.id == resolvedID })?.label ?? displayModelName(resolvedID)
         appendUnique(resolvedLabel)
 
         if let ttsProvider = KlickTTSProvider(rawValue: AppBundleConfiguration.ttsProviderRaw()),
@@ -372,7 +372,7 @@ enum KlickActiveModels {
             if hasPiperBinary() {
                 appendUnique("Piper")
             } else {
-                appendUnique(shortModelName(AppBundleConfiguration.localAudioTTSModelID()))
+                appendUnique(displayModelName(AppBundleConfiguration.localAudioTTSModelID()))
             }
         }
 
@@ -380,7 +380,7 @@ enum KlickActiveModels {
             forKey: AppBundleConfiguration.userVoiceTranscriptionProviderDefaultsKey
         ) ?? "automatic"
         if sttProviderRaw == "local_mlx_audio" || sttProviderRaw == "parakeet" || sttProviderRaw == "automatic" {
-            appendUnique(shortModelName(AppBundleConfiguration.localAudioSTTModelID()))
+            appendUnique(displayModelName(AppBundleConfiguration.localAudioSTTModelID()))
         }
 
         return result
@@ -422,10 +422,16 @@ enum KlickActiveModels {
         return candidates.contains { fileManager.isExecutableFile(atPath: $0) }
     }
 
-    private static func shortModelName(_ raw: String) -> String {
+    /// Model id → compact display name: drops the provider prefix (`meta/x` → `x`)
+    /// and separates a trailing version with a space (`muse-ember-1.1` → `muse-ember 1.1`).
+    private static func displayModelName(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }
-        return trimmed.split(separator: "/").last.map(String.init) ?? trimmed
+        var name = trimmed.split(separator: "/").last.map(String.init) ?? trimmed
+        if let versionRange = name.range(of: #"-\d+(?:\.\d+)+$"#, options: .regularExpression) {
+            name.replaceSubrange(versionRange, with: " " + name[versionRange].dropFirst())
+        }
+        return name
     }
 }
 

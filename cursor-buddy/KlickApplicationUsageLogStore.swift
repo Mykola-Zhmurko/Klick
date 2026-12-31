@@ -27,12 +27,16 @@ nonisolated final class KlickApplicationUsageLogStore: @unchecked Sendable {
 
     private let fileManager: FileManager
     private let lock = NSLock()
+    private let isoDateFormatter: ISO8601DateFormatter
 
     let logURL: URL
 
     init(fileManager: FileManager = .default, logURL: URL? = nil) {
         self.fileManager = fileManager
         self.logURL = logURL ?? Self.defaultLogURL(fileManager: fileManager)
+        let formatter = ISO8601DateFormatter()
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        self.isoDateFormatter = formatter
     }
 
     func recordFrontmostApplication(source: String) {
@@ -155,9 +159,7 @@ nonisolated final class KlickApplicationUsageLogStore: @unchecked Sendable {
     }
 
     private func isoTimestamp() -> String {
-        let formatter = ISO8601DateFormatter()
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        return formatter.string(from: Date())
+        isoDateFormatter.string(from: Date())
     }
 
     private func entryKey(name: String, bundleIdentifier: String?) -> String {
