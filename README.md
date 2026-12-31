@@ -10,6 +10,23 @@
 
 Klick is a native macOS assistant that lives in the menu bar. Press a key, speak or type: Klick looks at the screen, explains what is on it, points at the button you mean and can run longer tasks as an agent. Think of it as Skydive from ChatGPT — but open, with any model you like and full control in your hands.
 
+## Klick compared
+
+|  | Klick | Freefall | OpenAI Skydive | HeyClicky |
+| --- | --- | --- | --- | --- |
+| Open source | Yes, MIT | Yes, MIT | No | No |
+| Native UI | Yes — Swift/SwiftUI, menu bar, notch, shortcuts | — | Yes — macOS app | — |
+| Models | Any: OpenAI, Anthropic, Gemini, OpenRouter, local | Any | OpenAI only | Chosen by the vendor |
+| Your own harness | Claude Code, Codex, Gemini CLI, Aider, OpenCode, Cursor Agent | — | No | No |
+| Local voice and speech | Yes — the Mac's own voice and speech, or local models | — | No | No |
+| Platforms | macOS | macOS, Windows and Linux (preview) | macOS | macOS and Windows |
+| Account | None — keys and settings stay on the Mac | — | ChatGPT Pro | — |
+| Price | Free, you pay your model usage | Free, you pay your model usage | ChatGPT Pro, from $100 a month | Free tier, $20 and $100 plans |
+
+Details for other products as of December 2026. `—` means not offered or not documented.
+
+What Klick adds on top of the other open-source option: a native Swift/SwiftUI app (menu bar, notch, shortcuts, no web wrapper), the Mac's own voice and speech or local models for a fully local setup, your existing harnesses (Claude Code, Codex, Gemini CLI and more) instead of only one, background agent sessions, MCP servers, and built-in update checking.
+
 ## Install
 
 - Download the DMG from the [Releases page](https://github.com/Mykola-Zhmurko/Klick/releases/latest) (`OpenClicky.dmg`), drag Klick to Applications and open it once.
@@ -127,23 +144,6 @@ open cursor-buddy.xcodeproj
 ```
 
 In Xcode: pick the `cursor-buddy` scheme, set your signing team, press `Cmd+R`, and grant Accessibility, Microphone and Screen Recording when macOS asks. Build from Xcode, not `xcodebuild` — macOS ties those permissions to the signed app, and command-line builds cause permission loops.
-
-## Klick compared
-
-|  | Klick | Freefall | OpenAI Skydive | HeyClicky |
-| --- | --- | --- | --- | --- |
-| Open source | Yes, MIT | Yes, MIT | No | No |
-| Native UI | Yes — Swift/SwiftUI, menu bar, notch, shortcuts | — | Yes — macOS app | — |
-| Models | Any: OpenAI, Anthropic, Gemini, OpenRouter, local | Any | OpenAI only | Chosen by the vendor |
-| Your own harness | Claude Code, Codex, Gemini CLI, Aider, OpenCode, Cursor Agent | — | No | No |
-| Local voice and speech | Yes — the Mac's own voice and speech, or local models | — | No | No |
-| Platforms | macOS | macOS, Windows and Linux (preview) | macOS | macOS and Windows |
-| Account | None — keys and settings stay on the Mac | — | ChatGPT Pro | — |
-| Price | Free, you pay your model usage | Free, you pay your model usage | ChatGPT Pro, from $100 a month | Free tier, $20 and $100 plans |
-
-Details for other products as of December 2026. `—` means not offered or not documented.
-
-What Klick adds on top of the other open-source option: a native Swift/SwiftUI app (menu bar, notch, shortcuts, no web wrapper), the Mac's own voice and speech or local models for a fully local setup, your existing harnesses (Claude Code, Codex, Gemini CLI and more) instead of only one, background agent sessions, MCP servers, and built-in update checking.
 
 ## FAQ
 
