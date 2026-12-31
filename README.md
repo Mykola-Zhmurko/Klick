@@ -103,20 +103,6 @@ Klick/
 
 
 
-## Screenshots
-
-![Ask Klick](docs/screenshots/ask-klick.png)
-
-*Ask from anywhere — type or speak.*
-
-![Chat](docs/screenshots/chat-home.png)
-
-*Voice, Ask, Chat and the menu-bar window — every conversation in one place.*
-
-![Settings → Basic](docs/screenshots/settings-basic.png)
-
-*Voice route, push to talk and app control.*
-
 ## Any model — cloud, local, or the Mac itself
 
 All set in Settings → Models, and only the one you pick is used:
