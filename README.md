@@ -53,10 +53,6 @@ Download only from the [Releases page](https://github.com/Mykola-Zhmurko/Klick/r
 
 ## How a request flows
 
-![Request flow: input runs top to bottom, then the result travels back up to the user](docs/request-flow.png)
-
-The same layers as an overview:
-
 ![Architecture: interaction → companion core → models, engines & services](docs/architecture.png)
 
 ## Project structure
