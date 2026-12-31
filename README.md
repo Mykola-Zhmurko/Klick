@@ -51,6 +51,14 @@ Download only from the [Releases page](https://github.com/Mykola-Zhmurko/Klick/r
 - Real work: files, shell, browser, GitHub via MCP, native computer use as a fallback
 - Results as answers, reports, PDFs, DOCX, spreadsheets and images
 
+## How a request flows
+
+![Request flow: input runs top to bottom, then the result travels back up to the user](docs/request-flow.png)
+
+The same layers as an overview:
+
+![Architecture: interaction → companion core → models, engines & services](docs/architecture.png)
+
 ## Project structure
 
 ```
@@ -93,15 +101,7 @@ Klick/
 └── skills/, scripts/, examples/  development helpers
 ```
 
-How a request flows:
 
-![Request flow: input runs top to bottom, then the result travels back up to the user](docs/request-flow.png)
-
-The same layers as an overview:
-
-![Architecture: interaction → companion core → models, engines & services](docs/architecture.png)
-
-Where to look first: `cursor-buddy/cursor_buddyApp.swift` for startup, `CompanionManager.swift` for the main entry points, and one coordinator file at a time for the actual behaviour. The Xcode scheme is `cursor-buddy`; the product is named Klick.
 
 ## Screenshots
 
