@@ -45,59 +45,18 @@ Download only from the [Releases page](https://github.com/Mykola-Zhmurko/Klick/r
 
 ## What it does
 
-- Push-to-talk: ask out loud or dictate text, Klick answers out loud
-- Screen-aware answers: it sees the screen you are working on
-- A second cursor that points at the element it means
-- Real work: files, shell, browser, GitHub via MCP, native computer use as a fallback
-- Results as answers, reports, PDFs, DOCX, spreadsheets and images
+Klick doesn't just talk about your Mac — it grabs it and gets to work.
+
+- **It points at the answer:** ask out loud what that button does, and Klick's second cursor lands exactly on it — or circle anything on screen and ask about just that
+- **Talk, and it talks back:** push-to-talk or wake word, speak or type — spoken answers, captions right in the notch, dictation straight into the field you're in
+- **It sees your screen:** it knows the app and window in front of you and answers about exactly what's open — no uploading screenshots, no explaining where you are
+- **The coolest part — it does the job, not just the chat:** clicks, types and scrolls in real apps, handles files, shell, browser and GitHub via MCP, and runs longer tasks in the background as an agent with your own harness (Claude Code, Codex, Antigravity, …)
+- **Local when you want it:** any cloud model with your key, or fully on-device models and voice — your keys never leave the Mac
+- **Out comes something useful:** answers, reports, PDFs, DOCX, spreadsheets and images, ready to keep or send
 
 ## How a request flows
 
 ![Architecture: interaction → companion core → models, engines & services](docs/architecture.png)
-
-## Project structure
-
-```
-Klick/
-├── cursor-buddy/                 # main app target (Swift + SwiftUI)
-│   ├── cursor_buddyApp.swift     app entry, lifecycle, menu bar
-│   ├── CompanionManager*.swift   central facade, delegates to the coordinators below
-│   ├── VoiceRouter.swift         voice routing + provider dispatch
-│   ├── ScreenContextCoordinator.swift   screenshots, screen + window context
-│   ├── ComputerUseCoordinator.swift     pointing, clicking, typing
-│   ├── AgentOrchestrator.swift   background agent sessions
-│   ├── ExternalControlBridge.swift      local HTTP bridge for automations
-│   ├── CompanionPersistence.swift       settings + state persistence
-│   ├── CompanionChatLog.swift           chat and voice transcript log
-│   ├── CompanionPermissionsCoordinator.swift  permission prompts
-│   ├── CompanionCaptionCoordinator.swift      captions
-│   ├── KlickUpdateChecker.swift  update check against GitHub Releases
-│   ├── Codex*.swift, Claude*.swift, *Provider.swift   harness + model clients
-│   ├── *Window*.swift, OverlayWindow.swift, *View*.swift  windows and UI
-│   └── ...
-├── Packages/                     # local SwiftPM packages
-│   ├── OCCore/                   models, settings, theme, shared state
-│   ├── OCUI/                     design system, reusable views
-│   ├── OCBrowser/                embedded browser workspace + browser agent
-│   ├── OCComputerUseCore/        computer-use core: screens, AX, coordinates
-│   ├── OCAudioCore/              audio capture and playback helpers
-│   ├── OCMemory/                 memory store
-│   ├── OCMarkdown/               markdown rendering
-│   ├── OCAutomation/             automation primitives
-│   ├── OCFoundation/             low-level shared helpers
-│   └── OC3D/                     3D generation helpers
-├── KlickWidgets/                 WidgetKit extension
-├── AppResources/Klick/           bundled resources: prompts (SOUL.md, AGENTS.md),
-│                                 skills, harness templates, computer-use runtime,
-│                                 Claude Agent SDK bridge
-├── cursor-buddyTests/            unit tests
-├── cursor-buddyUITests/          UI tests
-├── cursor-buddy.xcodeproj        Xcode project (scheme: cursor-buddy)
-├── docs/                         docs and screenshots
-└── skills/, scripts/, examples/  development helpers
-```
-
-
 
 ## Any model — cloud, local, or the Mac itself
 
